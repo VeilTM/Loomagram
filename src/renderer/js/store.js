@@ -6,6 +6,7 @@
     me: null,
     users: new Map(),
     channels: new Map(),
+    space: null, // какая папка открыта в списке: null — все чаты, 'dm', 'group' или 'channel'
     voice: new Map(), // channelId -> Participant[]
     current: null, // id открытого канала
     cache: new Map(), // channelId -> {list, hasMore, loaded, loading, error}
@@ -21,6 +22,7 @@
       store.unreadMarker = null;
       store.users.clear();
       store.channels.clear();
+      store.space = null;
       store.voice.clear();
       store.cache.clear();
       store.drafts.clear();
@@ -56,6 +58,21 @@
       return [...store.channels.values()].filter((c) => c.kind === kind).sort((a, b) => a.id - b.id);
     },
 
+    // Чаты одной папки.
+    inSpace(space) {
+      return [...store.channels.values()].filter((c) => space === null || c.kind === space);
+    },
+
+    // Группы, каналы и личные чаты: в канале пишет только его создатель.
+    canPost(channel) {
+      return channel.kind !== 'channel' || channel.createdBy === store.me.id;
+    },
+
+    // Создатель группы или канала, а также хозяин сервера.
+    canManage(channel) {
+      return channel.kind !== 'dm' && (Boolean(store.me.isOwner) || channel.createdBy === store.me.id);
+    },
+
     dms() {
       return store.byKind('dm')
         .filter((c) => !store.isSaved(c))
@@ -72,13 +89,10 @@
       return total;
     },
 
-    canDeleteChannel(channel) {
-      return channel.kind !== 'dm' && (store.me.isOwner || channel.createdBy === store.me.id);
-    },
-
     canDeleteMessage(message) {
       if (message.userId === store.me.id) return true;
-      return Boolean(store.me.isOwner) && store.channels.get(message.channelId)?.kind !== 'dm';
+      const channel = store.channels.get(message.channelId);
+      return Boolean(channel) && store.canManage(channel);
     },
 
     entry(channelId) {

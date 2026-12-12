@@ -13,6 +13,9 @@ function textOf(value) {
   return text;
 }
 
+// В канале пишет только тот, кто его создал.
+const canPost = (channel, userId) => channel.type !== 'channel' || channel.created_by === userId;
+
 function messageHandlers({ db, model, hub, files, toChannel }) {
   const flood = new RateLimiter(10, 10 * 1000); // против спама; на владельца не действует
 
@@ -34,6 +37,7 @@ function messageHandlers({ db, model, hub, files, toChannel }) {
 
     send(conn, { channelId, text, fileId, replyTo, nonce }) {
       const channel = model.requireChannel(conn.userId, channelId);
+      check(canPost(channel, conn.userId), 'В этом канале пишет только создатель', 403);
       const body = textOf(text);
       const file = fileId === undefined || fileId === null ? null : files.requireOwn(conn.userId, fileId);
       check(body || file, 'Пустое сообщение');
@@ -74,11 +78,15 @@ function messageHandlers({ db, model, hub, files, toChannel }) {
 
     delete(conn, { messageId }) {
       const { message, channel } = model.requireMessage(conn.userId, messageId);
-      const moderator = channel.kind !== 'dm' && model.userRow(conn.userId).is_owner === 1;
+      // Модерирует хозяин сервера, а в группе и канале — ещё и создатель.
+      const moderator = channel.kind !== 'dm' &&
+        (model.userRow(conn.userId).is_owner === 1 || channel.created_by === conn.userId);
       check(message.user_id === conn.userId || moderator, 'Недостаточно прав', 403);
       db.run('DELETE FROM messages WHERE id = ?', message.id);
       files.removeUnused([message.file_id]);
-      toChannel(channel, { t: 'message_deleted', channelId: channel.id, messageId: message.id });
+      toChannel(channel, {
+        t: 'message_deleted', channelId: channel.id, messageId: message.id, last: model.lastMessage(channel.id),
+      });
     },
 
     react(conn, { messageId, emoji }) {
@@ -99,6 +107,7 @@ function messageHandlers({ db, model, hub, files, toChannel }) {
 
     typing(conn, { channelId }) {
       const channel = model.requireChannel(conn.userId, channelId);
+      if (!canPost(channel, conn.userId)) return;
       toChannel(channel, { t: 'typing', channelId: channel.id, userId: conn.userId }, conn.userId);
     },
 
@@ -130,8 +139,8 @@ function messageHandlers({ db, model, hub, files, toChannel }) {
           channel.id, needle)
         : db.all(
           `SELECT m.* FROM messages m JOIN channels c ON c.id = m.channel_id
-           WHERE instr(m.text_lower, ?) > 0 AND (c.kind != 'dm' OR EXISTS
-             (SELECT 1 FROM channel_members cm WHERE cm.channel_id = c.id AND cm.user_id = ?))
+           WHERE instr(m.text_lower, ?) > 0 AND (c.kind = 'dm' OR c.type IS NOT NULL)
+             AND EXISTS (SELECT 1 FROM channel_members cm WHERE cm.channel_id = c.id AND cm.user_id = ?)
            ORDER BY m.id DESC LIMIT 50`,
           needle, conn.userId,
         );

@@ -46,7 +46,7 @@
       view.results.textContent = '';
       view.results.append(...messages.map((m) => {
         const channel = store.channels.get(m.channelId);
-        const where = !channel ? '' : channel.kind === 'dm' ? store.title(channel) : '#' + channel.name;
+        const where = !channel ? '' : channel.kind === 'dm' ? store.title(channel) : channel.name;
         return el('button', { type: 'button', class: 'result', onclick: () => VG.chat.jumpTo(m.channelId, m.id) },
           el('span', { class: 'result-meta' },
             el('strong', { text: store.user(m.userId).displayName }),

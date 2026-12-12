@@ -1,4 +1,4 @@
-/* Окна: профиль, сервер, каналы, новый личный чат, выбор экрана. */
+/* Окна: профиль, сервер, группы и каналы, новый личный чат, выбор экрана. */
 'use strict';
 
 (function (VG) {
@@ -181,49 +181,6 @@
     VG.sidebar.onHostStatus(status);
   }
 
-  function createChannel(initialKind) {
-    const name = el('input', { type: 'text', maxlength: '48', placeholder: 'Например, игры' });
-    const error = el('p', { class: 'form-error', role: 'alert' });
-    const radio = (value, title) => el('label', { class: 'check' },
-      el('input', { type: 'radio', name: 'kind', value, checked: value === initialKind }), title);
-    const kinds = el('div', { class: 'radio-row' }, radio('text', 'Текстовый'), radio('voice', 'Голосовой'));
-    const ok = button('Создать канал', 'btn-primary', submit);
-
-    async function submit() {
-      const value = name.value.trim();
-      if (!value) {
-        error.textContent = 'Введите название канала';
-        name.focus();
-        return;
-      }
-      ok.disabled = true;
-      try {
-        const kind = kinds.querySelector('input:checked').value;
-        const { channel } = await net.request('create_channel', { name: value, kind });
-        VG.app.upsertChannel(channel);
-        dialog.close();
-        if (kind === 'text') VG.chat.open(channel.id);
-      } catch (e) {
-        error.textContent = e.message;
-        ok.disabled = false;
-      }
-    }
-
-    name.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
-    const dialog = modal({
-      title: 'Новый канал',
-      body: [el('label', { class: 'field' }, 'Название', name), kinds, error],
-      actions: [button('Отмена', 'btn-ghost', () => dialog.close()), ok],
-    });
-    name.focus();
-  }
-
-  async function deleteChannel(channel) {
-    const what = channel.kind === 'text' ? 'Канал и вся переписка в нём исчезнут у всех.' : 'Голосовой канал исчезнет у всех.';
-    if (!(await VG.confirmDialog(`Удалить «${channel.name}»?`, what, 'Удалить канал'))) return;
-    net.request('delete_channel', { channelId: channel.id }).catch((e) => VG.toast(e.message, 'error'));
-  }
-
   function newDm() {
     const others = [...store.users.values()]
       .filter((u) => u.id !== store.me.id && !u.banned)
@@ -238,6 +195,112 @@
         }, avatar(u, { size: 32, presence: true }), el('span', { class: 'nav-name', text: u.displayName }))))
         : el('p', { class: 'hint', text: 'Кроме вас здесь пока никого.' }),
     });
+  }
+
+  /* ---------- группы и каналы ---------- */
+
+  const CHAT = {
+    group: {
+      title: 'Новая группа', placeholder: 'Например, наша компания', button: 'Создать группу', icon: 'users',
+      hint: 'Писать и заходить в голосовой чат могут все участники.',
+    },
+    channel: {
+      title: 'Новый канал', placeholder: 'Например, новости', button: 'Создать канал', icon: 'megaphone',
+      hint: 'Писать будете только вы, остальные читают и ставят реакции.',
+    },
+  };
+
+  // Ответ на создание или вступление: сам чат и кто сейчас в его голосовом.
+  function enterChat({ channel, voice = [] }) {
+    VG.app.upsertChannel(channel);
+    const room = voice.find((r) => r.channelId === channel.id);
+    if (room) store.voice.set(channel.id, room.participants);
+    VG.chat.open(channel.id);
+  }
+
+  function createChat(type) {
+    const text = CHAT[type];
+    const name = el('input', { type: 'text', maxlength: '48', placeholder: text.placeholder });
+    const error = el('p', { class: 'form-error', role: 'alert' });
+    const ok = button(text.button, 'btn-primary', submit);
+
+    async function submit() {
+      const value = name.value.trim();
+      if (!value) {
+        error.textContent = 'Введите название';
+        name.focus();
+        return;
+      }
+      ok.disabled = true;
+      try {
+        const result = await net.request('create_chat', { type, name: value });
+        dialog.close();
+        enterChat(result);
+      } catch (e) {
+        error.textContent = e.message;
+        ok.disabled = false;
+      }
+    }
+
+    name.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
+    const dialog = modal({
+      title: text.title,
+      body: [el('p', { class: 'hint', text: text.hint }), el('label', { class: 'field' }, 'Название', name), error],
+      actions: [button('Отмена', 'btn-ghost', () => dialog.close()), ok],
+    });
+    name.focus();
+  }
+
+  async function findChats() {
+    const list = el('div', { class: 'picker-list' }, el('p', { class: 'hint', text: 'Ищу…' }));
+    const dialog = modal({ title: 'Группы и каналы', body: list });
+
+    const row = (chat) => el('div', { class: 'find-row' },
+      VG.chatFace(chat, 40),
+      el('span', { class: 'member-text' },
+        el('span', { class: 'nav-name kinded' }, VG.kindIcon(chat.kind, 14), chat.name),
+        el('span', { class: 'member-sub', text: `${chat.kind === 'channel' ? 'канал, подписчиков' : 'группа, участников'}: ${chat.count}` })),
+      button(chat.joined ? 'Открыть' : chat.kind === 'channel' ? 'Подписаться' : 'Вступить',
+        chat.joined ? 'small-btn' : 'btn-primary small-btn', async (e) => {
+          if (chat.joined) {
+            dialog.close();
+            VG.chat.open(chat.id);
+            return;
+          }
+          e.currentTarget.disabled = true;
+          try {
+            const result = await net.request('join_chat', { channelId: chat.id });
+            dialog.close();
+            enterChat(result);
+          } catch (error) {
+            VG.toast(error.message, 'error');
+            dialog.close();
+          }
+        }));
+
+    try {
+      const { chats } = await net.request('find_chats');
+      list.textContent = '';
+      if (!chats.length) list.append(el('p', { class: 'hint', text: 'Пока ничего нет. Создайте первую группу или канал.' }));
+      list.append(...chats.map(row));
+    } catch (error) {
+      list.textContent = '';
+      list.append(el('p', { class: 'form-error', text: error.message }));
+    }
+  }
+
+  async function leaveChat(channel) {
+    const room = channel.kind === 'channel';
+    const ok = await VG.confirmDialog(room ? `Отписаться от «${channel.name}»?` : `Выйти из «${channel.name}»?`,
+      'Чат пропадёт из списка. Вернуться можно через поиск групп и каналов.', room ? 'Отписаться' : 'Выйти');
+    if (ok) net.request('leave_chat', { channelId: channel.id }).catch((e) => VG.toast(e.message, 'error'));
+  }
+
+  async function deleteChannel(channel) {
+    const room = channel.kind === 'channel';
+    const ok = await VG.confirmDialog(`Удалить «${channel.name}»?`,
+      `${room ? 'Канал' : 'Группа'} и вся переписка исчезнут у всех.`, room ? 'Удалить канал' : 'Удалить группу');
+    if (ok) net.request('delete_channel', { channelId: channel.id }).catch((e) => VG.toast(e.message, 'error'));
   }
 
   // -> Promise<{id, audio} | null>
@@ -267,5 +330,7 @@
     });
   }
 
-  VG.dialogs = { profile, serverPanel, onHostStatus, createChannel, deleteChannel, newDm, pickScreen };
+  VG.dialogs = {
+    profile, serverPanel, onHostStatus, createChat, findChats, leaveChat, deleteChannel, newDm, pickScreen,
+  };
 })(window.VG);

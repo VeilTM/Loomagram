@@ -48,8 +48,7 @@
     context.textContent = '';
     files.textContent = '';
     const channel = store.channel();
-    input().placeholder = !channel ? '' : store.isSaved(channel) ? 'Заметка для себя'
-      : channel.kind === 'dm' ? `Сообщение для ${store.title(channel)}` : `Сообщение в #${channel.name}`;
+    input().placeholder = !channel ? '' : store.isSaved(channel) ? 'Заметка для себя' : 'Сообщение';
 
     context.hidden = !(d?.editing || d?.replyTo);
     if (d?.editing) {
@@ -132,7 +131,7 @@
   function addFiles(list) {
     const d = draft();
     const channel = store.channel();
-    if (!d || !channel || channel.kind === 'voice') return;
+    if (!d || !channel || !store.canPost(channel)) return;
     if (d.editing) {
       VG.toast('Сначала закончите редактирование');
       return;

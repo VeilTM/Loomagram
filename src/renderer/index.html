@@ -38,20 +38,28 @@
       <h2 id="boot-title">Подключаюсь…</h2>
       <p class="hint" id="boot-note" role="status"></p>
       <div class="row">
-        <button type="button" class="btn" id="boot-retry" hidden>Повторить сейчас</button>      </div>
+        <button type="button" class="btn" id="boot-retry" hidden>Повторить сейчас</button>
+      </div>
     </div>
   </section>
 
   <div id="screen-app" class="app" hidden>
+    <nav class="rail" aria-label="Папки">
+      <button type="button" class="rail-menu" id="btn-menu" title="Меню" aria-label="Меню" data-icon="menu"></button>
+      <div class="rail-list" id="rail-list"></div>
+    </nav>
+
     <aside class="sidebar">
       <header class="side-head">
-        <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Vibegram</div>
-        <button type="button" class="icon-btn" id="btn-server" title="Сервер" aria-label="Сервер" data-icon="server" hidden></button>
+        <input type="search" id="chat-filter" placeholder="Поиск" aria-label="Поиск по чатам" maxlength="60" autocomplete="off">
       </header>
-      <div class="status" id="status-plate" role="status"></div>
-      <nav class="side-scroll" id="side-list" aria-label="Каналы и чаты"></nav>
+      <div class="status" id="status-plate" role="status" hidden></div>
+      <button type="button" class="update-bar" id="update-bar" hidden></button>
+      <div class="side-body">
+        <nav class="side-scroll" id="side-list" aria-label="Чаты"></nav>
+        <button type="button" class="fab" id="btn-compose" title="Написать или создать" aria-label="Написать или создать" data-icon="edit"></button>
+      </div>
       <div class="callbar" id="callbar" hidden></div>
-      <div class="mebar" id="mebar"></div>
     </aside>
 
     <main class="main" id="main">
@@ -64,20 +72,23 @@
         <div class="feed" id="feed" tabindex="-1">
           <div class="feed-inner" id="feed-inner" role="log" aria-live="polite"></div>
         </div>
-        <button type="button" class="jump-down" id="jump-down" hidden>К новым сообщениям</button>
+        <button type="button" class="jump-down" id="jump-down" title="К новым сообщениям" aria-label="К новым сообщениям" data-icon="down" hidden></button>
       </div>
+      <p class="readonly" id="readonly" hidden>Писать здесь может только создатель канала</p>
       <div class="composer-wrap" id="composer-wrap">
         <div class="typing" id="typing" aria-live="polite"></div>
-        <div class="composer">
-          <div class="composer-context" id="composer-context" hidden></div>
-          <div class="composer-files" id="composer-files" hidden></div>
-          <div class="composer-row">
-            <button type="button" class="icon-btn" id="btn-attach" title="Прикрепить файл" aria-label="Прикрепить файл" data-icon="clip"></button>
-            <textarea id="input" rows="1" maxlength="4000" aria-label="Сообщение"></textarea>
-            <span class="counter" id="counter" hidden></span>
-            <button type="button" class="icon-btn" id="btn-emoji" title="Эмодзи" aria-label="Эмодзи" data-icon="smile"></button>
-            <button type="button" class="icon-btn send-btn" id="btn-send" title="Отправить (Enter)" aria-label="Отправить" data-icon="send"></button>
+        <div class="composer-line">
+          <div class="composer">
+            <div class="composer-context" id="composer-context" hidden></div>
+            <div class="composer-files" id="composer-files" hidden></div>
+            <div class="composer-row">
+              <button type="button" class="icon-btn" id="btn-attach" title="Прикрепить файл" aria-label="Прикрепить файл" data-icon="clip"></button>
+              <textarea id="input" rows="1" maxlength="4000" aria-label="Сообщение"></textarea>
+              <span class="counter" id="counter" hidden></span>
+              <button type="button" class="icon-btn" id="btn-emoji" title="Эмодзи" aria-label="Эмодзи" data-icon="smile"></button>
+            </div>
           </div>
+          <button type="button" class="send-btn" id="btn-send" title="Отправить (Enter)" aria-label="Отправить" data-icon="send"></button>
         </div>
         <input type="file" id="file-input" multiple hidden>
       </div>
@@ -85,6 +96,8 @@
     </main>
 
     <aside class="rightbar" id="rightbar" hidden></aside>
+
+    <div class="drawer-veil" id="drawer" hidden></div>
   </div>
 
   <div class="incoming" id="incoming" role="alertdialog" aria-label="Входящий звонок" hidden></div>

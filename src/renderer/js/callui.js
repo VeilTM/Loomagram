@@ -9,6 +9,36 @@
   const notified = new Set();
   let ringTimer = null;
   let ringContext = null;
+  let expanded = null; // чей экран развёрнут на всё окно
+
+  /* ---------- просмотр чужого экрана ---------- */
+
+  // Разворачиваем внутри окна: полный экран самого кадра на части видеокарт менял цвета и оставлял следы курсора.
+  function setExpanded(userId) {
+    expanded = userId;
+    if (userId === null && document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    for (const box of document.querySelectorAll('.video-box')) {
+      box.classList.toggle('expanded', Number(box.dataset.user) === userId);
+    }
+  }
+
+  const collapse = () => {
+    if (expanded === null) return false;
+    setExpanded(null);
+    return true;
+  };
+
+  function videoBox(userId, video) {
+    const open = expanded === userId;
+    const box = el('div', { class: 'video-box' + (open ? ' expanded' : ''), dataset: { user: userId } });
+    // В полный экран уходит вся рамка вместе с кнопками, а не один кадр.
+    const full = () => (document.fullscreenElement ? document.exitFullscreen() : box.requestFullscreen()).catch(() => {});
+    box.addEventListener('click', () => setExpanded(expanded === userId ? null : userId));
+    box.append(video, el('div', { class: 'video-tools', onclick: (e) => e.stopPropagation() },
+      iconButton('expand', 'Во весь экран', () => { setExpanded(userId); full(); }),
+      iconButton('shrink', 'Свернуть (Esc)', () => setExpanded(null), 'shrink')));
+    return box;
+  }
 
   function controls() {
     const joined = voice.state === 'joined';
@@ -59,14 +89,7 @@
       sig: JSON.stringify([user.displayName, user.color, user.avatarFileId, participant.muted, participant.deafened,
         participant.screen, Boolean(video), video?.srcObject?.id, problem, VG.net.endpoint?.url]),
       make: () => el('div', { class: 'tile' + (video ? ' has-video' : '') + (problem ? ' problem' : ''), dataset: { voiceUser: user.id } },
-        video
-          ? el('button', {
-            type: 'button',
-            class: 'video-box',
-            title: 'Развернуть на весь экран',
-            onclick: () => (document.fullscreenElement ? document.exitFullscreen() : video.requestFullscreen()),
-          }, video)
-          : avatar(user, { size: 64 }),
+        video ? videoBox(user.id, video) : avatar(user, { size: 64 }),
         el('div', { class: 'tile-name' },
           el('span', { text: user.displayName }),
           participant.muted ? icon('micOff', 14) : null,
@@ -81,9 +104,10 @@
     const channel = store.channel();
     const participants = channel ? store.voice.get(channel.id) || [] : [];
     const mine = Boolean(channel) && voice.channelId === channel.id;
-    const show = channel && (channel.kind === 'voice' || (channel.kind === 'dm' && (participants.length > 0 || mine)));
+    const show = channel && (channel.kind === 'dm' || channel.kind === 'group') && (participants.length > 0 || mine);
     stage.hidden = !show;
     if (!show) {
+      collapse();
       VG.clear(stage);
       return;
     }
@@ -103,8 +127,8 @@
     }
 
     const sharing = mine && participants.some((p) => p.screen);
+    if (expanded !== null && !(mine && participants.some((p) => p.userId === expanded && p.screen))) setExpanded(null);
     stage.classList.toggle('sharing', sharing);
-    stage.classList.toggle('full', channel.kind === 'voice');
 
     if (participants.length) {
       items.push({
@@ -116,16 +140,16 @@
     }
 
     let text = '';
-    if (!participants.length) text = mine ? 'Подключаюсь…' : 'В канале пока никого.';
+    if (!participants.length) text = 'Подключаюсь…';
     else if (mine && channel.kind === 'dm' && participants.every((p) => p.userId === store.me.id)) {
       text = `Звоним: ждём, когда ${store.title(channel)} ответит…`;
-    } else if (!mine && channel.kind === 'dm') text = 'Идёт звонок';
+    } else if (!mine) text = channel.kind === 'dm' ? 'Идёт звонок' : 'Идёт голосовой чат';
     if (text) items.push({ key: 'note', sig: text, make: () => el('p', { class: 'stage-note', text }) });
 
     if (mine) {
       items.push({ key: 'controls', sig: JSON.stringify(controlSig()), make: controls });
     } else {
-      const label = channel.kind === 'dm' ? 'Присоединиться к звонку' : 'Войти в голосовой';
+      const label = channel.kind === 'dm' ? 'Присоединиться к звонку' : 'Присоединиться';
       items.push({
         key: 'join',
         sig: label + channel.id,
@@ -221,6 +245,7 @@
 
   function reset() {
     dismissed.clear();
+    collapse();
     notified.clear();
     ring(false);
     $('incoming').hidden = true;
@@ -229,5 +254,5 @@
   VG.onRender('callbar', renderCallbar);
   VG.onRender('stage', renderStage);
   VG.onRender('incoming', renderIncoming);
-  VG.calls = { dismissed, reset };
+  VG.calls = { dismissed, reset, collapse };
 })(window.VG);

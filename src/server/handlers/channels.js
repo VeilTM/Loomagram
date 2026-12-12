@@ -2,9 +2,11 @@
 
 const { check, isId, cleanName } = require('../util');
 
-const MAX_CHANNELS = 200;
+const MAX_OWN_CHATS = 20;
+const MAX_CHATS = 500;
+const TYPES = new Set(['group', 'channel']);
 
-function channelHandlers({ db, model, hub, files, voice, toChannel }) {
+function channelHandlers({ db, model, hub, files, voice }) {
   /** Событие channel: lastReadId и unread у каждого получателя свои. */
   const announce = (row, userIds) => {
     for (const userId of userIds) {
@@ -12,33 +14,83 @@ function channelHandlers({ db, model, hub, files, voice, toChannel }) {
     }
   };
 
+  const isHost = (userId) => model.userRow(userId).is_owner === 1;
+
+  /** Группа или канал: найти и вступить может любой. */
+  function requireChat(channelId) {
+    const row = isId(channelId) ? model.channelRow(channelId) : undefined;
+    check(row && row.type, 'Группа или канал не найдены', 404);
+    return row;
+  }
+
+  const addMember = (channelId, userId) =>
+    db.run('INSERT OR IGNORE INTO channel_members (channel_id, user_id) VALUES (?, ?)', channelId, userId);
+
   return {
-    create_channel(conn, { name, kind }) {
-      check(model.userRow(conn.userId).is_owner === 1, 'Каналы создаёт только владелец сервера', 403);
-      check(kind === 'text' || kind === 'voice', 'Неверный тип канала');
-      const title = cleanName(name, 48, 'Название канала: от 1 до 48 символов');
-      const { n } = db.get("SELECT COUNT(*) AS n FROM channels WHERE kind != 'dm'");
-      check(n < MAX_CHANNELS, 'Слишком много каналов');
-      const { lastInsertRowid } = db.run(
-        'INSERT INTO channels (name, kind, created_by, created_at) VALUES (?, ?, ?, ?)',
-        title, kind, conn.userId, Date.now(),
-      );
-      const row = model.channelRow(Number(lastInsertRowid));
-      announce(row, hub.users.keys());
+    create_chat(conn, { type, name }) {
+      check(TYPES.has(type), 'Выберите, что создать: группу или канал');
+      const title = cleanName(name, 48, 'Название: от 1 до 48 символов');
+      const own = db.get('SELECT COUNT(*) AS n FROM channels WHERE type IS NOT NULL AND created_by = ?', conn.userId).n;
+      check(own < MAX_OWN_CHATS, `Можно создать не больше ${MAX_OWN_CHATS} групп и каналов`);
+      check(db.get('SELECT COUNT(*) AS n FROM channels WHERE type IS NOT NULL').n < MAX_CHATS,
+        'На сервере слишком много групп и каналов');
+      const id = db.tx(() => {
+        const channelId = Number(db.run(
+          "INSERT INTO channels (name, kind, type, created_by, created_at) VALUES (?, 'text', ?, ?, ?)",
+          title, type, conn.userId, Date.now(),
+        ).lastInsertRowid);
+        addMember(channelId, conn.userId);
+        return channelId;
+      });
+      const row = model.channelRow(id);
+      announce(row, [conn.userId]);
       return { channel: model.publicChannel(row, conn.userId) };
     },
 
+    find_chats(conn) {
+      const rows = db.all(
+        `SELECT c.id, c.name, c.type, c.created_by, COUNT(m.user_id) AS count, MAX(m.user_id = ?) AS joined
+         FROM channels c JOIN channel_members m ON m.channel_id = c.id
+         WHERE c.type IS NOT NULL GROUP BY c.id ORDER BY count DESC, c.id`,
+        conn.userId,
+      );
+      return {
+        chats: rows.map((row) => ({
+          id: row.id, name: row.name, kind: row.type, ownerId: row.created_by, count: row.count,
+          joined: row.joined === 1,
+        })),
+      };
+    },
+
+    join_chat(conn, { channelId }) {
+      const row = requireChat(channelId);
+      addMember(row.id, conn.userId);
+      announce(row, model.memberIds(row.id));
+      return { channel: model.publicChannel(row, conn.userId), voice: voice.snapshot(conn.userId) };
+    },
+
+    leave_chat(conn, { channelId }) {
+      const row = requireChat(channelId);
+      check(model.isMember(row.id, conn.userId), 'Группа или канал не найдены', 404);
+      check(row.created_by !== conn.userId, 'Создатель не может выйти, но может удалить для всех');
+      voice.expel(conn.userId, [row.id]);
+      db.run('DELETE FROM channel_members WHERE channel_id = ? AND user_id = ?', row.id, conn.userId);
+      hub.sendUser(conn.userId, { t: 'channel_deleted', channelId: row.id });
+      announce(row, model.memberIds(row.id));
+    },
+
     delete_channel(conn, { channelId }) {
-      const channel = model.requireChannel(conn.userId, channelId);
-      check(channel.kind !== 'dm', 'Личный чат удалить нельзя', 403);
-      check(channel.created_by === conn.userId || model.userRow(conn.userId).is_owner === 1,
-        'Удалить канал может только создатель или владелец сервера', 403);
-      const fileIds = db.all('SELECT file_id FROM messages WHERE channel_id = ? AND file_id IS NOT NULL', channel.id)
-        .map((row) => row.file_id);
-      voice.drop(channel.id);
-      db.run('DELETE FROM channels WHERE id = ?', channel.id); // сообщения и отметки уходят каскадом
+      const row = isId(channelId) ? model.channelRow(channelId) : undefined;
+      check(row && (row.type || model.canAccess(row, conn.userId)), 'Группа или канал не найдены', 404);
+      check(row.kind !== 'dm', 'Личный чат удалить нельзя', 403);
+      check(row.created_by === conn.userId || isHost(conn.userId), 'Удалить может только создатель', 403);
+      const members = model.memberIds(row.id);
+      const fileIds = db.all('SELECT file_id FROM messages WHERE channel_id = ? AND file_id IS NOT NULL', row.id)
+        .map((message) => message.file_id);
+      voice.drop(row.id);
+      db.run('DELETE FROM channels WHERE id = ?', row.id); // сообщения, участники и отметки уходят каскадом
       files.removeUnused(fileIds);
-      toChannel(channel, { t: 'channel_deleted', channelId: channel.id });
+      for (const userId of members) hub.sendUser(userId, { t: 'channel_deleted', channelId: row.id });
     },
 
     open_dm(conn, { userId }) {

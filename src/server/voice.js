@@ -60,7 +60,7 @@ function createVoice({ model, hub, toChannel }) {
 
   function join(conn, channelId) {
     const channel = model.requireChannel(conn.userId, channelId);
-    check(channel.kind === 'voice' || channel.kind === 'dm', 'Это не голосовой канал');
+    check(channel.kind === 'dm' || channel.type === 'group', 'Здесь нет голосового чата');
     kickOthers(conn);
     if (conn.voiceChannel !== channel.id) {
       leave(conn);
@@ -114,6 +114,11 @@ function createVoice({ model, hub, toChannel }) {
     announce(channelId);
   }
 
+  /** Пользователь потерял доступ к этим каналам; свой клиент узнает об этом из server_deleted. */
+  function expel(userId, channelIds) {
+    for (const channelId of channelIds) remove(channelId, userId);
+  }
+
   const snapshot = (userId) =>
     Array.from(rooms.keys())
       .filter((channelId) => {
@@ -122,7 +127,7 @@ function createVoice({ model, hub, toChannel }) {
       })
       .map((channelId) => ({ channelId, participants: participants(channelId) }));
 
-  return { join, leave, update, signal, relay, drop, snapshot };
+  return { join, leave, update, signal, relay, drop, expel, snapshot };
 }
 
 module.exports = { createVoice };

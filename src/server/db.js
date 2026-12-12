@@ -114,9 +114,6 @@ function openDb(dataDir) {
     if (db.get('PRAGMA user_version').user_version === 0) {
       db.tx(() => {
         raw.exec(SCHEMA);
-        const insert = 'INSERT INTO channels (name, kind, created_at) VALUES (?, ?, ?)';
-        db.run(insert, 'общий', 'text', Date.now());
-        db.run(insert, 'Голосовая', 'voice', Date.now());
         raw.exec('PRAGMA user_version = 1');
       });
     }
@@ -128,6 +125,48 @@ function openDb(dataDir) {
           ALTER TABLE users ADD COLUMN reg_ip TEXT;
           CREATE TABLE banned_ips (ip TEXT PRIMARY KEY, user_id INTEGER NOT NULL);
           PRAGMA user_version = 2;
+        `);
+      });
+    }
+    // Версия 3: серверы. Прежние каналы остаются общими для всех (server_id = NULL).
+    if (db.get('PRAGMA user_version').user_version === 2) {
+      db.tx(() => {
+        raw.exec(`
+          CREATE TABLE servers (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            owner_id INTEGER NOT NULL REFERENCES users(id),
+            created_at INTEGER NOT NULL
+          );
+          CREATE TABLE server_members (
+            server_id INTEGER NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            joined_at INTEGER NOT NULL,
+            PRIMARY KEY (server_id, user_id)
+          );
+          ALTER TABLE channels ADD COLUMN server_id INTEGER REFERENCES servers(id) ON DELETE CASCADE;
+          PRAGMA user_version = 3;
+        `);
+      });
+    }
+    // Версия 4: вместо общих чатов и серверов — группы и каналы (type). Прежние общие чаты остаются в базе,
+    // но без type их никто не видит; текстовые каналы серверов становятся группами с теми же участниками.
+    if (db.get('PRAGMA user_version').user_version === 3) {
+      db.tx(() => {
+        raw.exec(`
+          ALTER TABLE channels ADD COLUMN type TEXT CHECK (type IN ('group', 'channel'));
+          UPDATE channels SET
+            type = 'group',
+            name = (SELECT s.name FROM servers s WHERE s.id = channels.server_id)
+              || CASE WHEN name = 'общий' THEN '' ELSE ': ' || name END,
+            created_by = (SELECT s.owner_id FROM servers s WHERE s.id = channels.server_id)
+          WHERE server_id IS NOT NULL AND kind = 'text';
+          INSERT OR IGNORE INTO channel_members (channel_id, user_id)
+            SELECT c.id, m.user_id FROM channels c JOIN server_members m ON m.server_id = c.server_id
+            WHERE c.type = 'group';
+          UPDATE channels SET server_id = NULL;
+          DELETE FROM servers;
+          PRAGMA user_version = 4;
         `);
       });
     }

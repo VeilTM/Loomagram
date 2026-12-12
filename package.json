@@ -1,6 +1,6 @@
 {
   "name": "vibegram",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Vibegram — мессенджер для Windows",
   "author": "Vibegram",
   "private": true,
@@ -11,6 +11,7 @@
     "build": "node scripts/build.js"
   },
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "nostr-tools": "^2.26.1",
     "ws": "^8.23.2"
   },

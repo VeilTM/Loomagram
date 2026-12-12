@@ -9,7 +9,6 @@
   const feed = () => $('feed');
   let stick = true; // держаться низа ленты
 
-  const hasText = (channel) => channel && channel.kind !== 'voice';
   const nearBottom = () => feed().scrollHeight - feed().scrollTop - feed().clientHeight < 80;
 
   function toBottom() {
@@ -24,7 +23,10 @@
     const channel = store.channels.get(channelId);
     if (!channel) return;
     VG.closePopover();
+    VG.sidebar.closeDrawer();
     const changed = store.current !== channelId;
+    // Список переключается на ту папку, где лежит открытый чат.
+    if (store.space !== null && store.space !== channel.kind) store.space = null;
     if (changed) {
       VG.composer.save();
       store.current = channelId;
@@ -33,21 +35,19 @@
       VG.clear($('feed-inner'));
       stick = true;
     }
-    VG.render('sidebar', 'header', 'feed', 'typing', 'stage', 'right');
+    VG.render('rail', 'sidebar', 'header', 'feed', 'typing', 'stage', 'right');
     VG.flush();
     if (changed) VG.composer.restore(); // после отрисовки: поле уже видно и измеримо
-    if (hasText(channel)) {
-      const entry = store.entry(channelId);
-      if (!entry.loaded && !entry.loading) loadHistory(channelId);
-      else if (changed) {
-        const divider = feed().querySelector('.new-divider');
-        if (divider) divider.scrollIntoView({ block: 'center' });
-        else toBottom();
-        stick = nearBottom();
-        markRead();
-      }
-      if (changed) VG.composer.focus();
+    const entry = store.entry(channelId);
+    if (!entry.loaded && !entry.loading) loadHistory(channelId);
+    else if (changed) {
+      const divider = feed().querySelector('.new-divider');
+      if (divider) divider.scrollIntoView({ block: 'center' });
+      else toBottom();
+      stick = nearBottom();
+      markRead();
     }
+    if (changed) VG.composer.focus();
   }
 
   async function loadHistory(channelId) {
@@ -111,7 +111,7 @@
     const channelId = store.current;
     const channel = store.channel();
     for (const id of [...store.cache.keys()]) if (id !== channelId) store.cache.delete(id);
-    if (!hasText(channel)) return;
+    if (!channel) return;
     const entry = store.cache.get(channelId);
     if (!entry || !entry.loaded) {
       store.cache.delete(channelId);
@@ -176,7 +176,7 @@
 
   function markRead() {
     const channel = store.channel();
-    if (!hasText(channel) || net.status !== 'online' || !isWatching(channel.id)) return;
+    if (!channel || net.status !== 'online' || !isWatching(channel.id)) return;
     const list = store.cache.get(channel.id)?.list;
     if (!list?.length) return;
     const last = list[list.length - 1].id;
@@ -185,7 +185,7 @@
     channel.unread = 0;
     channel.lastReadId = last;
     net.request('read', { channelId: channel.id, messageId: last }).catch(() => {});
-    VG.render('sidebar');
+    VG.render('rail', 'sidebar');
     VG.app.updateBadge();
   }
 
@@ -263,31 +263,64 @@
     const own = message.userId === store.me.id;
     return el('div', { class: 'msg-actions' },
       iconButton('smile', 'Реакция', (e) => VG.emojiPicker(e.currentTarget, (emoji) => react(message, emoji)), 'small'),
-      iconButton('reply', 'Ответить', () => VG.composer.reply(message), 'small'),
+      store.canPost(store.channel()) ? iconButton('reply', 'Ответить', () => VG.composer.reply(message), 'small') : null,
       own ? iconButton('edit', 'Изменить', () => VG.composer.edit(message), 'small') : null,
       store.canDeleteMessage(message) ? iconButton('trash', 'Удалить', () => remove(message), 'small') : null);
   }
 
-  function messageNode(message, grouped) {
+  // Меню по правой кнопке мыши появляется там, где щёлкнули.
+  function contextMenu(event, message) {
+    if (event.target.closest('a, input, video, audio') || String(window.getSelection())) return;
+    event.preventDefault();
+    const { clientX: x, clientY: y } = event;
+    const anchor = {
+      getBoundingClientRect: () => ({ top: y, bottom: y, left: x, right: x + 220 }),
+      contains: () => false,
+    };
+    const own = message.userId === store.me.id;
+    VG.sidebar.menu(anchor, [
+      store.canPost(store.channel()) && ['reply', 'Ответить', () => VG.composer.reply(message)],
+      ['smile', 'Реакция', () => VG.emojiPicker(anchor, (emoji) => react(message, emoji))],
+      message.text && ['copy', 'Копировать текст', () => VG.copy(message.text)],
+      own && ['edit', 'Изменить', () => VG.composer.edit(message)],
+      store.canDeleteMessage(message) && ['trash', 'Удалить', () => remove(message), true],
+    ]);
+  }
+
+  const edited = (message) => (message.editedAt ? 'изменено ' : '');
+
+  // first — начинает серию сообщений одного человека, tail — заканчивает; solo — личный чат без имён и фото.
+  function messageNode(message, { first, tail, solo }) {
     const author = store.user(message.userId);
     const own = message.userId === store.me.id;
-    const open = (e) => VG.sidebar.userCard(author.id, e.currentTarget);
-    const name = el('button', { type: 'button', class: 'msg-author', text: author.displayName, onclick: open });
-    name.style.color = author.color;
-    return el('article', { class: 'msg' + (grouped ? ' grouped' : '') + (own ? ' own' : ''), dataset: { mid: message.id } },
-      el('div', { class: 'msg-gutter' }, grouped
-        ? el('time', { class: 'hover-time', text: VG.time(message.createdAt) })
-        : el('button', { type: 'button', class: 'avatar-btn', title: author.displayName, onclick: open }, avatar(author, { size: 38 }))),
-      el('div', { class: 'msg-body' },
-        grouped ? null : el('div', { class: 'msg-head' }, name,
-          el('time', { text: VG.time(message.createdAt), title: new Date(message.createdAt).toLocaleString('ru-RU') })),
-        el('div', { class: 'bubble' },
-          message.replyTo ? quote(message.replyTo, message.channelId) : null,
-          message.text ? el('div', { class: 'msg-text' }, VG.linkify(message.text),
-            message.editedAt ? el('span', { class: 'edited', text: ' (изменено)', title: new Date(message.editedAt).toLocaleString('ru-RU') }) : null) : null,
-          message.file ? attachment(message.file) : null),
-        reactions(message)),
-      actions(message));
+    const card = (e) => VG.sidebar.userCard(author.id, e.currentTarget);
+    let name = null;
+    if (first && !own && !solo) {
+      name = el('button', { type: 'button', class: 'msg-author', text: author.displayName, onclick: card });
+      name.style.color = author.color;
+    }
+    const meta = el('span', {
+      class: 'meta',
+      title: new Date(message.editedAt || message.createdAt).toLocaleString('ru-RU'),
+      text: edited(message) + VG.time(message.createdAt),
+    });
+    // Время стоит в конце последней строки текста; под вложением — отдельной строкой.
+    const inline = Boolean(message.text) && !message.file && !message.reactions?.length;
+    return el('article', {
+      class: 'msg' + (first ? ' first' : '') + (tail ? ' tail' : '') + (own ? ' own' : ''),
+      dataset: { mid: message.id },
+      oncontextmenu: (e) => contextMenu(e, message),
+    },
+    own || solo ? null : el('div', { class: 'msg-gutter' }, tail
+      ? el('button', { type: 'button', class: 'avatar-btn', title: author.displayName, onclick: card }, avatar(author, { size: 36 }))
+      : null),
+    el('div', { class: 'bubble' },
+      name,
+      message.replyTo ? quote(message.replyTo, message.channelId) : null,
+      message.text ? el('div', { class: 'msg-text' }, VG.linkify(message.text), inline ? meta : null) : null,
+      message.file ? attachment(message.file) : null,
+      inline ? null : el('div', { class: 'msg-foot' }, reactions(message), meta),
+      actions(message)));
   }
 
   function outboxNode(item) {
@@ -299,15 +332,13 @@
     }[item.status];
     const status = el('span', { text: label });
     item.statusNode = status;
-    return el('article', { class: 'msg own pending ' + item.status },
-      el('div', { class: 'msg-gutter' }, avatar(store.me, { size: 38 })),
-      el('div', { class: 'msg-body' },
-        el('div', { class: 'bubble' },
-          item.text ? el('div', { class: 'msg-text', text: item.text }) : null,
-          item.file ? el('div', { class: 'file-card' }, icon('file', 26),
-            el('span', { class: 'file-text' },
-              el('span', { class: 'file-name', text: item.file.name }),
-              el('span', { class: 'file-size', text: VG.fileSize(item.file.size) }))) : null),
+    return el('article', { class: 'msg own first tail pending ' + item.status },
+      el('div', { class: 'bubble' },
+        item.text ? el('div', { class: 'msg-text', text: item.text }) : null,
+        item.file ? el('div', { class: 'file-card' }, icon('file', 26),
+          el('span', { class: 'file-text' },
+            el('span', { class: 'file-name', text: item.file.name }),
+            el('span', { class: 'file-size', text: VG.fileSize(item.file.size) }))) : null,
         el('div', { class: 'pending-status' }, status,
           item.status === 'failed' ? el('button', { type: 'button', class: 'link-btn', text: 'Повторить', onclick: () => VG.composer.retry(item) }) : null,
           item.status === 'sending' ? null : el('button', { type: 'button', class: 'link-btn', text: item.status === 'failed' ? 'Убрать' : 'Отменить', onclick: () => VG.composer.cancel(item) }))));
@@ -319,15 +350,33 @@
     return el('div', { class: 'empty' }, el('h3', { text: title }), text ? el('p', { text }) : null, button || null);
   }
 
+  // Ни одного чата: предлагаем, с чего начать.
+  function welcome() {
+    const option = (iconName, title, text, run) => el('button', { type: 'button', class: 'welcome-option', onclick: run },
+      el('span', { class: 'welcome-icon' }, icon(iconName, 22)),
+      el('span', { class: 'welcome-text' }, el('strong', { text: title }), el('span', { text })));
+    return el('div', { class: 'welcome' },
+      el('div', { class: 'mark mark-big', 'aria-hidden': 'true' }, el('i'), el('i'), el('i'), el('i')),
+      el('h2', { text: 'Пока нет чатов' }),
+      el('p', { text: 'С чего начнём?' }),
+      option('users', 'Создать группу', 'Переписка и голосовой чат для своих', () => VG.dialogs.createChat('group')),
+      option('megaphone', 'Создать канал', 'Пишете вы, остальные читают', () => VG.dialogs.createChat('channel')),
+      option('search', 'Найти группу или канал', 'Вступить к тем, что уже есть', () => VG.dialogs.findChats()),
+      option('edit', 'Написать сообщение', 'Лично одному человеку', () => VG.dialogs.newDm()));
+  }
+
   function renderFeed() {
     const channel = store.channel();
     const inner = $('feed-inner');
-    const textual = hasText(channel);
-    $('feed-wrap').hidden = !textual;
-    $('composer-wrap').hidden = !textual;
-    $('main').classList.toggle('voice-only', channel?.kind === 'voice');
-    inner.classList.toggle('dm', channel?.kind === 'dm');
-    if (!textual) return;
+    const writable = Boolean(channel) && store.canPost(channel);
+    $('composer-wrap').hidden = !writable;
+    $('readonly').hidden = !channel || writable;
+    inner.classList.toggle('dm', channel?.kind === 'dm' || channel?.kind === 'channel');
+    if (!channel) {
+      inner.classList.add('center');
+      reconcile(inner, [note('nochat', 'x', welcome)]);
+      return;
+    }
 
     const entry = store.entry(channel.id);
     const wasBottom = stick;
@@ -353,31 +402,35 @@
         items.push(note('start', store.title(channel), () => el('div', { class: 'history-start', text: `Начало переписки: ${store.title(channel)}` })));
       }
 
+      // Сначала размечаем дни, черту «Новые» и серии, чтобы знать, где серия кончается.
       let previous = null;
       let dividerPlaced = false;
-      for (const message of entry.list) {
+      const rows = entry.list.map((message) => {
         const newDay = !previous || VG.dayKey(previous.createdAt) !== VG.dayKey(message.createdAt);
+        const isNew = !dividerPlaced && store.unreadMarker !== null && message.id > store.unreadMarker && message.userId !== store.me.id;
+        if (isNew) dividerPlaced = true;
+        const first = newDay || isNew || previous.userId !== message.userId || Boolean(message.replyTo)
+          || message.createdAt - previous.createdAt >= GROUP_GAP;
+        previous = message;
+        return { message, newDay, isNew, first };
+      });
+
+      rows.forEach(({ message, newDay, isNew, first }, index) => {
         if (newDay) {
           const label = VG.day(message.createdAt);
           items.push(note('day' + message.id, label, () => el('div', { class: 'day' }, el('span', { text: label }))));
         }
-        const isNew = !dividerPlaced && store.unreadMarker !== null && message.id > store.unreadMarker && message.userId !== store.me.id;
-        if (isNew) {
-          dividerPlaced = true;
-          items.push(note('new', 'x', () => el('div', { class: 'new-divider' }, el('span', { text: 'Новые' }))));
-        }
-        const grouped = !newDay && !isNew && previous.userId === message.userId && !message.replyTo
-          && message.createdAt - previous.createdAt < GROUP_GAP;
+        if (isNew) items.push(note('new', 'x', () => el('div', { class: 'new-divider' }, el('span', { text: 'Новые' }))));
+        const shape = { first, tail: rows[index + 1]?.first !== false, solo: channel.kind !== 'group' };
         const author = store.user(message.userId);
         items.push({
           key: 'm' + message.id,
-          sig: JSON.stringify([message.text, message.editedAt, message.reactions, message.replyTo, message.file?.id, grouped,
+          sig: JSON.stringify([message.text, message.editedAt, message.reactions, message.replyTo, message.file?.id, shape,
             author.displayName, author.color, author.avatarFileId, store.canDeleteMessage(message), net.endpoint?.url,
             message.replyTo ? store.user(message.replyTo.userId).displayName : '']),
-          make: () => messageNode(message, grouped),
+          make: () => messageNode(message, shape),
         });
-        previous = message;
-      }
+      });
     }
 
     for (const item of store.outbox) {
@@ -387,14 +440,26 @@
 
     if (entry.loaded && !entry.list.length && !store.outbox.some((i) => i.channelId === channel.id)) {
       const saved = store.isSaved(channel);
-      items.push(note('empty', String(saved), () => emptyState(
+      const hint = store.canPost(channel) ? 'Напишите первое сообщение или перетащите сюда файл.' : 'Здесь появятся записи канала.';
+      items.push(note('empty', String(saved) + hint, () => emptyState(
         saved ? 'Ваше личное хранилище' : 'Здесь пока тихо',
-        saved ? 'Сохраняйте сюда заметки, ссылки и файлы. Видите их только вы.' : 'Напишите первое сообщение или перетащите сюда файл.',
+        saved ? 'Сохраняйте сюда заметки, ссылки и файлы. Видите их только вы.' : hint,
       )));
     }
 
+    inner.classList.toggle('center', entry.loaded && !entry.list.length && !store.outbox.some((i) => i.channelId === channel.id));
     reconcile(inner, items);
     if (wasBottom) feed().scrollTop = feed().scrollHeight;
+  }
+
+  function subtitle(channel) {
+    if (channel.kind === 'dm') {
+      if (store.isSaved(channel)) return '';
+      return store.dmPeer(channel).online ? 'в сети' : 'не в сети';
+    }
+    if (channel.kind === 'channel') return `подписчиков: ${channel.count}`;
+    const online = channel.members.filter((id) => store.user(id).online).length;
+    return `участников: ${channel.count}, в сети: ${online}`;
   }
 
   function renderHeader() {
@@ -403,28 +468,28 @@
     const actionsBox = $('chat-actions');
     title.textContent = '';
     actionsBox.textContent = '';
+    title.closest('.chat-head').hidden = !channel;
     if (!channel) return;
-    let sub = '';
-    if (channel.kind === 'dm' && !store.isSaved(channel)) {
-      const peer = store.dmPeer(channel);
-      title.append(avatar(peer, { size: 30, presence: true }));
-      sub = peer.online ? 'в сети' : 'не в сети';
-    } else {
-      title.append(channel.kind === 'dm' ? icon('star') : icon(channel.kind === 'voice' ? 'volume' : 'hash'));
-    }
-    title.append(el('h1', { text: store.title(channel) }), el('span', { class: 'chat-sub', text: sub }));
+    const saved = store.isSaved(channel);
+    const face = VG.chatFace(channel, 40);
+    title.append(el('button', { type: 'button', class: 'title-btn', title: 'Информация', onclick: () => VG.app.togglePanel('members') },
+      face,
+      el('span', { class: 'title-text' },
+        el('h1', { text: store.title(channel) }),
+        el('span', { class: 'chat-sub', text: subtitle(channel) }))));
 
     const inThisCall = VG.voice.channelId === channel.id;
-    if (channel.kind === 'dm' && !store.isSaved(channel) && !inThisCall) {
-      actionsBox.append(iconButton('phone', 'Позвонить', () => VG.voice.join(channel.id)));
+    actionsBox.append(iconButton('search', 'Поиск (Ctrl+F)', () => VG.search.toggle(), store.panel === 'search' ? 'active' : ''));
+    if ((channel.kind === 'group' || (channel.kind === 'dm' && !saved)) && !inThisCall) {
+      actionsBox.append(iconButton('phone', channel.kind === 'group' ? 'Голосовой чат' : 'Позвонить', () => VG.voice.join(channel.id)));
     }
-    if (channel.kind === 'voice' && !inThisCall) {
-      actionsBox.append(el('button', { type: 'button', class: 'btn btn-primary', text: 'Войти в голосовой', onclick: () => VG.voice.join(channel.id) }));
-    }
-    actionsBox.append(
-      iconButton('search', 'Поиск (Ctrl+F)', () => VG.search.toggle(), store.panel === 'search' ? 'active' : ''),
-      iconButton('users', 'Участники', () => VG.app.togglePanel('members'), store.panel === 'members' ? 'active' : ''),
-    );
+    const room = channel.kind === 'channel';
+    const joined = channel.kind !== 'dm' && channel.createdBy !== store.me.id;
+    actionsBox.append(iconButton('more', 'Ещё', (e) => VG.sidebar.menu(e.currentTarget, [
+      ['users', 'Информация', () => VG.app.togglePanel('members')],
+      joined && ['exit', room ? 'Отписаться' : 'Выйти из группы', () => VG.dialogs.leaveChat(channel), true],
+      store.canManage(channel) && ['trash', room ? 'Удалить канал' : 'Удалить группу', () => VG.dialogs.deleteChannel(channel), true],
+    ])));
   }
 
   function renderTyping() {
@@ -445,7 +510,10 @@
       if (stick) markRead();
     });
     // Картинки и видео меняют высоту уже после отрисовки.
-    const keep = new ResizeObserver(() => { if (stick) feed().scrollTop = feed().scrollHeight; });
+    const keep = new ResizeObserver(() => {
+      if (stick) feed().scrollTop = feed().scrollHeight;
+      else $('jump-down').hidden = feed().scrollHeight - feed().scrollTop - feed().clientHeight < 200;
+    });
     keep.observe($('feed-inner'));
     keep.observe(feed());
     $('jump-down').addEventListener('click', () => { toBottom(); markRead(); });

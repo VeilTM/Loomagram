@@ -109,7 +109,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--amber); }
 
 .avatar {
   --size: 32px; position: relative; display: inline-grid; place-items: center; flex: none;
-  width: var(--size); height: var(--size); border-radius: 36%;
+  width: var(--size); height: var(--size); border-radius: 50%;
   background: var(--c, #5c7a80); color: var(--on, #fff);
   font: 600 calc(var(--size) * .45) / 1 var(--display); user-select: none;
 }
@@ -163,3 +163,14 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--amber); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; scroll-behavior: auto !important; }
 }
+
+/* буквенные аватарки с лёгким переливом */
+.avatar:not(.avatar-icon) { background: linear-gradient(165deg, color-mix(in srgb, var(--c, #5c7a80) 76%, #fff), var(--c, #5c7a80) 55%, color-mix(in srgb, var(--c, #5c7a80) 80%, #000)); }
+
+input[type="color"] { width: 30px; height: 30px; flex: none; padding: 4px; border: 0; border-radius: 50%; cursor: pointer; background: conic-gradient(#ef7d5b, #f2b14c, #8fca6b, #5cb8e0, #c58be8, #ef7d5b); }
+input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
+input[type="color"]::-webkit-color-swatch { border: 2px solid var(--side); border-radius: 50%; }
+
+.modal:focus { outline: none; }
+.popover, .modal[open] { animation: pop .13s ease-out; }
+@keyframes pop { from { opacity: 0; transform: translateY(4px) scale(.98); } }

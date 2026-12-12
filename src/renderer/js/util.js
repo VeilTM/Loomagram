@@ -26,7 +26,10 @@ window.VG = window.VG || {};
   }
 
   const ICONS = {
+    megaphone: 'M4 10v4h3l9 5V5L7 10H4zM7 14l1.5 6H11l-1.5-5M19.5 9a4 4 0 010 6',
+    user: 'M12 12a4 4 0 100-8 4 4 0 000 8zM4.5 20a7.5 7.5 0 0115 0',
     hash: 'M5 9h15M4 15h15M10 4L8 20M16 4l-2 16',
+    power: 'M12 3v9M7 6.5a8 8 0 1010 0',
     volume: 'M4 9v6h4l5 4V5L8 9H4zM16 9a4 4 0 010 6M19 6a8 8 0 010 12',
     plus: 'M12 5v14M5 12h14',
     close: 'M6 6l12 12M18 6L6 18',
@@ -55,6 +58,11 @@ window.VG = window.VG || {};
     expand: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
     message: 'M4 5h16v11H9l-5 4z',
     warn: 'M12 4l9 16H3zM12 10v4M12 17h.01',
+    menu: 'M4 6h16M4 12h16M4 18h16',
+    more: 'M12 5h.01M12 12h.01M12 19h.01',
+    down: 'M6 9l6 6 6-6',
+    exit: 'M14 4H5v16h9M10 12h11M17 8l4 4-4 4',
+    shrink: 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5',
   };
 
   function icon(name, size) {
@@ -170,6 +178,15 @@ window.VG = window.VG || {};
     return node;
   }
 
+  // Лицо чата: собеседник, звезда «Избранного» или цветной кружок с буквой названия.
+  const PALETTE = ['#f2b14c', '#ef7d5b', '#e56b8a', '#c58be8', '#8f9cf0', '#5cb8e0', '#4fcfb4', '#8fca6b'];
+  function chatFace(channel, size, presence) {
+    if (channel.kind !== 'dm') return avatar({ color: PALETTE[channel.id % PALETTE.length] }, { name: channel.name, size });
+    if (VG.store.isSaved(channel)) return avatar(null, { size, icon: 'star' });
+    return avatar(VG.store.dmPeer(channel), { size, presence });
+  }
+  const kindIcon = (kind, size) => (kind === 'group' ? icon('users', size) : kind === 'channel' ? icon('megaphone', size) : null);
+
   const storage = {
     get(key, fallback) {
       try {
@@ -214,7 +231,8 @@ window.VG = window.VG || {};
     document.body.append(dialog);
     dialog.showModal();
     // фокус на первое поле или на «Отмена», а не на крестик
-    dialog.querySelector('.modal-body input:not([type="file"]):not([type="checkbox"]), .modal-actions .btn-ghost')?.focus();
+    dialog.tabIndex = -1;
+    (dialog.querySelector('.modal-body input:not([type="file"]):not([type="checkbox"]), .modal-actions .btn-ghost') || dialog).focus();
     return { node: dialog, close };
   }
 
@@ -311,7 +329,7 @@ window.VG = window.VG || {};
 
   Object.assign(VG, {
     $, el, icon, iconButton, reconcile, clear, time, when, day, dayKey, fileSize, linkify, avatar,
-    readableOn, storage, toast, modal, confirmDialog, popover, closePopover, emojiPicker, copy,
+    chatFace, kindIcon, readableOn, storage, toast, modal, confirmDialog, popover, closePopover, emojiPicker, copy,
     onRender, render, flush,
   });
 })(window.VG);

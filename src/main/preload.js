@@ -23,4 +23,11 @@ contextBridge.exposeInMainWorld('vibegram', {
   selectScreenSource: (id, audio) => call('screen:select', id, audio),
   setBadge: (count) => call('badge:set', count),
   showWindow: () => call('window:show'),
+  getAutostart: () => call('autostart:get'),
+  setAutostart: (enabled) => call('autostart:set', enabled),
+  getUpdateVersion: () => call('update:version'),
+  installUpdate: () => call('update:install'),
+  onUpdateReady: (callback) => {
+    ipcRenderer.on('update:ready', (_event, version) => callback(version));
+  },
 });

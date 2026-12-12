@@ -17,8 +17,9 @@ function writeConfig(name, value) {
   return file;
 }
 
-function config({ appId, productName, win, extraResources, ...rest }) {
+function config({ appId, productName, win, extraResources, publish = null, ...rest }) {
   return {
+    publish, // откуда программа берёт обновления; null — не обновляется
     appId,
     productName,
     directories: { output: 'dist', buildResources: 'build' },
@@ -36,6 +37,7 @@ async function main() {
   const serverFile = writeConfig('server.json', { mode: 'host' });
 
   await builder.build({
+    publish: 'never', // релиз выкладывается вручную
     targets: builder.Platform.WINDOWS.createTarget(),
     config: config({
       appId: 'app.vibegram.server',
@@ -50,6 +52,7 @@ async function main() {
   });
 
   await builder.build({
+    publish: 'never',
     targets: builder.Platform.WINDOWS.createTarget(),
     config: config({
       appId: 'app.vibegram.desktop',
@@ -57,7 +60,8 @@ async function main() {
       win: ['portable', 'nsis'],
       extraResources: [{ from: clientFile, to: 'vibegram.json' }],
       portable: { artifactName: 'Vibegram.exe', unpackDirName: 'VibegramClient' },
-      nsis: { artifactName: 'Vibegram-Setup.exe', oneClick: true, perMachine: false },
+      nsis: { artifactName: 'Vibegram-Setup.exe', oneClick: true, perMachine: false, include: 'build/installer.nsh' },
+      publish: [{ provider: 'github', owner: 'VeilTM', repo: 'Vibegram' }],
     }),
   });
 

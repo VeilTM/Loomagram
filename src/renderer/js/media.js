@@ -5,6 +5,9 @@
   const KIND = { mic: 1, screen: 2, screenAudio: 3 };
   const KEY = 1;
   const STEREO = 2;
+  // VP8 не хранит, в каком диапазоне цвета картинки. Без этих двух пометок получатель искажает полутона.
+  const FULL_RANGE = 4;
+  const BT601 = 8;
   const HEAD = 14; // вид, флаги, номер, время
 
   const JITTER = 0.1; // запас перед проигрыванием, сек
@@ -36,6 +39,8 @@
       kind: view.getUint8(4),
       key: Boolean(flags & KEY),
       channels: flags & STEREO ? 2 : 1,
+      fullRange: Boolean(flags & FULL_RANGE),
+      matrix: flags & BT601 ? 'smpte170m' : 'bt709',
       seq: view.getUint32(6),
       timestamp: view.getFloat64(10),
       data: new Uint8Array(buffer, 4 + HEAD),
@@ -95,6 +100,13 @@
     let keyAt = 0;
     let wantKey = true;
     let stopped = false;
+    let colorFlags = 0;
+
+    function output(chunk, meta) {
+      const color = meta?.decoderConfig?.colorSpace;
+      if (color) colorFlags = (color.fullRange ? FULL_RANGE : 0) | (color.matrix === 'smpte170m' ? BT601 : 0);
+      send(pack(KIND.screen, (chunk.type === 'key' ? KEY : 0) | colorFlags, seq++, chunk));
+    }
 
     function encode(frame) {
       try {
@@ -107,10 +119,7 @@
           close(encoder);
           size = next;
           wantKey = true;
-          encoder = new VideoEncoder({
-            output: (chunk) => send(pack(KIND.screen, chunk.type === 'key' ? KEY : 0, seq++, chunk)),
-            error: (error) => console.warn('video encode', error),
-          });
+          encoder = new VideoEncoder({ output, error: (error) => console.warn('video encode', error) });
           encoder.configure({ codec: 'vp8', width, height, bitrate: 2_000_000, framerate: 15, latencyMode: 'realtime' });
         }
         const now = performance.now();
@@ -203,7 +212,9 @@
   // Экран участника рисуется на <canvas>.
   function videoPlayer(onFirstFrame) {
     const canvas = document.createElement('canvas');
-    const paint = canvas.getContext('2d');
+    // Обычная память вместо видеослоя: в полноэкранном режиме слой даёт другие цвета и следы от курсора.
+    const paint = canvas.getContext('2d', { alpha: false, willReadFrequently: true });
+    let configured = '';
     let decoder = null;
     let last = 0;
     let broken = false;
@@ -217,8 +228,11 @@
           broken = true;
           return;
         }
-        if (!decoder || decoder.state === 'closed') {
+        const color = `${packet.fullRange}/${packet.matrix}`;
+        if (!decoder || decoder.state === 'closed' || (packet.key && color !== configured)) {
           if (!packet.key) return;
+          close(decoder);
+          configured = color;
           decoder = new VideoDecoder({
             output: (frame) => {
               if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
@@ -232,7 +246,11 @@
             },
             error: (error) => console.warn('video decode', error),
           });
-          decoder.configure({ codec: 'vp8', optimizeForLatency: true });
+          decoder.configure({
+            codec: 'vp8',
+            optimizeForLatency: true,
+            colorSpace: { primaries: 'bt709', transfer: 'iec61966-2-1', matrix: packet.matrix, fullRange: packet.fullRange },
+          });
         }
         broken = false;
         last = packet.seq;

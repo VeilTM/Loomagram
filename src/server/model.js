@@ -23,10 +23,30 @@ function createModel(db, hub) {
     db.all('SELECT user_id FROM channel_members WHERE channel_id = ? ORDER BY user_id', channelId)
       .map((row) => row.user_id);
 
+  const isMember = (channelId, userId) =>
+    db.get('SELECT 1 AS x FROM channel_members WHERE channel_id = ? AND user_id = ?', channelId, userId) !== undefined;
+
+  // Чат без type и не личный — общий чат прошлых версий: он скрыт от всех.
   const canAccess = (channel, userId) =>
-    channel.kind !== 'dm' ||
-    db.get('SELECT 1 AS x FROM channel_members WHERE channel_id = ? AND user_id = ?', channel.id, userId) !==
-      undefined;
+    (channel.kind === 'dm' || channel.type !== null) && isMember(channel.id, userId);
+
+  /** Последнее сообщение для списка чатов. */
+  function lastMessage(channelId) {
+    const row = db.get(
+      `SELECT m.id, m.user_id, m.text, m.created_at, f.name AS file_name
+       FROM messages m LEFT JOIN files f ON f.id = m.file_id
+       WHERE m.channel_id = ? ORDER BY m.id DESC LIMIT 1`,
+      channelId,
+    );
+    if (!row) return null;
+    return {
+      id: row.id,
+      userId: row.user_id,
+      text: row.text.slice(0, 200),
+      fileName: row.file_name ?? null,
+      createdAt: row.created_at,
+    };
+  }
 
   const channelRow = (id) => db.get('SELECT * FROM channels WHERE id = ?', id);
 
@@ -38,30 +58,35 @@ function createModel(db, hub) {
   }
 
   function publicChannel(row, userId) {
-    const last = db.get('SELECT MAX(id) AS id FROM messages WHERE channel_id = ?', row.id).id;
+    const last = lastMessage(row.id);
     const read = db.get('SELECT message_id FROM reads WHERE user_id = ? AND channel_id = ?', userId, row.id);
     const lastReadId = read ? read.message_id : null;
     const unread = db.get(
       'SELECT COUNT(*) AS n FROM messages WHERE channel_id = ? AND id > ? AND user_id != ?',
       row.id, lastReadId ?? 0, userId,
     ).n;
+    const kind = row.kind === 'dm' ? 'dm' : row.type;
+    const members = memberIds(row.id);
+    // Кто подписан на канал, видят только его создатель и хозяин сервера.
+    const hidden = kind === 'channel' && row.created_by !== userId && userRow(userId).is_owner !== 1;
     return {
       id: row.id,
       name: row.name,
-      kind: row.kind,
-      members: row.kind === 'dm' ? memberIds(row.id) : [],
+      kind,
+      members: hidden ? [userId] : members,
+      count: members.length,
       createdBy: row.created_by,
-      lastMessageId: last,
+      lastMessageId: last ? last.id : null,
       lastReadId,
       unread,
+      last,
     };
   }
 
   const listChannels = (userId) =>
     db.all(
-      `SELECT * FROM channels c WHERE c.kind != 'dm' OR EXISTS
-         (SELECT 1 FROM channel_members m WHERE m.channel_id = c.id AND m.user_id = ?)
-       ORDER BY c.id`,
+      `SELECT c.* FROM channels c JOIN channel_members m ON m.channel_id = c.id AND m.user_id = ?
+       WHERE c.kind = 'dm' OR c.type IS NOT NULL ORDER BY c.id`,
       userId,
     ).map((row) => publicChannel(row, userId));
 
@@ -114,6 +139,8 @@ function createModel(db, hub) {
     listUsers,
     memberIds,
     canAccess,
+    isMember,
+    lastMessage,
     channelRow,
     requireChannel,
     publicChannel,

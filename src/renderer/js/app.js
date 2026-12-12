@@ -64,7 +64,7 @@
     } else {
       store.channels.set(channel.id, { unread: 0, lastReadId: null, lastMessageId: null, members: [], ...channel });
     }
-    VG.render('sidebar', 'incoming');
+    VG.render('rail', 'sidebar', 'incoming');
     updateBadge();
   }
 
@@ -88,6 +88,13 @@
     // ответ на send и событие message несут одно и то же — считаем только раз
     if (message.id > (channel.lastMessageId || 0)) {
       channel.lastMessageId = message.id;
+      channel.last = {
+        id: message.id,
+        userId: message.userId,
+        text: message.text,
+        fileName: message.file?.name ?? null,
+        createdAt: message.createdAt,
+      };
       if (message.userId !== store.me.id) {
         if (!VG.chat.isWatching(channel.id)) {
           if (store.current === channel.id && store.unreadMarker === null && !document.hasFocus()) {
@@ -96,10 +103,11 @@
           channel.unread = (channel.unread || 0) + 1;
         }
         const author = store.user(message.userId).displayName;
-        notify(channel.kind === 'dm' ? author : `${author} в #${channel.name}`, store.preview(message), channel.id);
+        const where = { dm: author, group: `${author} в «${channel.name}»`, channel: channel.name }[channel.kind];
+        notify(where, store.preview(message), channel.id);
       }
     }
-    VG.render('sidebar', 'feed');
+    VG.render('rail', 'sidebar', 'feed');
     VG.flush();
     VG.chat.markRead();
     updateBadge();
@@ -122,8 +130,8 @@
     const exists = store.channels.has(store.current);
     if (fresh || !exists) {
       const saved = storage.get('channel', null);
-      const fallback = store.byKind('text')[0] || [...store.channels.values()][0];
-      const target = !fresh && exists ? store.current : store.channels.has(saved) && store.channels.get(saved).kind !== 'voice' ? saved : fallback?.id;
+      const fallback = [...store.channels.values()][0];
+      const target = !fresh && exists ? store.current : store.channels.has(saved) ? saved : fallback?.id;
       if (!exists) store.current = null;
       if (target !== undefined) VG.chat.open(target);
     } else {
@@ -140,6 +148,11 @@
   }
 
   function onUpdated({ message }) {
+    const channel = store.channels.get(message.channelId);
+    if (channel?.last?.id === message.id) {
+      channel.last = { ...channel.last, text: message.text };
+      VG.render('sidebar');
+    }
     const entry = store.cache.get(message.channelId);
     if (!entry) return;
     entry.list = entry.list.map((m) => {
@@ -150,8 +163,9 @@
     VG.render('feed');
   }
 
-  function onDeleted({ channelId, messageId }) {
+  function onDeleted({ channelId, messageId, last }) {
     const channel = store.channels.get(channelId);
+    if (channel && last !== undefined) channel.last = last;
     const entry = store.cache.get(channelId);
     const gone = entry?.list.find((m) => m.id === messageId);
     if (entry) {
@@ -161,7 +175,7 @@
     const wasUnread = channel && channel.unread > 0 && messageId > (channel.lastReadId || 0);
     if (wasUnread && gone?.userId !== store.me.id) channel.unread -= 1;
     VG.composer.forget(messageId);
-    VG.render('feed', 'sidebar');
+    VG.render('feed', 'rail', 'sidebar');
     updateBadge();
   }
 
@@ -184,11 +198,12 @@
       const list = store.cache.get(channelId)?.list;
       if (list) channel.unread = list.filter((m) => m.id > messageId && m.userId !== store.me.id).length;
     }
-    VG.render('sidebar');
+    VG.render('rail', 'sidebar');
     updateBadge();
   }
 
   function onChannelDeleted({ channelId }) {
+    if (!store.channels.has(channelId)) return;
     if (VG.voice.channelId === channelId) VG.voice.leave({ local: true });
     const wasCurrent = store.current === channelId;
     store.channels.delete(channelId);
@@ -198,9 +213,9 @@
     if (wasCurrent) {
       VG.composer.reset();
       store.current = null;
-      const next = store.byKind('text')[0] || [...store.channels.values()][0];
+      const next = [...store.channels.values()][0];
       if (next) VG.chat.open(next.id);
-      VG.toast('Канал удалён');
+      VG.toast('Чат убран из списка');
     }
     store.drafts.delete(channelId);
     VG.render();
@@ -224,7 +239,9 @@
     store.reset();
     VG.calls.reset();
     VG.search.reset();
-    for (const id of ['side-list', 'mebar', 'feed-inner', 'rightbar', 'stage', 'callbar', 'incoming']) VG.clear($(id));
+    VG.sidebar.closeDrawer();
+    for (const id of ['rail-list', 'side-list', 'feed-inner', 'rightbar', 'stage', 'callbar', 'incoming']) VG.clear($(id));
+    $('chat-filter').value = '';
     $('stage').hidden = true;
     $('callbar').hidden = true;
     started = false;
@@ -239,14 +256,16 @@
     VG.screens.init();
     VG.chat.init();
     VG.composer.init();
+    VG.sidebar.init();
     VG.onRender('right', renderRight);
 
-    store.panel = storage.get('members', window.innerWidth >= 1000) && window.innerWidth >= 1000 ? 'members' : null;
+    // Как в Telegram, правая панель открывается по щелчку на шапке, а не сама.
+    store.panel = storage.get('members', false) && window.innerWidth >= 1200 ? 'members' : null;
 
     net.on('status', (status) => {
       if (status === 'offline') return;
       VG.screens.onStatus();
-      if (store.me) VG.render('status', 'me', 'feed');
+      if (store.me) VG.render('status', 'feed');
     });
     net.on('ready', onReady);
     net.on('lost', () => VG.voice.lost());
@@ -264,7 +283,6 @@
     net.on('voice_kicked', () => VG.voice.kicked());
     net.on('media', (packet) => VG.voice.onMedia(packet));
 
-    $('btn-server').addEventListener('click', () => VG.dialogs.serverPanel());
     window.vibegram.onHostStatus((status) => VG.dialogs.onHostStatus(status));
 
     window.addEventListener('focus', () => {
@@ -277,7 +295,7 @@
     document.addEventListener('keydown', (e) => {
       if ($('screen-app').hidden || document.querySelector('dialog[open]')) return;
       if (e.key === 'Escape') {
-        if (VG.closePopover() || VG.composer.cancelContext()) e.preventDefault();
+        if (VG.closePopover() || VG.sidebar.closeDrawer() || VG.calls.collapse() || VG.composer.cancelContext()) e.preventDefault();
         else if (store.panel === 'search') togglePanel(null);
       } else if ((e.ctrlKey || e.metaKey) && e.code === 'KeyF') {
         e.preventDefault();

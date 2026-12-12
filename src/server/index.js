@@ -19,9 +19,7 @@ function createContext({ db, dataDir, accessToken, signChallenge }) {
 
   /** Событие всем, кто видит канал; exceptUserId — кроме этого пользователя. */
   ctx.toChannel = (channel, payload, exceptUserId) => {
-    // У удалённого канала участников уже не спросить, но DM удалить нельзя.
-    const audience = channel.kind === 'dm' ? model.memberIds(channel.id) : hub.users.keys();
-    for (const userId of audience) {
+    for (const userId of model.memberIds(channel.id)) {
       if (userId !== exceptUserId) hub.sendUser(userId, payload);
     }
   };

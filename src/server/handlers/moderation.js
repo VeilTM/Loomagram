@@ -19,7 +19,9 @@ function moderationHandlers({ db, model, hub, files, toChannel }) {
     const rows = db.all('SELECT id, channel_id, file_id FROM messages WHERE user_id = ?', userId);
     db.run('DELETE FROM messages WHERE user_id = ?', userId);
     for (const row of rows) {
-      toChannel(model.channelRow(row.channel_id), { t: 'message_deleted', channelId: row.channel_id, messageId: row.id });
+      toChannel(model.channelRow(row.channel_id), {
+        t: 'message_deleted', channelId: row.channel_id, messageId: row.id, last: model.lastMessage(row.channel_id),
+      });
     }
     files.removeUnused(rows.map((row) => row.file_id));
   }

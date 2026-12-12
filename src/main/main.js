@@ -7,6 +7,7 @@ const {
 } = require('electron');
 const { createHost } = require('./host');
 const { resolveInvite } = require('./resolve');
+const { isInstalled, createAutostart, createUpdater, startHidden, markHidden } = require('./updater');
 
 // Одна кодовая база, две сборки: сервер владельца и клиент для всех, в который вшит этот сервер.
 // Что именно собрано, сказано в resources/vibegram.json; при запуске из исходников это сервер.
@@ -40,6 +41,8 @@ let host = null;
 let quitting = false;
 let screenChoice = null;
 let trayHintShown = false;
+let autostart = null;
+let updater = null;
 
 const send = (channel, value) => {
   if (win && !win.isDestroyed()) win.webContents.send(channel, value);
@@ -69,8 +72,9 @@ function showWindow() {
   win.focus();
 }
 
-function createWindow() {
+function createWindow({ show = true } = {}) {
   win = new BrowserWindow({
+    show,
     width: 1200,
     height: 780,
     minWidth: 800,
@@ -100,19 +104,23 @@ function createWindow() {
   win.webContents.on('before-input-event', (_event, input) => {
     if (input.type === 'keyDown' && input.key === 'F12') win.webContents.toggleDevTools();
   });
-  // Пока ПК работает сервером, крестик прячет окно в трей, чтобы друг не отвалился.
+  // Крестик прячет окно в трей: клиент продолжает получать сообщения и звонки,
+  // а у владельца не отваливаются друзья, пока ПК работает сервером.
   win.on('close', (event) => {
-    if (quitting || !host?.isRunning()) return;
+    if (quitting || (isHost && !host?.isRunning())) return;
     event.preventDefault();
     win.hide();
     if (!trayHintShown) {
       trayHintShown = true;
       tray.displayBalloon({
         title: 'Vibegram работает в фоне',
-        content: 'Сервер остаётся включённым. Выйти можно через значок в трее.',
+        content: isHost
+          ? 'Сервер остаётся включённым. Выйти можно через значок в трее.'
+          : 'Сообщения и звонки продолжают приходить. Выйти можно через значок в трее.',
       });
     }
   });
+  win.on('session-end', () => { quitting = true; });
   win.on('closed', () => { win = null; });
   win.on('focus', () => win.flashFrame(false));
   win.loadFile(rendererFile);
@@ -163,6 +171,10 @@ function registerIpc() {
     screenChoice = { id: String(id), audio: Boolean(audio) };
   });
   handle('window:show', () => showWindow());
+  handle('autostart:get', () => autostart.state());
+  handle('autostart:set', (enabled) => autostart.set(Boolean(enabled)));
+  handle('update:version', () => updater?.version() ?? null);
+  handle('update:install', () => updater?.install());
   handle('badge:set', (count) => {
     const unread = Number(count) || 0;
     tray.setToolTip(unread ? `Vibegram — непрочитанных: ${unread}` : 'Vibegram');
@@ -191,11 +203,46 @@ function setupPermissions() {
   });
 }
 
+// Есть ли что терять при внезапном перезапуске: звонок, черновик или неотправленное.
+async function isBusy() {
+  if (!win || win.isDestroyed()) return false;
+  try {
+    return await win.webContents.executeJavaScript(`(() => {
+      const v = window.VG;
+      if (!v?.store) return false;
+      return Boolean(v.voice?.channelId != null || v.store.outbox.length
+        || document.getElementById('input')?.value.trim()
+        || [...v.store.drafts.values()].some((d) => d.text.trim() || d.files.length));
+    })()`);
+  } catch {
+    return true;
+  }
+}
+
+function setupUpdates() {
+  // --profile — это проверочные копии: им нечего делать в автозагрузке.
+  const installed = app.isPackaged && !isHost && isInstalled(process.execPath);
+  autostart = createAutostart({ app, available: installed && !suffix });
+  autostart.setDefault();
+  if (!installed) return;
+  updater = createUpdater({
+    autoUpdater: require('electron-updater').autoUpdater,
+    isHidden: () => !win || !win.isVisible(),
+    isBusy,
+    beforeSilentInstall: () => markHidden(app.getPath('userData')),
+    onReady: (version) => send('update:ready', version),
+  });
+  updater.start();
+}
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', showWindow);
   app.setAppUserModelId(`app.vibegram.${isHost ? 'server' : 'desktop'}`); // без этого Windows не показывает уведомления
+  // Отдельный видеослой Windows на части видеокарт меняет цвета демонстрации и оставляет след курсора.
+  app.commandLine.appendSwitch('disable-direct-composition-video-overlays');
+
   app.whenReady().then(() => {
     host = createHost({
       dataDir: app.getPath('userData'),
@@ -205,7 +252,8 @@ if (!app.requestSingleInstanceLock()) {
     setupPermissions();
     registerIpc();
     createTray();
-    createWindow();
+    createWindow({ show: !startHidden(process.argv, app.getPath('userData')) });
+    setupUpdates();
   });
   app.on('window-all-closed', () => app.quit());
   app.on('before-quit', (event) => {

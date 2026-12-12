@@ -1,40 +1,111 @@
-/* Левая колонка (каналы, голосовые, личные чаты), участники и карточка пользователя. */
+/* Колонка папок и серверов, список чатов, меню, участники и карточка пользователя. */
 'use strict';
 
 (function (VG) {
   const { $, el, icon, iconButton, avatar, reconcile, store, net } = VG;
 
   const badge = (count) => (count > 0 ? el('span', { class: 'badge', text: count > 99 ? '99+' : String(count) }) : null);
+  const unreadOf = (channels) => channels.reduce((sum, c) => sum + (c.unread || 0), 0);
+  let filter = ''; // то, что набрано в поиске по чатам
 
-  function heading(key, text, label, onAdd) {
+  /* ---------- колонка папок ---------- */
+
+  function folder(key, label, face, active, unread, onclick) {
     return {
       key,
-      sig: text,
-      make: () => el('div', { class: 'group-head' }, el('h3', { text }), onAdd ? iconButton('plus', label, onAdd, 'small') : null),
+      sig: JSON.stringify([label, active, unread]),
+      make: () => el('button', {
+        type: 'button',
+        class: 'folder' + (active ? ' active' : ''),
+        title: label,
+        'aria-current': active ? 'true' : null,
+        onclick,
+      }, face(), el('span', { class: 'folder-name', text: label }), badge(unread)),
     };
   }
 
-  function channelRow(channel) {
+  // Папки как в Telegram.
+  const FOLDERS = [
+    [null, 'Все', 'message'],
+    ['dm', 'Личные', 'user'],
+    ['group', 'Группы', 'users'],
+    ['channel', 'Каналы', 'megaphone'],
+  ];
+
+  function renderRail() {
+    if (!store.me) return;
+    reconcile($('rail-list'), FOLDERS.map(([space, label, iconName]) => folder(String(space), label,
+      () => icon(iconName, 22), store.space === space, unreadOf(store.inSpace(space)), () => showSpace(space))));
+  }
+
+  function showSpace(space) {
+    store.space = space;
+    filter = '';
+    $('chat-filter').value = '';
+    VG.render('rail', 'sidebar');
+  }
+
+  function menu(anchor, entries) {
+    VG.popover(anchor, entries.filter(Boolean).map(([iconName, text, run, danger]) => el('button', {
+      type: 'button',
+      class: 'menu-item' + (danger ? ' danger' : ''),
+      onclick: () => { VG.closePopover(); run(); },
+    }, icon(iconName), el('span', { text }))), 'menu');
+  }
+
+  function composeMenu(anchor) {
+    menu(anchor, [
+      ['users', 'Новая группа', () => VG.dialogs.createChat('group')],
+      ['megaphone', 'Новый канал', () => VG.dialogs.createChat('channel')],
+      ['edit', 'Написать сообщение', () => VG.dialogs.newDm()],
+      ['search', 'Найти группу или канал', () => VG.dialogs.findChats()],
+    ]);
+  }
+
+  /* ---------- список чатов ---------- */
+
+  function preview(channel) {
+    const last = channel.last;
+    if (!last) return 'Нет сообщений';
+    const text = last.text ? last.text.replace(/\s+/g, ' ') : last.fileName ? `📎 ${last.fileName}` : 'Вложение';
+    if (channel.kind === 'channel') return text;
+    if (channel.kind === 'dm') return last.userId === store.me.id ? `Вы: ${text}` : text;
+    return `${last.userId === store.me.id ? 'Вы' : store.user(last.userId).displayName}: ${text}`;
+  }
+
+  // Время в списке: сегодня — часы, раньше — дата.
+  const shortDate = (ms) => (VG.dayKey(ms) === VG.dayKey(Date.now())
+    ? VG.time(ms)
+    : new Date(ms).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' }));
+
+  function chatRow(channel) {
     const current = store.current === channel.id;
-    const deletable = store.canDeleteChannel(channel);
-    const voice = channel.kind === 'voice';
+    const dm = channel.kind === 'dm';
+    const saved = dm && store.isSaved(channel);
+    const peer = dm && !saved ? store.dmPeer(channel) : null;
+    const participants = store.voice.get(channel.id) || [];
+    const title = store.title(channel);
+    const sub = !participants.length ? preview(channel) : dm ? 'идёт звонок' : `голосовой чат: ${participants.length}`;
+    const voiced = participants.length > 0 && channel.kind === 'group';
+    const time = channel.last ? shortDate(channel.last.createdAt) : '';
     return {
       key: 'c' + channel.id,
-      sig: JSON.stringify([channel.name, current, channel.unread, deletable, VG.voice.channelId === channel.id]),
-      make: () => el('div', {
-        class: 'nav-row' + (current ? ' current' : '') + (channel.unread ? ' unread' : '') + (VG.voice.channelId === channel.id ? ' joined' : ''),
-      },
-      el('button', {
+      sig: JSON.stringify([title, sub, time, current, channel.unread, participants.length, VG.voice.channelId === channel.id,
+        peer && [peer.color, peer.avatarFileId, peer.online], net.endpoint?.url]),
+      make: () => el('button', {
         type: 'button',
-        class: 'nav-main',
+        class: 'chat-row' + (current ? ' current' : '') + (VG.voice.channelId === channel.id ? ' joined' : '') + (voiced ? ' has-voice' : ''),
         'aria-current': current ? 'page' : null,
-        title: voice ? 'Войти в голосовой канал' : channel.name,
-        onclick: () => {
-          VG.chat.open(channel.id);
-          if (voice) VG.voice.join(channel.id);
-        },
-      }, icon(voice ? 'volume' : 'hash'), el('span', { class: 'nav-name', text: channel.name }), badge(channel.unread)),
-      deletable ? iconButton('trash', 'Удалить канал', () => VG.dialogs.deleteChannel(channel), 'small row-action') : null),
+        onclick: () => VG.chat.open(channel.id),
+      },
+      VG.chatFace(channel, 46, true),
+      el('span', { class: 'chat-row-text' },
+        el('span', { class: 'chat-row-line' },
+          el('span', { class: 'chat-row-name' }, VG.kindIcon(channel.kind, 14), el('span', { text: title })),
+          el('span', { class: 'chat-row-time', text: time })),
+        el('span', { class: 'chat-row-line' },
+          el('span', { class: 'chat-row-sub' + (participants.length ? ' live' : ''), text: sub }),
+          badge(channel.unread)))),
     };
   }
 
@@ -55,7 +126,7 @@
           dataset: { voiceUser: p.userId },
           onclick: (e) => userCard(user.id, e.currentTarget),
         },
-        avatar(user, { size: 20 }),
+        avatar(user, { size: 26 }),
         el('span', { class: 'nav-name', text: user.displayName }),
         p.screen ? el('span', { class: 'live-tag', text: 'экран' }) : null,
         p.muted ? icon('micOff', 14) : null,
@@ -64,82 +135,116 @@
     };
   }
 
-  function dmRow(channel, saved) {
-    const current = channel && store.current === channel.id;
-    const peer = saved ? store.me : store.dmPeer(channel);
-    const unread = channel?.unread || 0;
-    const inCall = channel && (store.voice.get(channel.id) || []).length > 0;
-    return {
-      key: saved ? 'saved' : 'd' + channel.id,
-      sig: JSON.stringify([current, unread, inCall, peer.displayName, peer.color, peer.avatarFileId, peer.online, net.endpoint?.url]),
-      make: () => el('div', { class: 'nav-row dm-row' + (current ? ' current' : '') + (unread ? ' unread' : '') },
-        el('button', {
-          type: 'button',
-          class: 'nav-main',
-          'aria-current': current ? 'page' : null,
-          onclick: () => (saved ? openDm(store.me.id) : VG.chat.open(channel.id)),
-        },
-        saved ? avatar(null, { size: 30, icon: 'star', class: 'saved' }) : avatar(peer, { size: 30, presence: true }),
-        el('span', { class: 'nav-name', text: saved ? 'Избранное' : peer.displayName }),
-        inCall ? el('span', { class: 'live-tag', text: 'звонок' }) : null,
-        badge(unread))),
-    };
+  /** По свежести последнего сообщения; пустые — новые выше. */
+  function ordered(channels) {
+    const stamp = (c) => c.last?.createdAt || 0;
+    return channels.sort((a, b) => stamp(b) - stamp(a) || b.id - a.id);
   }
 
   function renderSidebar() {
     if (!store.me) return;
-    const text = store.byKind('text');
-    const voice = store.byKind('voice');
-    const items = [
-      heading('h-text', 'Каналы', 'Создать канал', store.me.isOwner ? () => VG.dialogs.createChannel('text') : null),
-      ...text.map(channelRow),
-      heading('h-voice', 'Голосовые', 'Создать голосовой канал', store.me.isOwner ? () => VG.dialogs.createChannel('voice') : null),
-      ...voice.flatMap((c) => [channelRow(c), voiceMembers(c)]).filter(Boolean),
-      heading('h-dm', 'Личные', 'Написать кому-нибудь', () => VG.dialogs.newDm()),
-      dmRow(store.saved(), true),
-      ...store.dms().map((c) => dmRow(c, false)),
-    ];
+    const needle = filter.trim().toLocaleLowerCase('ru');
+    // Поиск идёт по всем чатам сразу, без него — только по открытой папке.
+    const channels = needle
+      ? [...store.channels.values()].filter((c) => store.title(c).toLocaleLowerCase('ru').includes(needle))
+      : store.inSpace(store.space).filter((c) => !(c.kind === 'dm' && store.isSaved(c) && !c.last && store.current !== c.id));
+    const items = ordered(channels).flatMap((c) => [chatRow(c), c.kind === 'group' ? voiceMembers(c) : null]).filter(Boolean);
+
+    if (needle && (store.space === null || store.space === 'dm')) {
+      // Людей, которым ещё не писали, тоже можно найти по имени.
+      const known = new Set(store.dms().map((c) => store.dmPeer(c).id));
+      for (const user of store.users.values()) {
+        if (user.id === store.me.id || user.banned || known.has(user.id)) continue;
+        if (user.displayName.toLocaleLowerCase('ru').includes(needle)) items.push(userRow(user));
+      }
+    }
+    if (!items.length) {
+      items.push({ key: 'none', sig: needle, make: () => el('p', { class: 'list-empty', text: needle ? 'Ничего не нашлось' : 'Здесь пока нет чатов' }) });
+    }
     reconcile($('side-list'), items);
     VG.voice.paintSpeaking();
   }
 
-  function renderMe() {
-    if (!store.me) return;
-    const me = store.me;
-    reconcile($('mebar'), [{
-      key: 'me',
-      sig: JSON.stringify([me.displayName, me.username, me.color, me.avatarFileId, net.status === 'online', net.endpoint?.url]),
-      make: () => el('button', { type: 'button', class: 'me', title: 'Настроить профиль', onclick: () => VG.dialogs.profile() },
-        avatar({ ...me, online: net.status === 'online' }, { size: 36, presence: true }),
-        el('span', { class: 'me-text' },
-          el('span', { class: 'me-name', text: me.displayName }),
-          el('span', { class: 'me-sub', text: '@' + me.username }))),
-    }]);
-  }
+  /* ---------- выезжающее меню ---------- */
 
   const VIA = { lan: 'через локальную сеть', tailscale: 'через Tailscale', internet: 'через интернет', custom: 'по своему адресу', host: 'ваш сервер' };
 
+  function closeDrawer() {
+    const drawer = $('drawer');
+    if (drawer.hidden) return false;
+    drawer.hidden = true;
+    drawer.textContent = '';
+    return true;
+  }
+
+  // Переключатель «вместе с Windows»: виден только у установленной программы.
+  function autostartToggle() {
+    const mark = el('span', { class: 'switch', 'aria-hidden': 'true' });
+    const button = el('button', { type: 'button', class: 'menu-item', role: 'switch', hidden: true },
+      icon('power', 20), el('span', { text: 'Запуск с Windows' }), mark);
+    const paint = (state) => {
+      button.hidden = !state.available;
+      button.setAttribute('aria-checked', String(state.enabled));
+    };
+    button.addEventListener('click', () => {
+      window.vibegram.setAutostart(button.getAttribute('aria-checked') !== 'true')
+        .then(paint).catch((e) => VG.toast(e.message, 'error'));
+    });
+    window.vibegram.getAutostart().then(paint).catch(() => {});
+    return button;
+  }
+
+  function openDrawer() {
+    if (!store.me) return;
+    const me = store.me;
+    const item = (iconName, text, run, danger) => el('button', {
+      type: 'button',
+      class: 'menu-item' + (danger ? ' danger' : ''),
+      onclick: () => { closeDrawer(); run(); },
+    }, icon(iconName, 20), el('span', { text }));
+    const drawer = $('drawer');
+    drawer.textContent = '';
+    drawer.append(el('div', { class: 'drawer' },
+      el('div', { class: 'drawer-top' },
+        avatar({ ...me, online: net.status === 'online' }, { size: 56, presence: true }),
+        el('strong', { text: me.displayName }),
+        el('span', { text: `@${me.username}` }),
+        el('span', { text: net.status === 'online' ? `подключено ${VIA[net.endpoint?.via] || ''}` : 'переподключаюсь…' })),
+      item('user', 'Мой профиль', () => VG.dialogs.profile()),
+      item('users', 'Создать группу', () => VG.dialogs.createChat('group')),
+      item('megaphone', 'Создать канал', () => VG.dialogs.createChat('channel')),
+      item('search', 'Найти группу или канал', () => VG.dialogs.findChats()),
+      item('star', 'Избранное', () => openDm(me.id)),
+      VG.screens.mode() === 'host' ? item('server', 'Доступ к моему ПК', () => VG.dialogs.serverPanel()) : null,
+      autostartToggle(),
+      item('exit', 'Выйти из аккаунта', () => VG.screens.logout(), true)));
+    drawer.hidden = false;
+    drawer.querySelector('.menu-item')?.focus({ preventScroll: true });
+  }
+
+  /* ---------- состояние связи ---------- */
+
   let liveHostStatus = null;
 
+  // Как в Telegram: строка видна, только когда что-то не так.
   function renderStatus() {
     const plate = $('status-plate');
     const online = net.status === 'online';
-    const hosting = VG.screens.mode() === 'host';
-    const tunnel = hosting ? (liveHostStatus || net.endpoint?.hostStatus)?.tunnel : null;
+    const tunnel = VG.screens.mode() === 'host' ? (liveHostStatus || net.endpoint?.hostStatus)?.tunnel : null;
     // Хосту важнее всего знать, может ли вообще кто-то зайти из интернета.
-    const hidden = tunnel === 'error';
-    plate.className = 'status ' + (online && !hidden ? 'ok' : 'wait');
-    plate.textContent = !online ? 'переподключаюсь…'
-      : hidden ? 'сервер не виден из интернета'
-        : `подключено · ${VIA[net.endpoint?.via] || 'к серверу'}`;
-    plate.title = online ? net.endpoint?.url || '' : net.lastError;
-    $('btn-server').hidden = !hosting;
+    const unreachable = tunnel === 'error';
+    plate.hidden = online && !unreachable;
+    plate.className = 'status wait';
+    plate.textContent = online ? 'сервер не виден из интернета' : 'Соединение…';
+    plate.title = online ? '' : net.lastError;
   }
 
   function onHostStatus(status) {
     liveHostStatus = status;
     renderStatus();
   }
+
+  /* ---------- участники ---------- */
 
   function userRow(user) {
     return {
@@ -150,24 +255,47 @@
         class: 'member' + (user.online ? '' : ' offline'),
         onclick: (e) => userCard(user.id, e.currentTarget),
       },
-      avatar(user, { size: 32, presence: true }),
-      el('span', { class: 'nav-name', text: user.banned ? `${user.displayName} (заблокирован)` : user.displayName }),
-      user.isOwner ? el('span', { class: 'owner-tag', title: 'Владелец сервера' }, icon('server', 13)) : null),
+      avatar(user, { size: 40, presence: true }),
+      el('span', { class: 'member-text' },
+        el('span', { class: 'nav-name', text: user.banned ? `${user.displayName} (заблокирован)` : user.displayName }),
+        el('span', { class: 'member-sub', text: user.online ? 'в сети' : 'не в сети' })),
+      user.isOwner ? el('span', { class: 'owner-tag', title: 'Владелец сервера', text: 'админ' }) : null),
     };
   }
 
   function renderMembers(container) {
     const channel = store.channel();
-    let users = [...store.users.values()];
-    if (channel?.kind === 'dm') users = users.filter((u) => channel.members.includes(u.id));
-    else if (!store.me.isOwner) users = users.filter((u) => !u.banned);
-    users.sort((a, b) => a.displayName.localeCompare(b.displayName, 'ru'));
-    const online = users.filter((u) => u.online);
-    const offline = users.filter((u) => !u.online);
-    const items = [];
-    if (online.length) items.push({ key: 'on', sig: String(online.length), make: () => el('h3', { text: `В сети — ${online.length}` }) }, ...online.map(userRow));
-    if (offline.length) items.push({ key: 'off', sig: String(offline.length), make: () => el('h3', { text: `Не в сети — ${offline.length}` }) }, ...offline.map(userRow));
-    reconcile(container, items);
+    if (!channel) {
+      VG.clear(container);
+      return;
+    }
+    const users = [...store.users.values()].filter((u) => channel.members.includes(u.id));
+    users.sort((a, b) => Number(b.online) - Number(a.online) || a.displayName.localeCompare(b.displayName, 'ru'));
+
+    const title = store.title(channel);
+    const peer = channel.kind === 'dm' && !store.isSaved(channel) ? store.dmPeer(channel) : null;
+    const sub = peer ? (peer.online ? 'в сети' : 'не в сети')
+      : channel.kind === 'dm' ? '' : channel.kind === 'channel' ? `подписчиков: ${channel.count}` : `участников: ${channel.count}`;
+    // Подписчиков канала видит только тот, кто им управляет.
+    const listed = channel.kind === 'group' || (channel.kind === 'channel' && store.canManage(channel));
+    reconcile(container, [
+      {
+        key: 'head',
+        sig: 'head',
+        make: () => el('div', { class: 'panel-head' }, el('h2', { text: 'Информация' }),
+          iconButton('close', 'Закрыть', () => VG.app.togglePanel(null))),
+      },
+      {
+        key: 'card',
+        sig: JSON.stringify([title, sub, peer && [peer.color, peer.avatarFileId], net.endpoint?.url]),
+        make: () => el('div', { class: 'info-card' },
+          VG.chatFace(channel, 96),
+          el('strong', { text: title }),
+          el('span', { text: sub }),
+          peer ? el('span', { text: `@${peer.username}` }) : null),
+      },
+      ...(listed ? users.map(userRow) : []),
+    ]);
   }
 
   async function openDm(userId) {
@@ -198,7 +326,7 @@
           el('strong', { text: user.displayName }),
           el('span', { text: '@' + user.username }),
           el('span', { text: user.online ? 'В сети' : 'Не в сети' }),
-          user.isOwner ? el('span', { text: 'Владелец сервера' }) : null,
+          user.isOwner ? el('span', { text: 'Владелец' }) : null,
           user.banned ? el('span', { text: 'Заблокирован' }) : null)),
       store.me.isOwner && !self && !user.isOwner
         ? el('button', {
@@ -237,8 +365,36 @@
     ], 'user-card');
   }
 
+  function showUpdate(version) {
+    if (!version) return;
+    const bar = $('update-bar');
+    bar.textContent = '';
+    bar.append(el('strong', { text: `Готово обновление ${version}` }), el('span', { text: 'Перезапустить' }));
+    bar.hidden = false;
+  }
+
+  function init() {
+    $('update-bar').addEventListener('click', () => window.vibegram.installUpdate().catch((e) => VG.toast(e.message, 'error')));
+    window.vibegram.onUpdateReady(showUpdate);
+    window.vibegram.getUpdateVersion().then(showUpdate).catch(() => {});
+    $('btn-menu').addEventListener('click', openDrawer);
+    $('drawer').addEventListener('mousedown', (e) => { if (e.target === $('drawer')) closeDrawer(); });
+    $('btn-compose').addEventListener('click', (e) => composeMenu(e.currentTarget));
+    $('chat-filter').addEventListener('input', (e) => {
+      filter = e.target.value;
+      VG.render('sidebar');
+    });
+    $('chat-filter').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') $('side-list').querySelector('.chat-row, .member')?.click();
+      else if (e.key === 'Escape' && filter) {
+        e.stopPropagation();
+        showSpace(store.space);
+      }
+    });
+  }
+
+  VG.onRender('rail', renderRail);
   VG.onRender('sidebar', renderSidebar);
-  VG.onRender('me', renderMe);
   VG.onRender('status', renderStatus);
-  VG.sidebar = { renderMembers, openDm, userCard, onHostStatus, VIA };
+  VG.sidebar = { init, renderMembers, openDm, userCard, menu, closeDrawer, showSpace, onHostStatus, VIA };
 })(window.VG);

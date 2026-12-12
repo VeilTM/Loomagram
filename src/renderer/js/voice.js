@@ -421,7 +421,8 @@
       await window.vibegram.selectScreenSource(choice.id, choice.audio);
       stream = await navigator.mediaDevices.getDisplayMedia({
         video: { frameRate: { max: 15 }, width: { max: 1600 }, height: { max: 900 } },
-        audio: choice.audio,
+        // Без этого в захват попадают голоса из самого Vibegram, и собеседники слышат себя.
+        audio: choice.audio && { restrictOwnAudio: true },
       });
     } catch (error) {
       console.warn('screen', error);
