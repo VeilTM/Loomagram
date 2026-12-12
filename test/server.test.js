@@ -49,6 +49,7 @@ async function open(env) {
   const client = {
     ws,
     queue,
+    media: [], // бинарные кадры звука и экрана
     closed: new Promise((resolve) => ws.on('close', (code) => resolve(code))),
     next(match, label = 'event') {
       const index = queue.findIndex(match);
@@ -87,7 +88,8 @@ async function open(env) {
       assert.deepEqual(queue.filter((m) => m.t === type), [], `лишнее событие ${type}`);
     },
   };
-  ws.on('message', (data) => {
+  ws.on('message', (data, isBinary) => {
+    if (isBinary) return client.media.push(data);
     const message = JSON.parse(data.toString());
     for (const waiter of waiters) {
       if (waiter.match(message)) {
@@ -105,9 +107,9 @@ async function open(env) {
   return client;
 }
 
-async function connect(env, token) {
+async function connect(env, token, auth = { media: 1 }) {
   const client = await open(env);
-  client.raw(JSON.stringify({ t: 'auth', token }));
+  client.raw(JSON.stringify({ t: 'auth', token, ...auth }));
   client.ready = await client.event('ready');
   return client;
 }
@@ -444,6 +446,59 @@ test('голос: комнаты, signal, вытеснение и обрыв', a
   assert.deepEqual(left.participants.map((p) => p.userId), [b.id]);
   await b.ok('voice_leave');
   assert.deepEqual((await c.event('voice_state')).participants, []);
+});
+
+/** Кадр клиента: вид, флаги, номер, время, данные. */
+function frame(kind, payload, seq = 0) {
+  const head = Buffer.alloc(14);
+  head.writeUInt8(kind, 0);
+  head.writeUInt8(1, 1);
+  head.writeUInt32BE(seq, 2);
+  head.writeDoubleBE(1000, 6);
+  return Buffer.concat([head, Buffer.from(payload)]);
+}
+
+test('голос: звук и экран идут через сервер только участникам комнаты', async (t) => {
+  const env = await boot(t);
+  const [a, b, c] = await people(env, 'anna', 'boris', 'clara');
+  const dima = await register(env, 'dima');
+  const old = await connect(env, dima.token, {}); // программа прошлой версии не умеет принимать кадры
+  const room = channelOf(a, 'voice').id;
+  const settle = async () => { for (const client of [a, b, c, old]) await client.ok('ping'); };
+
+  await a.ok('voice_join', { channelId: room });
+  await b.ok('voice_join', { channelId: room });
+  const { participants } = await old.ok('voice_join', { channelId: room });
+  assert.deepEqual(participants.map((p) => Boolean(p.outdated)), [false, false, true]);
+
+  const audio = frame(1, 'звук');
+  a.raw(audio);
+  await a.ok('ping');
+  await settle();
+  assert.equal(b.media.length, 1);
+  assert.equal(b.media[0].readUInt32BE(0), a.id, 'сервер подписывает, чей это кадр');
+  assert.deepEqual(b.media[0].subarray(4), audio);
+  assert.deepEqual([a.media.length, c.media.length, old.media.length], [0, 0, 0]);
+
+  c.raw(frame(1, 'чужой')); // не в комнате
+  b.raw(frame(9, 'неизвестный вид'));
+  b.raw(Buffer.from([1, 0]));
+  await c.ok('ping');
+  await b.ok('ping');
+  await settle();
+  assert.deepEqual([a.media.length, b.media.length], [0, 1]);
+
+  b.raw(frame(2, Buffer.alloc(400 * 1024, 7))); // крупный ключевой кадр экрана
+  await b.ok('ping');
+  await settle();
+  assert.equal(a.media.length, 1);
+  assert.equal(a.media[0].length, 4 + 14 + 400 * 1024);
+
+  await a.ok('voice_leave');
+  b.raw(audio);
+  await b.ok('ping');
+  await settle();
+  assert.equal(a.media.length, 1, 'вышедший больше ничего не получает');
 });
 
 test('данные и сессии переживают перезапуск', async (t) => {

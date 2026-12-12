@@ -1,26 +1,27 @@
-/* Голос и демонстрация экрана: WebRTC-сетка «каждый с каждым», perfect negotiation. */
+/* Голос и демонстрация экрана. Всё идёт через сервер тем же соединением, что и чат:
+   прямые соединения между участниками за VPN и чужими роутерами часто не устанавливаются. */
 'use strict';
 
 (function (VG) {
-  const { $, el, store, net } = VG;
+  const { el, store, net, media } = VG;
 
-  const RTC_CONFIG = {
-    iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' }],
-  };
-  const CONNECT_TIMEOUT = 15000;
   const ALONE_TIMEOUT = 12000; // собеседник мог просто переподключаться
   const SPEAK_LEVEL = 0.035;
 
-  const peers = new Map(); // userId -> peer
-  const meters = new Map(); // userId -> {source, analyser, data, until}
+  const remotes = new Map(); // userId -> {players: Map<вид, проигрыватель>, video, packets}
+  const meters = new Map(); // userId -> {analyser, source, data, until, peak}
   const speaking = new Set();
   let audioContext = null;
+  let output = null; // общий выход: «оглушить» выключает его
   let meterTimer = null;
   let ticket = 0;
-  let sid = ''; // меняется, когда мои соединения надо построить заново
   let mutedBeforeDeafen = false;
   let hadCompany = false;
   let aloneTimer = null;
+  let present = new Set(); // кто уже был в комнате
+  let stopMic = null;
+  let stopScreenAudio = null;
+  let screenSender = null;
 
   const voice = {
     channelId: null,
@@ -32,6 +33,19 @@
   };
 
   const redraw = () => VG.render('callbar', 'stage', 'sidebar', 'header', 'incoming');
+  const joined = () => voice.state === 'joined';
+  const send = (packet) => { net.sendMedia(packet); };
+
+  function context() {
+    if (!audioContext) {
+      audioContext = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
+      output = audioContext.createGain();
+      output.connect(audioContext.destination);
+    }
+    audioContext.resume();
+    output.gain.value = voice.deafened ? 0 : 1;
+    return audioContext;
+  }
 
   /* ---------- индикатор говорящего ---------- */
 
@@ -41,24 +55,14 @@
     }
   }
 
-  function watch(userId, track) {
+  function watch(userId, analyser, source) {
     unwatch(userId);
-    try {
-      audioContext ||= new AudioContext();
-      audioContext.resume();
-      const source = audioContext.createMediaStreamSource(new MediaStream([track]));
-      const analyser = audioContext.createAnalyser();
-      analyser.fftSize = 512;
-      source.connect(analyser);
-      meters.set(userId, { source, analyser, data: new Uint8Array(analyser.fftSize), until: 0 });
-      meterTimer ||= setInterval(measure, 100);
-    } catch (error) {
-      console.warn('meter', error);
-    }
+    meters.set(userId, { analyser, source, data: new Uint8Array(analyser.fftSize), until: 0, peak: 0 });
+    meterTimer ||= setInterval(measure, 100);
   }
 
   function unwatch(userId) {
-    meters.get(userId)?.source.disconnect();
+    meters.get(userId)?.source?.disconnect();
     meters.delete(userId);
     if (speaking.delete(userId)) paintSpeaking();
     if (!meters.size) {
@@ -74,8 +78,10 @@
       meter.analyser.getByteTimeDomainData(meter.data);
       let sum = 0;
       for (const sample of meter.data) sum += ((sample - 128) / 128) ** 2;
+      const level = Math.sqrt(sum / meter.data.length);
+      meter.peak = Math.max(meter.peak, level);
       const silenced = userId === store.me?.id && voice.muted;
-      if (!silenced && Math.sqrt(sum / meter.data.length) > SPEAK_LEVEL) meter.until = now + 300;
+      if (!silenced && level > SPEAK_LEVEL) meter.until = now + 300;
       const active = !silenced && meter.until > now;
       if (active !== speaking.has(userId)) {
         speaking[active ? 'add' : 'delete'](userId);
@@ -89,15 +95,22 @@
 
   async function openMic() {
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
+      return await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       });
-      return stream;
     } catch (error) {
       console.warn('mic', error);
       VG.toast('Микрофон недоступен — вы только слушаете. Проверьте, что он подключён и разрешён в Windows.', 'error');
       return null;
     }
+  }
+
+  function closeMic() {
+    stopMic?.();
+    stopMic = null;
+    voice.mic?.getTracks().forEach((t) => { t.onended = null; t.stop(); });
+    voice.mic = null;
+    if (store.me) unwatch(store.me.id);
   }
 
   function setMic(stream) {
@@ -106,169 +119,93 @@
     if (!track) return;
     track.enabled = !voice.muted;
     track.onended = () => {
-      voice.mic = null;
+      closeMic();
       voice.muted = true;
-      unwatch(store.me.id);
       VG.toast('Микрофон отключился', 'error');
       sendState();
       redraw();
     };
-    watch(store.me.id, track);
+    stopMic = media.sendAudio({
+      track, kind: media.KIND.mic, bitrate: 40000, active: () => joined() && !voice.muted, send,
+    });
+    const source = context().createMediaStreamSource(stream);
+    const analyser = audioContext.createAnalyser();
+    analyser.fftSize = 512;
+    source.connect(analyser);
+    watch(store.me.id, analyser, source);
   }
 
-  /* ---------- соединения с участниками ---------- */
+  /* ---------- что приходит от участников ---------- */
 
-  function signal(peer, data) {
-    net.request('signal', { to: peer.userId, data: { channelId: voice.channelId, sid, ...data } }).catch(() => {});
+  function remote(userId) {
+    let entry = remotes.get(userId);
+    if (!entry) {
+      entry = { players: new Map(), video: null, packets: 0 };
+      remotes.set(userId, entry);
+    }
+    return entry;
   }
 
-  function setProblem(peer, problem) {
-    if (peer.closed || peer.problem === problem) return;
-    peer.problem = problem;
-    VG.render('stage', 'callbar');
+  function dropScreen(userId) {
+    const entry = remotes.get(userId);
+    if (!entry) return;
+    entry.video?.close();
+    entry.video = null;
+    entry.players.get(media.KIND.screenAudio)?.close();
+    entry.players.delete(media.KIND.screenAudio);
   }
 
-  function addRemoteAudio(peer, track, stream, fromScreen) {
-    const audio = el('audio', { autoplay: true });
-    audio.srcObject = new MediaStream([track]);
-    audio.muted = voice.deafened;
-    $('audio-sink').append(audio);
-    peer.audios.set(track.id, audio);
-    audio.play().catch(() => {});
-    if (!fromScreen) watch(peer.userId, track);
-    const drop = () => {
-      audio.remove();
-      peer.audios.delete(track.id);
-    };
-    track.addEventListener('ended', drop);
-    stream?.addEventListener('removetrack', (e) => { if (e.track === track) drop(); });
-  }
-
-  function createPeer(userId) {
-    const pc = new RTCPeerConnection(RTC_CONFIG);
-    const peer = {
-      userId,
-      pc,
-      polite: store.me.id > userId,
-      makingOffer: false,
-      ignoreOffer: false,
-      remoteSid: null,
-      chain: Promise.resolve(),
-      audios: new Map(),
-      videoTrack: null,
-      videoEl: null,
-      screenSenders: [],
-      problem: false,
-      restarted: false,
-      closed: false,
-      timer: null,
-    };
-    peers.set(userId, peer);
-
-    pc.onnegotiationneeded = async () => {
-      try {
-        peer.makingOffer = true;
-        await pc.setLocalDescription();
-        if (!peer.closed) signal(peer, { description: pc.localDescription.toJSON() });
-      } catch (error) {
-        console.warn('offer', error);
-      } finally {
-        peer.makingOffer = false;
-      }
-    };
-    pc.onicecandidate = ({ candidate }) => { if (candidate) signal(peer, { candidate: candidate.toJSON() }); };
-    pc.ontrack = ({ track, streams }) => {
-      const stream = streams[0];
-      if (track.kind === 'audio') {
-        addRemoteAudio(peer, track, stream, Boolean(stream?.getVideoTracks().length));
-        return;
-      }
-      peer.videoTrack = track;
-      peer.videoEl = null;
-      track.addEventListener('unmute', () => VG.render('stage'));
-      VG.render('stage');
-    };
-    pc.onconnectionstatechange = () => {
-      const state = pc.connectionState;
-      if (state === 'connected') {
-        clearTimeout(peer.timer);
-        peer.restarted = false;
-        setProblem(peer, false);
-      } else if (state === 'failed') {
-        setProblem(peer, true);
-        if (!peer.restarted) {
-          peer.restarted = true;
-          pc.restartIce();
-        }
-      }
-    };
-    peer.timer = setTimeout(() => { if (pc.connectionState !== 'connected') setProblem(peer, true); }, CONNECT_TIMEOUT);
-
-    const micTrack = voice.mic?.getAudioTracks()[0];
-    if (micTrack) pc.addTrack(micTrack, voice.mic);
-    else pc.addTransceiver('audio', { direction: 'sendrecv' });
-    if (voice.screen) peer.screenSenders = voice.screen.getTracks().map((t) => pc.addTrack(t, voice.screen));
-    return peer;
-  }
-
-  function closePeer(userId) {
-    const peer = peers.get(userId);
-    if (!peer) return;
-    peer.closed = true;
-    clearTimeout(peer.timer);
-    peer.pc.onnegotiationneeded = peer.pc.onicecandidate = peer.pc.ontrack = peer.pc.onconnectionstatechange = null;
-    peer.pc.close();
-    for (const audio of peer.audios.values()) audio.remove();
+  function dropRemote(userId) {
+    const entry = remotes.get(userId);
+    if (!entry) return;
+    for (const player of entry.players.values()) player.close();
+    entry.video?.close();
+    remotes.delete(userId);
     unwatch(userId);
-    peers.delete(userId);
   }
 
-  const closeAll = () => [...peers.keys()].forEach(closePeer);
+  const dropAll = () => {
+    [...remotes.keys()].forEach(dropRemote);
+    present = new Set();
+  };
+
+  function onMedia(buffer) {
+    if (!joined()) return;
+    const packet = media.unpack(buffer);
+    if (!packet || !present.has(packet.userId)) return; // запоздавшие кадры вышедших
+    const entry = remote(packet.userId);
+    entry.packets += 1;
+    if (packet.kind === media.KIND.screen) {
+      entry.video ||= media.videoPlayer(() => VG.render('stage'));
+      entry.video.push(packet);
+      return;
+    }
+    let player = entry.players.get(packet.kind);
+    if (player?.channels !== packet.channels) {
+      player?.close();
+      player = media.audioPlayer(context(), output, packet.channels);
+      entry.players.set(packet.kind, player);
+      if (packet.kind === media.KIND.mic) watch(packet.userId, player.analyser);
+    }
+    player.push(packet);
+  }
 
   function sync(participants) {
-    const ids = new Set(participants.map((p) => p.userId).filter((id) => id !== store.me.id));
-    for (const id of [...peers.keys()]) if (!ids.has(id)) closePeer(id);
-    for (const id of ids) if (!peers.has(id)) createPeer(id);
-  }
-
-  async function handleSignal(peer, data) {
-    const { pc } = peer;
-    if (peer.closed) return;
-    if (data.description) {
-      const collision = data.description.type === 'offer' && (peer.makingOffer || pc.signalingState !== 'stable');
-      peer.ignoreOffer = !peer.polite && collision;
-      if (peer.ignoreOffer) return;
-      await pc.setRemoteDescription(data.description);
-      if (data.description.type === 'offer') {
-        await pc.setLocalDescription();
-        if (!peer.closed) signal(peer, { description: pc.localDescription.toJSON() });
-      }
-    } else if (data.candidate) {
-      try {
-        await pc.addIceCandidate(data.candidate);
-      } catch (error) {
-        if (!peer.ignoreOffer) console.warn('candidate', error);
-      }
+    const others = new Map(participants.filter((p) => p.userId !== store.me.id).map((p) => [p.userId, p]));
+    for (const userId of [...remotes.keys()]) {
+      const participant = others.get(userId);
+      if (!participant) dropRemote(userId);
+      else if (!participant.screen) dropScreen(userId);
     }
-  }
-
-  function onSignal({ from, data }) {
-    if (!data || data.channelId !== voice.channelId || (voice.state !== 'joined' && voice.state !== 'joining')) return;
-    let peer = peers.get(from);
-    // Собеседник перезашёл — прежнее соединение уже не оживить.
-    if (peer?.remoteSid && peer.remoteSid !== data.sid) {
-      closePeer(from);
-      peer = null;
-    }
-    peer ||= createPeer(from);
-    peer.remoteSid = data.sid;
-    peer.chain = peer.chain.then(() => handleSignal(peer, data)).catch((error) => console.warn('signal', error));
+    const fresh = [...others.keys()].some((userId) => !present.has(userId));
+    present = new Set(others.keys());
+    if (fresh) screenSender?.refresh(); // новому участнику нужен ключевой кадр
   }
 
   /* ---------- вход и выход ---------- */
 
   function sendState() {
-    if (voice.state !== 'joined') return;
+    if (!joined()) return;
     net.request('voice_update', { muted: voice.muted, deafened: voice.deafened, screen: Boolean(voice.screen) }).catch(() => {});
   }
 
@@ -276,6 +213,7 @@
     const mine = ++ticket;
     voice.state = 'joining';
     redraw();
+    context();
     if (!voice.mic) {
       const stream = await openMic();
       if (mine !== ticket) {
@@ -285,7 +223,6 @@
       if (!stream) voice.muted = true;
       setMic(stream);
     }
-    sid = crypto.randomUUID();
     try {
       const { participants } = await net.request('voice_join', { channelId });
       if (mine !== ticket) return;
@@ -294,6 +231,8 @@
       sync(participants);
       company(participants);
       if (voice.muted || voice.deafened || voice.screen) sendState();
+      screenSender?.refresh();
+      if (!net.media) VG.toast('Сервер ещё не обновлён — голос не заработает, пока не обновят программу сервера', 'error');
     } catch (error) {
       if (mine !== ticket) return;
       if (error.code === 'lost' || error.code === 'offline') {
@@ -316,7 +255,7 @@
     if (voice.channelId !== null) {
       dismissIfCall(voice.channelId);
       stopScreen();
-      closeAll();
+      dropAll();
     }
     clearAlone();
     voice.channelId = channelId;
@@ -349,6 +288,15 @@
     }
   }
 
+  function closeScreen() {
+    screenSender?.stop();
+    screenSender = null;
+    stopScreenAudio?.();
+    stopScreenAudio = null;
+    voice.screen?.getTracks().forEach((t) => { t.onended = null; t.stop(); });
+    voice.screen = null;
+  }
+
   // local: сервер уже сам нас убрал, говорить ему об этом не нужно
   function leave(options) {
     ticket += 1;
@@ -357,13 +305,10 @@
     if (!options?.local && net.status === 'online') net.request('voice_leave').catch(() => {});
     dismissIfCall(channelId);
     clearAlone();
-    closeAll();
-    voice.screen?.getTracks().forEach((t) => t.stop());
-    voice.screen = null;
-    voice.mic?.getTracks().forEach((t) => { t.onended = null; t.stop(); });
-    voice.mic = null;
+    dropAll();
+    closeScreen();
+    closeMic();
     if (store.me) {
-      unwatch(store.me.id);
       // убрать себя из списка, не дожидаясь события
       const rest = (store.voice.get(channelId) || []).filter((p) => p.userId !== store.me.id);
       store.voice.set(channelId, rest);
@@ -380,7 +325,7 @@
     if (voice.channelId === null) return;
     ticket += 1;
     voice.state = 'waiting';
-    closeAll();
+    dropAll();
     clearTimeout(aloneTimer);
     aloneTimer = null;
     redraw();
@@ -392,14 +337,14 @@
       leave({ local: true });
       return;
     }
-    closeAll();
+    dropAll();
     enter(voice.channelId);
   }
 
   function onState({ channelId, participants }) {
     store.voice.set(channelId, participants);
     if (!participants.length) VG.calls.dismissed.delete(channelId);
-    if (channelId === voice.channelId && voice.state === 'joined' && participants.some((p) => p.userId === store.me.id)) {
+    if (channelId === voice.channelId && joined() && participants.some((p) => p.userId === store.me.id)) {
       sync(participants);
       company(participants);
     }
@@ -414,6 +359,11 @@
 
   /* ---------- кнопки ---------- */
 
+  function setDeafened(value) {
+    voice.deafened = value;
+    if (output) output.gain.value = value ? 0 : 1;
+  }
+
   async function toggleMute() {
     if (voice.channelId === null) return;
     if (!voice.mic) {
@@ -424,12 +374,6 @@
       }
       voice.muted = false;
       setMic(stream);
-      // Микрофон появился посреди разговора: строим соединения заново.
-      if (voice.state === 'joined') {
-        sid = crypto.randomUUID();
-        closeAll();
-        sync(store.voice.get(voice.channelId) || []);
-      }
     } else {
       voice.muted = !voice.muted;
     }
@@ -438,11 +382,6 @@
     if (track) track.enabled = !voice.muted;
     sendState();
     redraw();
-  }
-
-  function setDeafened(value) {
-    voice.deafened = value;
-    for (const peer of peers.values()) for (const audio of peer.audios.values()) audio.muted = value;
   }
 
   function toggleDeafen() {
@@ -463,12 +402,7 @@
 
   function stopScreen() {
     if (!voice.screen) return;
-    for (const peer of peers.values()) {
-      for (const sender of peer.screenSenders) peer.pc.removeTrack(sender);
-      peer.screenSenders = [];
-    }
-    voice.screen.getTracks().forEach((t) => { t.onended = null; t.stop(); });
-    voice.screen = null;
+    closeScreen();
     sendState();
     redraw();
   }
@@ -479,13 +413,16 @@
       return;
     }
     const channelId = voice.channelId;
-    if (channelId === null || voice.state !== 'joined') return;
+    if (channelId === null || !joined()) return;
     const choice = await VG.dialogs.pickScreen();
     if (!choice || voice.channelId !== channelId) return;
     let stream;
     try {
       await window.vibegram.selectScreenSource(choice.id, choice.audio);
-      stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: choice.audio });
+      stream = await navigator.mediaDevices.getDisplayMedia({
+        video: { frameRate: { max: 15 }, width: { max: 1600 }, height: { max: 900 } },
+        audio: choice.audio,
+      });
     } catch (error) {
       console.warn('screen', error);
       VG.toast('Не получилось показать экран. Попробуйте выбрать другое окно.', 'error');
@@ -499,36 +436,45 @@
     const video = stream.getVideoTracks()[0];
     video.contentHint = 'detail';
     video.onended = stopScreen;
-    for (const peer of peers.values()) peer.screenSenders = stream.getTracks().map((t) => peer.pc.addTrack(t, stream));
-    sendState();
+    sendState(); // сначала объявляем экран, потом шлём кадры
+    screenSender = media.sendVideo({ track: video, active: joined, backlog: () => net.mediaBacklog(), send });
+    const audio = stream.getAudioTracks()[0];
+    if (audio) {
+      stopScreenAudio = media.sendAudio({ track: audio, kind: media.KIND.screenAudio, bitrate: 96000, active: joined, send });
+    }
     redraw();
   }
 
-  // <video> с экраном участника: создаётся один раз на дорожку.
+  // Картинка с экраном участника: своя — <video>, чужая — <canvas> с декодированными кадрами.
   let ownVideo = null;
   function videoFor(userId) {
-    const make = (track) => {
-      const video = el('video', { autoplay: true, muted: true, playsInline: true });
-      video.srcObject = new MediaStream([track]);
-      return video;
-    };
     if (userId === store.me.id) {
       const track = voice.screen?.getVideoTracks()[0];
       if (!track) return null;
-      if (ownVideo?.track !== track) ownVideo = { track, node: make(track) };
+      if (ownVideo?.track !== track) {
+        const node = el('video', { autoplay: true, muted: true, playsInline: true });
+        node.srcObject = new MediaStream([track]);
+        ownVideo = { track, node };
+      }
       return ownVideo.node;
     }
-    const peer = peers.get(userId);
-    if (!peer?.videoTrack || peer.videoTrack.readyState === 'ended') return null;
-    peer.videoEl ||= make(peer.videoTrack);
-    return peer.videoEl;
+    const player = remotes.get(userId)?.video;
+    return player?.frames ? player.canvas : null;
   }
 
-  const trouble = () => [...peers.values()].filter((p) => p.problem).map((p) => p.userId);
+  // Участники со старой версией программы: звук через сервер они не понимают.
+  const outdated = () => (store.voice.get(voice.channelId) || [])
+    .filter((p) => p.outdated && p.userId !== store.me.id)
+    .map((p) => p.userId);
+
+  // Что реально пришло от каждого участника — для проверки.
+  const stats = () => [...remotes].map(([userId, entry]) => ({
+    userId, packets: entry.packets, frames: entry.video?.frames || 0, peak: meters.get(userId)?.peak || 0,
+  }));
 
   Object.assign(voice, {
-    join, leave, lost, ready, onState, onSignal, kicked, toggleMute, toggleDeafen, toggleScreen,
-    videoFor, trouble, paintSpeaking,
+    join, leave, lost, ready, onState, onMedia, kicked, toggleMute, toggleDeafen, toggleScreen,
+    videoFor, outdated, stats, paintSpeaking,
   });
   VG.voice = voice;
 })(window.VG);

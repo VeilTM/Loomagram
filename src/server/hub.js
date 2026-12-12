@@ -48,6 +48,12 @@ class Hub {
     ws.send(JSON.stringify(payload));
   }
 
+  /** Кадр звука или экрана. Если получатель не успевает, кадр выбрасывается, а не копится. */
+  sendBinary(conn, packet, maxBacklog) {
+    const { ws } = conn;
+    if (ws.readyState === OPEN && ws.bufferedAmount <= maxBacklog) ws.send(packet);
+  }
+
   sendUser(userId, payload, exceptConn) {
     for (const conn of this.users.get(userId) ?? []) {
       if (conn !== exceptConn) this.send(conn, payload);

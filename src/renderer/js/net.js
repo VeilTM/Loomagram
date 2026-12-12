@@ -7,6 +7,7 @@
   const PING_EVERY = 20000;
   const PING_TIMEOUT = 10000;
   const MAX_UPLOAD = 50 * 1024 * 1024;
+  const MAX_MEDIA_BACKLOG = 2 * 1024 * 1024;
 
   const listeners = {};
   const pending = new Map();
@@ -25,6 +26,7 @@
     status: 'offline', // offline | connecting | online | reconnecting
     endpoint: null, // {url, accessToken, via, invite}
     lastError: '',
+    media: false, // умеет ли сервер пересылать звук и экран
 
     on(name, fn) { (listeners[name] ||= []).push(fn); },
 
@@ -85,6 +87,14 @@
         socket.send(JSON.stringify({ t, rid: id, ...data }));
       });
     },
+
+    // Кадр звука или экрана. Без ответа; если канал забит, кадр пропускается.
+    sendMedia(packet) {
+      if (net.status !== 'online' || !net.media || socket?.readyState !== WebSocket.OPEN) return;
+      if (socket.bufferedAmount < MAX_MEDIA_BACKLOG) socket.send(packet);
+    },
+
+    mediaBacklog: () => socket?.bufferedAmount || 0,
 
     fileUrl(id) {
       return net.endpoint ? `${net.endpoint.url}/files/${encodeURIComponent(id)}` : '';
@@ -203,8 +213,9 @@
       return;
     }
     socket = ws;
+    ws.binaryType = 'arraybuffer';
     authTimer = setTimeout(() => lost('Сервер не отвечает'), AUTH_TIMEOUT);
-    ws.onopen = () => ws.send(JSON.stringify({ t: 'auth', token: session.token }));
+    ws.onopen = () => ws.send(JSON.stringify({ t: 'auth', token: session.token, media: 1 }));
     ws.onmessage = (event) => receive(event.data);
     ws.onclose = (event) => {
       if (event.code === 4001) authFailed();
@@ -213,6 +224,10 @@
   }
 
   function receive(raw) {
+    if (typeof raw !== 'string') {
+      emit('media', raw);
+      return;
+    }
     let msg;
     try {
       msg = JSON.parse(raw);
@@ -241,6 +256,7 @@
       pingTimer = setInterval(ping, PING_EVERY);
       attempt = 0;
       everReady = true;
+      net.media = msg.media === 1;
       net.lastError = '';
       setStatus('online');
     }

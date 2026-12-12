@@ -34,10 +34,10 @@
       VG.clear(bar);
       return;
     }
-    const problem = voice.trouble().length > 0;
+    const problem = voice.outdated().length > 0;
     const label = voice.state === 'joining' ? 'Подключаю голос…'
       : voice.state === 'waiting' ? 'Жду связи с сервером…'
-        : problem ? 'Есть проблемы с соединением'
+        : problem ? 'Не все вас слышат'
           : channel.kind === 'dm' ? 'Идёт звонок' : 'Голос подключён';
     reconcile(bar, [{
       key: 'bar',
@@ -53,7 +53,7 @@
   function tile(participant, mine) {
     const user = store.user(participant.userId);
     const video = mine && participant.screen ? voice.videoFor(user.id) : null;
-    const problem = mine && voice.trouble().includes(user.id);
+    const problem = mine && voice.outdated().includes(user.id);
     return {
       key: 'p' + user.id,
       sig: JSON.stringify([user.displayName, user.color, user.avatarFileId, participant.muted, participant.deafened,
@@ -89,7 +89,7 @@
     }
 
     const items = [];
-    const trouble = mine ? voice.trouble() : [];
+    const trouble = mine ? voice.outdated() : [];
     if (trouble.length) {
       const names = trouble.map((id) => store.user(id).displayName).join(', ');
       items.push({
@@ -97,8 +97,8 @@
         sig: names,
         make: () => el('div', { class: 'notice' }, icon('warn'),
           el('div', {},
-            el('strong', { text: `Не получается соединиться напрямую: ${names}` }),
-            el('p', { text: 'Так бывает за строгими роутерами и мобильным интернетом. Установите Tailscale на оба компьютера, войдите в одну сеть Tailscale и подключитесь снова.' }))),
+            el('strong', { text: `Старая версия Vibegram: ${names}` }),
+            el('p', { text: 'Вы не услышите друг друга, пока программу не обновят.' }))),
       });
     }
 

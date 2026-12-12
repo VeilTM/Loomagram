@@ -262,7 +262,7 @@
     net.on('user', (m) => upsertUser(m.user));
     net.on('voice_state', (m) => VG.voice.onState(m));
     net.on('voice_kicked', () => VG.voice.kicked());
-    net.on('signal', (m) => VG.voice.onSignal(m));
+    net.on('media', (packet) => VG.voice.onMedia(packet));
 
     $('btn-server').addEventListener('click', () => VG.dialogs.serverPanel());
     window.vibegram.onHostStatus((status) => VG.dialogs.onHostStatus(status));

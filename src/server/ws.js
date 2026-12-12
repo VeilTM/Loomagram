@@ -6,7 +6,8 @@ const { messageHandlers } = require('./handlers/messages');
 const { channelHandlers } = require('./handlers/channels');
 const { moderationHandlers } = require('./handlers/moderation');
 
-const MAX_FRAME = 256 * 1024;
+const MAX_FRAME = 1024 * 1024; // ключевой кадр демонстрации экрана
+const MAX_TEXT = 256 * 1024;
 const AUTH_TIMEOUT = 10 * 1000;
 const HEARTBEAT = 30 * 1000;
 const MAX_PENDING = 200;
@@ -57,7 +58,7 @@ function attachWs(server, ctx) {
     }
   }
 
-  function authenticate(conn, token) {
+  function authenticate(conn, { token, media }) {
     const user = auth.sessionUser(token);
     if (!user) {
       hub.send(conn, { t: 'error', error: 'Сессия недействительна, войдите заново', code: 'auth' });
@@ -69,6 +70,7 @@ function attachWs(server, ctx) {
       return false;
     }
     conn.userId = user.id;
+    conn.media = media === 1;
     const first = hub.add(conn);
     hub.send(conn, {
       t: 'ready',
@@ -76,13 +78,17 @@ function attachWs(server, ctx) {
       users: model.listUsers(),
       channels: model.listChannels(user.id),
       voice: voice.snapshot(user.id),
+      media: 1, // сервер умеет пересылать звук и экран
     });
     if (first) hub.broadcast({ t: 'presence', userId: user.id, online: true }, conn);
     return true;
   }
 
   function accept(ws) {
-    const conn = { ws, userId: null, voiceChannel: null, bucket: new TokenBucket(300, 60) };
+    const conn = { ws, userId: null, voiceChannel: null, media: false, bucket: new TokenBucket(300, 60) };
+    // Звук и экран идут отдельным счётом: кадров в секунду и байт в секунду.
+    const frames = new TokenBucket(600, 300);
+    const bytes = new TokenBucket(8 * 1024 * 1024, 2 * 1024 * 1024);
     let unauthenticated = true;
     let strays = 0;
     pending += 1;
@@ -101,12 +107,20 @@ function attachWs(server, ctx) {
     ws.on('message', (data, isBinary) => {
       if (closing || ws.readyState !== ws.OPEN) return;
       try {
+        if (isBinary && conn.userId !== null) {
+          if (frames.take() && bytes.take(data.length)) voice.relay(conn, data);
+          return;
+        }
+        if (data.length > MAX_TEXT) {
+          ws.close(1009, 'too big');
+          return;
+        }
         const request = parse(data, isBinary);
         if (conn.userId !== null) {
           if (request) dispatch(conn, request);
           else if (!conn.bucket.take()) ws.close(1008, 'flood');
         } else if (request && request.t === 'auth') {
-          if (authenticate(conn, request.token)) settle();
+          if (authenticate(conn, request)) settle();
         } else if ((strays += 1) > 5) {
           ws.close(1008, 'auth required');
         }

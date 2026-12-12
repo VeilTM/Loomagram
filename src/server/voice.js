@@ -4,6 +4,12 @@ const { check, isId } = require('./util');
 
 const FLAGS = ['muted', 'deafened', 'screen'];
 
+// Кадр клиента: вид (1 микрофон, 2 экран, 3 звук экрана), флаги, номер, время — всего 14 байт, дальше данные.
+const HEADER = 14;
+const VIDEO = 2;
+const KINDS = new Set([1, VIDEO, 3]);
+const MAX_BACKLOG = { video: 1024 * 1024, audio: 2 * 1024 * 1024 };
+
 /**
  * Голосовые комнаты (только в памяти). Участие привязано к соединению,
  * пользователь одновременно находится не больше чем в одной комнате.
@@ -17,6 +23,8 @@ function createVoice({ model, hub, toChannel }) {
       muted: p.muted,
       deafened: p.deafened,
       screen: p.screen,
+      // прошлые версии программы не умеют принимать звук через сервер
+      ...(p.conn.media ? {} : { outdated: true }),
     }));
 
   function announce(channelId) {
@@ -83,6 +91,20 @@ function createVoice({ model, hub, toChannel }) {
     hub.send(target.conn, { t: 'signal', from: conn.userId, data });
   }
 
+  /** Пересылает кадр остальным в комнате, дописав в начало, чей он. */
+  function relay(conn, data) {
+    if (data.length <= HEADER || !KINDS.has(data[0])) return;
+    const room = rooms.get(conn.voiceChannel);
+    if (room?.get(conn.userId)?.conn !== conn) return;
+    const sender = Buffer.alloc(4);
+    sender.writeUInt32BE(conn.userId);
+    const packet = Buffer.concat([sender, data]);
+    const maxBacklog = data[0] === VIDEO ? MAX_BACKLOG.video : MAX_BACKLOG.audio;
+    for (const [userId, target] of room) {
+      if (userId !== conn.userId && target.conn.media) hub.sendBinary(target.conn, packet, maxBacklog);
+    }
+  }
+
   /** Канал удаляется: освобождаем всех участников. Вызывать до удаления из БД. */
   function drop(channelId) {
     const room = rooms.get(channelId);
@@ -100,7 +122,7 @@ function createVoice({ model, hub, toChannel }) {
       })
       .map((channelId) => ({ channelId, participants: participants(channelId) }));
 
-  return { join, leave, update, signal, drop, snapshot };
+  return { join, leave, update, signal, relay, drop, snapshot };
 }
 
 module.exports = { createVoice };

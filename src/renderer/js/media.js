@@ -1,0 +1,247 @@
+/* Кодеки звука и видео (WebCodecs) и кадры, в которых они идут через сервер. */
+'use strict';
+
+(function (VG) {
+  const KIND = { mic: 1, screen: 2, screenAudio: 3 };
+  const KEY = 1;
+  const STEREO = 2;
+  const HEAD = 14; // вид, флаги, номер, время
+
+  const JITTER = 0.1; // запас перед проигрыванием, сек
+  const MAX_LAG = 0.6; // накопилось больше — пропускаем, чтобы задержка не росла
+  const KEY_EVERY = 2000;
+  const STILL_AFTER = 1000; // экран не меняется — повторяем кадр, чтобы вошедший его увидел
+  const MAX_BACKLOG = 1024 * 1024; // интернет не успевает — не кодируем новое видео
+
+  /* ---------- кадры ---------- */
+
+  function pack(kind, flags, seq, chunk) {
+    const packet = new ArrayBuffer(HEAD + chunk.byteLength);
+    const view = new DataView(packet);
+    view.setUint8(0, kind);
+    view.setUint8(1, flags);
+    view.setUint32(2, seq >>> 0);
+    view.setFloat64(6, chunk.timestamp);
+    chunk.copyTo(new Uint8Array(packet, HEAD));
+    return packet;
+  }
+
+  // От сервера перед кадром стоит ещё номер отправителя.
+  function unpack(buffer) {
+    if (buffer.byteLength <= 4 + HEAD) return null;
+    const view = new DataView(buffer);
+    const flags = view.getUint8(5);
+    return {
+      userId: view.getUint32(0),
+      kind: view.getUint8(4),
+      key: Boolean(flags & KEY),
+      channels: flags & STEREO ? 2 : 1,
+      seq: view.getUint32(6),
+      timestamp: view.getFloat64(10),
+      data: new Uint8Array(buffer, 4 + HEAD),
+    };
+  }
+
+  // Читает несжатые кадры дорожки, пока её не остановят.
+  function pump(track, onFrame) {
+    const reader = new MediaStreamTrackProcessor({ track }).readable.getReader();
+    (async () => {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) return;
+        onFrame(value);
+      }
+    })().catch((error) => console.warn('capture', error));
+    return () => reader.cancel().catch(() => {});
+  }
+
+  const close = (codec) => { if (codec && codec.state !== 'closed') codec.close(); };
+
+  /* ---------- отправка ---------- */
+
+  function sendAudio({ track, kind, bitrate, active, send }) {
+    let encoder = null;
+    let shape = '';
+    let seq = 0;
+    const stop = pump(track, (data) => {
+      try {
+        if (!active()) return;
+        const next = `${data.sampleRate}/${data.numberOfChannels}`;
+        if (next !== shape || encoder.state === 'closed') {
+          close(encoder);
+          shape = next;
+          const channels = Math.min(2, data.numberOfChannels);
+          const flags = KEY | (channels > 1 ? STEREO : 0);
+          encoder = new AudioEncoder({
+            output: (chunk) => send(pack(kind, flags, seq++, chunk)),
+            error: (error) => console.warn('audio encode', error),
+          });
+          encoder.configure({ codec: 'opus', sampleRate: data.sampleRate, numberOfChannels: channels, bitrate });
+        }
+        encoder.encode(data);
+      } finally {
+        data.close();
+      }
+    });
+    return () => { stop(); close(encoder); };
+  }
+
+  function sendVideo({ track, active, backlog, send }) {
+    let encoder = null;
+    let size = '';
+    let seq = 0;
+    let still = null; // копия последнего кадра
+    let sentAt = 0;
+    let keyAt = 0;
+    let wantKey = true;
+    let stopped = false;
+
+    function encode(frame) {
+      try {
+        if (stopped || !active() || encoder?.encodeQueueSize > 2 || backlog() > MAX_BACKLOG) return;
+        const width = frame.displayWidth & ~1;
+        const height = frame.displayHeight & ~1;
+        if (!width || !height) return;
+        const next = `${width}x${height}`;
+        if (next !== size || encoder.state === 'closed') {
+          close(encoder);
+          size = next;
+          wantKey = true;
+          encoder = new VideoEncoder({
+            output: (chunk) => send(pack(KIND.screen, chunk.type === 'key' ? KEY : 0, seq++, chunk)),
+            error: (error) => console.warn('video encode', error),
+          });
+          encoder.configure({ codec: 'vp8', width, height, bitrate: 2_000_000, framerate: 15, latencyMode: 'realtime' });
+        }
+        const now = performance.now();
+        const keyFrame = wantKey || now - keyAt > KEY_EVERY;
+        if (keyFrame) {
+          keyAt = now;
+          wantKey = false;
+        }
+        sentAt = now;
+        encoder.encode(frame, { keyFrame });
+      } finally {
+        frame.close();
+      }
+    }
+
+    const stop = pump(track, (frame) => {
+      still?.close();
+      still = frame.clone();
+      encode(frame);
+    });
+    const timer = setInterval(() => {
+      if (still && performance.now() - sentAt > STILL_AFTER) encode(still.clone());
+    }, STILL_AFTER / 2);
+
+    return {
+      refresh: () => { wantKey = true; sentAt = 0; },
+      stop: () => {
+        stopped = true;
+        clearInterval(timer);
+        stop();
+        still?.close();
+        still = null;
+        close(encoder);
+      },
+    };
+  }
+
+  /* ---------- приём ---------- */
+
+  // Один поток звука одного участника: декодер, очередь проигрывания и анализатор громкости.
+  function audioPlayer(context, output, channels) {
+    const input = context.createGain();
+    const analyser = context.createAnalyser();
+    analyser.fftSize = 512;
+    input.connect(analyser);
+    analyser.connect(output);
+    let playAt = 0;
+
+    function schedule(data) {
+      try {
+        const now = context.currentTime;
+        if (playAt < now) playAt = now + JITTER;
+        if (playAt - now > MAX_LAG) return;
+        const buffer = context.createBuffer(data.numberOfChannels, data.numberOfFrames, data.sampleRate);
+        for (let i = 0; i < data.numberOfChannels; i++) {
+          data.copyTo(buffer.getChannelData(i), { planeIndex: i, format: 'f32-planar' });
+        }
+        const source = context.createBufferSource();
+        source.buffer = buffer;
+        source.connect(input);
+        source.start(playAt);
+        playAt += buffer.duration;
+      } finally {
+        data.close();
+      }
+    }
+
+    const make = () => {
+      const decoder = new AudioDecoder({ output: schedule, error: (error) => console.warn('audio decode', error) });
+      decoder.configure({ codec: 'opus', sampleRate: 48000, numberOfChannels: channels });
+      return decoder;
+    };
+    let decoder = make();
+
+    return {
+      channels,
+      analyser,
+      push(packet) {
+        if (decoder.state === 'closed') decoder = make();
+        decoder.decode(new EncodedAudioChunk({ type: 'key', timestamp: packet.timestamp, data: packet.data }));
+      },
+      close() {
+        close(decoder);
+        input.disconnect();
+        analyser.disconnect();
+      },
+    };
+  }
+
+  // Экран участника рисуется на <canvas>.
+  function videoPlayer(onFirstFrame) {
+    const canvas = document.createElement('canvas');
+    const paint = canvas.getContext('2d');
+    let decoder = null;
+    let last = 0;
+    let broken = false;
+
+    const player = {
+      canvas,
+      frames: 0,
+      push(packet) {
+        // Сервер мог выбросить кадры: без них картинка рассыплется, ждём ключевой.
+        if (!packet.key && (!decoder || broken || packet.seq !== (last + 1) >>> 0)) {
+          broken = true;
+          return;
+        }
+        if (!decoder || decoder.state === 'closed') {
+          if (!packet.key) return;
+          decoder = new VideoDecoder({
+            output: (frame) => {
+              if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
+                canvas.width = frame.displayWidth;
+                canvas.height = frame.displayHeight;
+              }
+              paint.drawImage(frame, 0, 0);
+              frame.close();
+              player.frames += 1;
+              if (player.frames === 1) onFirstFrame();
+            },
+            error: (error) => console.warn('video decode', error),
+          });
+          decoder.configure({ codec: 'vp8', optimizeForLatency: true });
+        }
+        broken = false;
+        last = packet.seq;
+        decoder.decode(new EncodedVideoChunk({ type: packet.key ? 'key' : 'delta', timestamp: packet.timestamp, data: packet.data }));
+      },
+      close: () => close(decoder),
+    };
+    return player;
+  }
+
+  VG.media = { KIND, unpack, sendAudio, sendVideo, audioPlayer, videoPlayer };
+})(window.VG);
