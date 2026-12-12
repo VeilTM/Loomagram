@@ -1,0 +1,300 @@
+/* Запуск и обработка событий сервера. */
+'use strict';
+
+(function (VG) {
+  const { $, icon, store, net, storage } = VG;
+
+  const TYPING_TTL = 5000;
+  let started = false; // первый ready этой сессии уже был
+  let badgeCount = -1;
+  let rightMode = null;
+
+  /* ---------- общее ---------- */
+
+  function updateBadge() {
+    const count = store.me ? store.totalUnread() : 0;
+    if (count === badgeCount) return;
+    badgeCount = count;
+    document.title = count ? `(${count}) Vibegram` : 'Vibegram';
+    window.vibegram.setBadge(count).catch(() => {});
+  }
+
+  function notify(title, body, channelId, tag) {
+    if (document.hasFocus() || !('Notification' in window) || Notification.permission !== 'granted') return;
+    const note = new Notification(title, { body, tag: `${tag || 'msg'}-${channelId}` });
+    note.onclick = () => {
+      window.vibegram.showWindow().catch(() => {}); // окно может быть спрятано в трей
+      window.focus();
+      if (store.channels.has(channelId)) VG.chat.open(channelId);
+      note.close();
+    };
+  }
+
+  function togglePanel(name, force) {
+    store.panel = !force && store.panel === name ? null : name;
+    if (name === 'members' || store.panel === 'members') storage.set('members', store.panel === 'members');
+    VG.render('right', 'header');
+  }
+
+  function renderRight() {
+    const bar = $('rightbar');
+    bar.hidden = !store.panel || !store.me;
+    if (bar.hidden) return;
+    if (rightMode !== store.panel) {
+      rightMode = store.panel;
+      VG.clear(bar);
+    }
+    if (store.panel === 'members') VG.sidebar.renderMembers(bar);
+    else VG.search.mount(bar);
+  }
+
+  /* ---------- изменения состояния ---------- */
+
+  function upsertUser(user) {
+    store.users.set(user.id, { ...store.users.get(user.id), ...user });
+    if (user.id === store.me?.id) store.me = { ...store.me, ...user };
+    VG.render();
+  }
+
+  function upsertChannel(channel) {
+    const known = store.channels.get(channel.id);
+    if (known) {
+      const { unread, lastReadId, lastMessageId } = known;
+      Object.assign(known, channel, { unread, lastReadId, lastMessageId: Math.max(lastMessageId || 0, channel.lastMessageId || 0) || null });
+    } else {
+      store.channels.set(channel.id, { unread: 0, lastReadId: null, lastMessageId: null, members: [], ...channel });
+    }
+    VG.render('sidebar', 'incoming');
+    updateBadge();
+  }
+
+  function stopTyping(channelId, userId) {
+    const map = store.typing.get(channelId);
+    if (!map?.has(userId)) return;
+    clearTimeout(map.get(userId));
+    map.delete(userId);
+    VG.render('typing');
+  }
+
+  function receiveMessage(message, nonce) {
+    const sent = nonce && store.outbox.find((i) => i.nonce === nonce);
+    if (sent) VG.composer.drop(sent);
+    const channel = store.channels.get(message.channelId);
+    if (!channel) return;
+    const entry = store.cache.get(channel.id);
+    if (entry && (entry.loaded || entry.loading)) store.merge(entry, [message]);
+    stopTyping(channel.id, message.userId);
+
+    // ответ на send и событие message несут одно и то же — считаем только раз
+    if (message.id > (channel.lastMessageId || 0)) {
+      channel.lastMessageId = message.id;
+      if (message.userId !== store.me.id) {
+        if (!VG.chat.isWatching(channel.id)) {
+          if (store.current === channel.id && store.unreadMarker === null && !document.hasFocus()) {
+            store.unreadMarker = channel.lastReadId ?? 0;
+          }
+          channel.unread = (channel.unread || 0) + 1;
+        }
+        const author = store.user(message.userId).displayName;
+        notify(channel.kind === 'dm' ? author : `${author} в #${channel.name}`, store.preview(message), channel.id);
+      }
+    }
+    VG.render('sidebar', 'feed');
+    VG.flush();
+    VG.chat.markRead();
+    updateBadge();
+  }
+
+  function onReady(msg) {
+    store.me = msg.me;
+    store.users = new Map(msg.users.map((u) => [u.id, u]));
+    store.users.set(msg.me.id, { ...store.users.get(msg.me.id), ...msg.me });
+    store.channels = new Map(msg.channels.map((c) => [c.id, c]));
+    store.voice = new Map(msg.voice.map((room) => [room.channelId, room.participants]));
+    for (const id of [...VG.calls.dismissed]) if (!store.voice.get(id)?.length) VG.calls.dismissed.delete(id);
+    for (const map of store.typing.values()) for (const timer of map.values()) clearTimeout(timer);
+    store.typing.clear();
+
+    const fresh = !started;
+    started = true;
+    if (fresh) VG.screens.show('app');
+
+    const exists = store.channels.has(store.current);
+    if (fresh || !exists) {
+      const saved = storage.get('channel', null);
+      const fallback = store.byKind('text')[0] || [...store.channels.values()][0];
+      const target = !fresh && exists ? store.current : store.channels.has(saved) && store.channels.get(saved).kind !== 'voice' ? saved : fallback?.id;
+      if (!exists) store.current = null;
+      if (target !== undefined) VG.chat.open(target);
+    } else {
+      const channel = store.channel();
+      if (channel.unread > 0 && store.unreadMarker === null) store.unreadMarker = channel.lastReadId ?? 0;
+      VG.chat.catchUp();
+      VG.composer.paint();
+    }
+
+    VG.render();
+    VG.composer.flush();
+    VG.voice.ready();
+    updateBadge();
+  }
+
+  function onUpdated({ message }) {
+    const entry = store.cache.get(message.channelId);
+    if (!entry) return;
+    entry.list = entry.list.map((m) => {
+      if (m.id === message.id) return message;
+      if (m.replyTo?.id === message.id) return { ...m, replyTo: { ...m.replyTo, text: message.text } };
+      return m;
+    });
+    VG.render('feed');
+  }
+
+  function onDeleted({ channelId, messageId }) {
+    const channel = store.channels.get(channelId);
+    const entry = store.cache.get(channelId);
+    const gone = entry?.list.find((m) => m.id === messageId);
+    if (entry) {
+      entry.list = entry.list.filter((m) => m.id !== messageId)
+        .map((m) => (m.replyTo?.id === messageId ? { ...m, replyTo: { ...m.replyTo, deleted: true, text: '' } } : m));
+    }
+    const wasUnread = channel && channel.unread > 0 && messageId > (channel.lastReadId || 0);
+    if (wasUnread && gone?.userId !== store.me.id) channel.unread -= 1;
+    VG.composer.forget(messageId);
+    VG.render('feed', 'sidebar');
+    updateBadge();
+  }
+
+  function onTyping({ channelId, userId }) {
+    if (userId === store.me.id) return;
+    let map = store.typing.get(channelId);
+    if (!map) store.typing.set(channelId, (map = new Map()));
+    clearTimeout(map.get(userId));
+    map.set(userId, setTimeout(() => stopTyping(channelId, userId), TYPING_TTL));
+    VG.render('typing');
+  }
+
+  function onRead({ channelId, messageId }) {
+    const channel = store.channels.get(channelId);
+    if (!channel) return;
+    channel.lastReadId = Math.max(channel.lastReadId || 0, messageId);
+    if (messageId >= (channel.lastMessageId || 0)) {
+      channel.unread = 0;
+    } else {
+      const list = store.cache.get(channelId)?.list;
+      if (list) channel.unread = list.filter((m) => m.id > messageId && m.userId !== store.me.id).length;
+    }
+    VG.render('sidebar');
+    updateBadge();
+  }
+
+  function onChannelDeleted({ channelId }) {
+    if (VG.voice.channelId === channelId) VG.voice.leave({ local: true });
+    const wasCurrent = store.current === channelId;
+    store.channels.delete(channelId);
+    store.cache.delete(channelId);
+    store.voice.delete(channelId);
+    store.outbox = store.outbox.filter((i) => i.channelId !== channelId);
+    if (wasCurrent) {
+      VG.composer.reset();
+      store.current = null;
+      const next = store.byKind('text')[0] || [...store.channels.values()][0];
+      if (next) VG.chat.open(next.id);
+      VG.toast('Канал удалён');
+    }
+    store.drafts.delete(channelId);
+    VG.render();
+    updateBadge();
+  }
+
+  function onPresence({ userId, online }) {
+    const user = store.users.get(userId);
+    if (!user) return;
+    user.online = online;
+    VG.render('sidebar', 'right', 'header');
+  }
+
+  // Выход из аккаунта или сервера: забыть всё, что относилось к сессии.
+  function teardown() {
+    VG.voice.leave();
+    net.stop();
+    VG.closePopover();
+    for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
+    VG.composer.reset();
+    store.reset();
+    VG.calls.reset();
+    VG.search.reset();
+    for (const id of ['side-list', 'mebar', 'feed-inner', 'rightbar', 'stage', 'callbar', 'incoming']) VG.clear($(id));
+    $('stage').hidden = true;
+    $('callbar').hidden = true;
+    started = false;
+    rightMode = null;
+    updateBadge();
+  }
+
+  /* ---------- запуск ---------- */
+
+  function init() {
+    for (const node of document.querySelectorAll('[data-icon]')) node.append(icon(node.dataset.icon));
+    VG.screens.init();
+    VG.chat.init();
+    VG.composer.init();
+    VG.onRender('right', renderRight);
+
+    store.panel = storage.get('members', window.innerWidth >= 1000) && window.innerWidth >= 1000 ? 'members' : null;
+
+    net.on('status', (status) => {
+      if (status === 'offline') return;
+      VG.screens.onStatus();
+      if (store.me) VG.render('status', 'me', 'feed');
+    });
+    net.on('ready', onReady);
+    net.on('lost', () => VG.voice.lost());
+    net.on('auth-failed', () => VG.screens.expired());
+    net.on('message', (m) => receiveMessage(m.message, m.nonce));
+    net.on('message_updated', onUpdated);
+    net.on('message_deleted', onDeleted);
+    net.on('typing', onTyping);
+    net.on('read', onRead);
+    net.on('channel', (m) => upsertChannel(m.channel));
+    net.on('channel_deleted', onChannelDeleted);
+    net.on('presence', onPresence);
+    net.on('user', (m) => upsertUser(m.user));
+    net.on('voice_state', (m) => VG.voice.onState(m));
+    net.on('voice_kicked', () => VG.voice.kicked());
+    net.on('signal', (m) => VG.voice.onSignal(m));
+
+    $('btn-server').addEventListener('click', () => VG.dialogs.serverPanel());
+    window.vibegram.onHostStatus((status) => VG.dialogs.onHostStatus(status));
+
+    window.addEventListener('focus', () => {
+      net.check();
+      VG.chat.markRead();
+    });
+    window.addEventListener('blur', () => { store.unreadMarker = null; });
+    window.addEventListener('online', () => net.retryNow());
+
+    document.addEventListener('keydown', (e) => {
+      if ($('screen-app').hidden || document.querySelector('dialog[open]')) return;
+      if (e.key === 'Escape') {
+        if (VG.closePopover() || VG.composer.cancelContext()) e.preventDefault();
+        else if (store.panel === 'search') togglePanel(null);
+      } else if ((e.ctrlKey || e.metaKey) && e.code === 'KeyF') {
+        e.preventDefault();
+        VG.search.toggle(true);
+      }
+    });
+
+    if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
+    VG.screens.begin();
+  }
+
+  VG.app = { updateBadge, notify, togglePanel, upsertUser, upsertChannel, receiveMessage, teardown };
+
+  if (window.vibegram) {
+    init();
+  } else {
+    VG.screens.show('boot');
+    $('boot-title').textContent = 'Интерфейс запущен вне приложения';
+    $('boot-note').textContent = 'Откройте Vibegram как программу: в браузере нет связи с сервером.';  }
+})(window.VG);

@@ -1,0 +1,553 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const net = require('node:net');
+const os = require('node:os');
+const path = require('node:path');
+const WebSocket = require('ws');
+const { startServer } = require('../src/server');
+
+const ACCESS = 'secret-access-token';
+const PASSWORD = 'пароль123';
+const signChallenge = (nonce) => `sig:${nonce}`;
+
+async function boot(t, dataDir) {
+  const dir = dataDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'vibegram-test-'));
+  const server = await startServer({ dataDir: dir, port: 0, accessToken: ACCESS, signChallenge });
+  const env = { server, dir, port: server.port, url: `http://127.0.0.1:${server.port}`, clients: [] };
+  t.after(async () => {
+    env.clients.forEach((c) => c.ws.terminate());
+    await server.close();
+    if (!dataDir) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  });
+  return env;
+}
+
+async function post(env, route, body, headers = {}) {
+  const res = await fetch(env.url + route, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...headers },
+    body: typeof body === 'string' ? body : JSON.stringify(body),
+  });
+  return { status: res.status, body: await res.json() };
+}
+
+async function register(env, username) {
+  const res = await post(env, '/api/register', { username, password: PASSWORD, accessToken: ACCESS });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  return res.body;
+}
+
+/** WS-клиент с очередью входящих событий. */
+async function open(env) {
+  const ws = new WebSocket(`ws://127.0.0.1:${env.port}/ws`);
+  const queue = [];
+  const waiters = new Set();
+  let rid = 0;
+  const client = {
+    ws,
+    queue,
+    closed: new Promise((resolve) => ws.on('close', (code) => resolve(code))),
+    next(match, label = 'event') {
+      const index = queue.findIndex(match);
+      if (index >= 0) return Promise.resolve(queue.splice(index, 1)[0]);
+      return new Promise((resolve, reject) => {
+        const waiter = { match, resolve };
+        waiter.timer = setTimeout(() => reject(new Error(`timeout: ${label}`)), 3000);
+        waiters.add(waiter);
+      });
+    },
+    event: (type) => client.next((m) => m.t === type, type),
+    raw: (value) => ws.send(value),
+    request(t, params = {}) {
+      const id = ++rid;
+      ws.send(JSON.stringify({ ...params, t, rid: id }));
+      return client.next((m) => m.rid === id, t);
+    },
+    async ok(t, params) {
+      const reply = await client.request(t, params);
+      assert.equal(reply.t, 'ok', `${t}: ${reply.error}`);
+      return reply;
+    },
+    async fails(t, params) {
+      const reply = await client.request(t, params);
+      assert.equal(reply.t, 'error', `${t} должен был отказать`);
+      assert.match(reply.error, /[а-яё]/i);
+      return reply;
+    },
+    /** После ping все ранее отправленные сервером события уже получены. */
+    async drain() {
+      await client.ok('ping');
+      queue.length = 0;
+    },
+    async none(type) {
+      await client.ok('ping');
+      assert.deepEqual(queue.filter((m) => m.t === type), [], `лишнее событие ${type}`);
+    },
+  };
+  ws.on('message', (data) => {
+    const message = JSON.parse(data.toString());
+    for (const waiter of waiters) {
+      if (waiter.match(message)) {
+        clearTimeout(waiter.timer);
+        waiters.delete(waiter);
+        waiter.resolve(message);
+        return;
+      }
+    }
+    queue.push(message);
+  });
+  ws.on('error', () => {});
+  await new Promise((resolve, reject) => ws.once('open', resolve).once('error', reject));
+  env.clients.push(client);
+  return client;
+}
+
+async function connect(env, token) {
+  const client = await open(env);
+  client.raw(JSON.stringify({ t: 'auth', token }));
+  client.ready = await client.event('ready');
+  return client;
+}
+
+/** Регистрирует пользователей и подключает каждого. */
+async function people(env, ...names) {
+  const accounts = [];
+  for (const name of names) accounts.push(await register(env, name));
+  const clients = [];
+  for (const account of accounts) {
+    const client = await connect(env, account.token);
+    client.id = account.user.id;
+    client.token = account.token;
+    clients.push(client);
+  }
+  for (const client of clients) await client.drain();
+  return clients;
+}
+
+const channelOf = (client, kind) => client.ready.channels.find((c) => c.kind === kind);
+
+async function upload(env, token, body, name, type) {
+  const res = await fetch(`${env.url}/api/upload`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'X-File-Name': encodeURIComponent(name), 'Content-Type': type },
+    body,
+    duplex: 'half',
+  });
+  return { status: res.status, body: await res.json() };
+}
+
+test('hello, CORS, регистрация, вход и отказы', async (t) => {
+  const env = await boot(t);
+  const nonce = 'ab'.repeat(32);
+  const hello = await fetch(`${env.url}/api/hello?nonce=${nonce}`);
+  assert.equal(hello.headers.get('access-control-allow-origin'), '*');
+  assert.deepEqual(await hello.json(), { app: 'vibegram', version: 1, sig: `sig:${nonce}` });
+  assert.equal((await fetch(`${env.url}/api/hello?nonce=123`)).status, 400);
+  const options = await fetch(`${env.url}/api/upload`, { method: 'OPTIONS' });
+  assert.equal(options.status, 204);
+  assert.match(options.headers.get('access-control-allow-headers'), /X-File-Name/);
+
+  const first = await register(env, 'Алёна');
+  assert.deepEqual(Object.keys(first.user).sort(),
+    ['avatarFileId', 'banned', 'color', 'displayName', 'id', 'isOwner', 'online', 'username']);
+  assert.equal(first.user.isOwner, true);
+  assert.equal((await register(env, 'bob')).user.isOwner, false);
+
+  const creds = { username: 'АЛЁНА', password: PASSWORD, accessToken: ACCESS };
+  assert.equal((await post(env, '/api/register', creds)).status, 409);
+  const login = await post(env, '/api/login', creds);
+  assert.equal(login.status, 200);
+  assert.equal(login.body.user.id, first.user.id);
+  assert.notEqual(login.body.token, first.token);
+
+  assert.equal((await post(env, '/api/login', { ...creds, accessToken: 'wrong' })).status, 403);
+  assert.equal((await post(env, '/api/register', { ...creds, username: 'eve', accessToken: 1 })).status, 403);
+  assert.equal((await post(env, '/api/login', { ...creds, password: 'не тот пароль' })).status, 401);
+  assert.equal((await post(env, '/api/login', { ...creds, username: 'nobody' })).status, 401);
+  assert.equal((await post(env, '/api/register', { ...creds, username: 'a b' })).status, 400);
+  assert.equal((await post(env, '/api/register', { ...creds, username: 'carl', password: '1' })).status, 400);
+  assert.equal((await post(env, '/api/login', 'не json')).status, 400);
+  assert.equal((await post(env, '/api/login', 'null')).status, 400);
+  assert.equal((await post(env, '/api/login', { junk: 'x'.repeat(20000) })).status, 413);
+
+  const attacker = { 'CF-Connecting-IP': '203.0.113.7' };
+  const bad = { ...creds, password: 'перебор-1' };
+  const statuses = [];
+  for (let i = 0; i < 12; i++) statuses.push((await post(env, '/api/login', bad, attacker)).status);
+  assert.deepEqual([statuses[0], statuses[9], statuses[10], statuses[11]], [401, 401, 429, 429]);
+  assert.equal((await post(env, '/api/login', creds)).status, 200, 'лимит только для атакующего IP');
+
+  await assert.rejects(
+    startServer({ dataDir: env.dir, port: env.port, accessToken: ACCESS, signChallenge }),
+    { code: 'EADDRINUSE' },
+  );
+});
+
+test('WS: auth, ready, присутствие, неверный токен', async (t) => {
+  const env = await boot(t);
+  const [a] = await people(env, 'anna');
+  assert.equal(a.ready.me.online, true);
+  assert.deepEqual(a.ready.channels.map((c) => [c.name, c.kind]), [['общий', 'text'], ['Голосовая', 'voice']]);
+  assert.deepEqual(a.ready.voice, []);
+
+  const account = await register(env, 'boris');
+  assert.equal((await a.event('user')).user.username, 'boris');
+  const b = await connect(env, account.token);
+  assert.deepEqual(await a.event('presence'), { t: 'presence', userId: account.user.id, online: true });
+  b.ws.close();
+  assert.equal((await a.event('presence')).online, false);
+
+  const intruder = await open(env);
+  intruder.raw(JSON.stringify({ t: 'auth', token: 'f'.repeat(64) }));
+  assert.equal((await intruder.event('error')).code, 'auth');
+  assert.equal(await intruder.closed, 4001);
+});
+
+test('соединение без auth закрывается через 10 с', { timeout: 20000 }, async (t) => {
+  const env = await boot(t);
+  const silent = await open(env);
+  silent.raw(JSON.stringify({ t: 'ping', rid: 1 }));
+  const started = Date.now();
+  await silent.closed;
+  assert.ok(Date.now() - started > 9000);
+  assert.deepEqual(silent.queue, []);
+});
+
+test('сообщения: отправка, история, правка, удаление, реакции, непрочитанное', async (t) => {
+  const env = await boot(t);
+  const [owner, bob, carl] = await people(env, 'owner', 'bob', 'carl');
+  const channelId = channelOf(owner, 'text').id;
+
+  const sent = (await bob.ok('send', { channelId, text: '  привет  ', nonce: 'n1' })).message;
+  assert.equal(sent.text, 'привет');
+  assert.deepEqual([sent.file, sent.replyTo, sent.editedAt, sent.reactions], [null, null, null, []]);
+  const event = await owner.event('message');
+  assert.equal(event.nonce, 'n1');
+  assert.deepEqual(event.message, sent);
+
+  const reply = (await owner.ok('send', { channelId, text: 'и тебе', replyTo: sent.id })).message;
+  assert.deepEqual(reply.replyTo, { id: sent.id, userId: bob.id, text: 'привет' });
+  await bob.fails('send', { channelId, text: '   ' });
+  await bob.fails('send', { channelId, text: 'x'.repeat(4001) });
+  await bob.fails('send', { channelId: 999, text: 'x' });
+
+  const page = await bob.ok('history', { channelId, limit: 1 });
+  assert.deepEqual([page.messages.map((m) => m.id), page.hasMore], [[reply.id], true]);
+  const older = await bob.ok('history', { channelId, before: reply.id });
+  assert.deepEqual([older.messages.map((m) => m.id), older.hasMore], [[sent.id], false]);
+
+  await owner.fails('edit', { messageId: sent.id, text: 'чужое' });
+  await bob.ok('edit', { messageId: sent.id, text: 'привет всем' });
+  const edited = (await owner.event('message_updated')).message;
+  assert.equal(edited.text, 'привет всем');
+  assert.ok(edited.editedAt >= edited.createdAt);
+  assert.deepEqual((await bob.event('message_updated')).message, edited);
+
+  await owner.ok('react', { messageId: sent.id, emoji: '👍' });
+  await carl.ok('react', { messageId: sent.id, emoji: '👍' });
+  await owner.ok('react', { messageId: sent.id, emoji: '👍' });
+  const states = [];
+  for (let i = 0; i < 3; i++) states.push((await bob.event('message_updated')).message.reactions);
+  assert.deepEqual(states, [
+    [{ emoji: '👍', userIds: [owner.id] }],
+    [{ emoji: '👍', userIds: [owner.id, carl.id] }],
+    [{ emoji: '👍', userIds: [carl.id] }],
+  ]);
+  await bob.fails('react', { messageId: sent.id, emoji: 'два слова' });
+
+  const fresh = await connect(env, carl.token);
+  let general = channelOf(fresh, 'text');
+  assert.deepEqual([general.unread, general.lastReadId, general.lastMessageId], [2, null, reply.id]);
+  await carl.drain();
+  await fresh.ok('read', { channelId, messageId: reply.id });
+  assert.deepEqual(await carl.event('read'), { t: 'read', channelId, messageId: reply.id });
+  await fresh.ok('read', { channelId, messageId: sent.id });
+  general = channelOf(await connect(env, carl.token), 'text');
+  assert.deepEqual([general.unread, general.lastReadId], [0, reply.id]);
+
+  await bob.drain();
+  await owner.ok('typing', { channelId });
+  assert.deepEqual(await bob.event('typing'), { t: 'typing', channelId, userId: owner.id });
+  await owner.none('typing');
+
+  await carl.fails('delete', { messageId: sent.id });
+  await owner.ok('delete', { messageId: sent.id }); // владелец модерирует
+  assert.deepEqual(await bob.event('message_deleted'), { t: 'message_deleted', channelId, messageId: sent.id });
+  const after = await bob.ok('history', { channelId });
+  assert.deepEqual(after.messages.map((m) => [m.id, m.replyTo]), [[reply.id, null]]);
+});
+
+test('каналы, профиль и поиск по кириллице без учёта регистра', async (t) => {
+  const env = await boot(t);
+  const [owner, bob, carl] = await people(env, 'owner', 'bob', 'carl');
+  await bob.fails('create_channel', { name: 'Чужой', kind: 'text' });
+  const { channel } = await owner.ok('create_channel', { name: '  Новости  ', kind: 'text' });
+  assert.deepEqual(channel, {
+    id: channel.id, name: 'Новости', kind: 'text', members: [], createdBy: owner.id,
+    lastMessageId: null, lastReadId: null, unread: 0,
+  });
+  assert.equal((await carl.event('channel')).channel.id, channel.id);
+  await owner.fails('create_channel', { name: '', kind: 'text' });
+  await owner.fails('create_channel', { name: 'x', kind: 'dm' });
+
+  const general = channelOf(owner, 'text').id;
+  await owner.ok('send', { channelId: general, text: 'ЁЖИК в Тумане' });
+  await bob.ok('send', { channelId: channel.id, text: 'ёжик вернулся 100% _' });
+  const all = (await carl.ok('search', { query: 'ёЖиК' })).messages;
+  assert.deepEqual(all.map((m) => m.text), ['ёжик вернулся 100% _', 'ЁЖИК в Тумане']);
+  assert.equal((await carl.ok('search', { query: 'ТУМАН', channelId: general })).messages.length, 1);
+  assert.equal((await carl.ok('search', { query: '%' })).messages.length, 1);
+  assert.equal((await carl.ok('search', { query: '  ' })).messages.length, 0);
+
+  const { user } = await bob.ok('set_profile', { displayName: 'Боб', color: '#112233' });
+  assert.deepEqual([user.displayName, user.color], ['Боб', '#112233']);
+  assert.equal((await carl.event('user')).user.displayName, 'Боб');
+  await bob.fails('set_profile', { color: 'red' });
+  await bob.fails('set_profile', { avatarFileId: 'a'.repeat(32) });
+
+  await carl.fails('delete_channel', { channelId: channel.id });
+  await bob.fails('delete_channel', { channelId: channel.id });
+  await owner.ok('delete_channel', { channelId: channel.id });
+  assert.equal((await carl.event('channel_deleted')).channelId, channel.id);
+  await bob.fails('history', { channelId: channel.id });
+  await owner.ok('delete_channel', { channelId: general });
+});
+
+test('DM не виден и не доступен третьему пользователю', async (t) => {
+  const env = await boot(t);
+  const [alice, bob, eve] = await people(env, 'eve_owner', 'alice', 'bob').then(([e, a, b]) => [a, b, e]);
+  const { channel } = await alice.ok('open_dm', { userId: bob.id });
+  assert.deepEqual([channel.kind, channel.members], ['dm', [alice.id, bob.id].sort((x, y) => x - y)]);
+  assert.equal((await bob.event('channel')).channel.id, channel.id);
+  assert.equal((await bob.ok('open_dm', { userId: alice.id })).channel.id, channel.id);
+  const saved = (await alice.ok('open_dm', { userId: alice.id })).channel;
+  assert.deepEqual(saved.members, [alice.id]);
+
+  const secret = (await alice.ok('send', { channelId: channel.id, text: 'секрет' })).message;
+  await bob.ok('typing', { channelId: channel.id });
+  await bob.ok('react', { messageId: secret.id, emoji: '❤️' });
+  await alice.ok('voice_join', { channelId: channel.id });
+  await bob.fails('delete', { messageId: secret.id });
+
+  const channelId = channel.id;
+  await eve.fails('history', { channelId });
+  await eve.fails('send', { channelId, text: 'влезаю' });
+  await eve.fails('send', { channelId: channelOf(eve, 'text').id, text: 'цитата', replyTo: secret.id });
+  await eve.fails('typing', { channelId });
+  await eve.fails('read', { channelId, messageId: secret.id });
+  await eve.fails('react', { messageId: secret.id, emoji: '👀' });
+  await eve.fails('edit', { messageId: secret.id, text: 'x' });
+  await eve.fails('delete', { messageId: secret.id }); // даже владельцу сервера
+  await eve.fails('delete_channel', { channelId });
+  await eve.fails('search', { query: 'секрет', channelId });
+  assert.deepEqual((await eve.ok('search', { query: 'секрет' })).messages, []);
+  await eve.fails('voice_join', { channelId });
+  await eve.fails('signal', { to: alice.id, data: { sdp: 'x' } });
+  for (const type of ['message', 'message_updated', 'typing', 'voice_state', 'channel']) await eve.none(type);
+
+  const again = await connect(env, eve.token);
+  assert.equal(again.ready.channels.some((c) => c.kind === 'dm'), false);
+  assert.deepEqual(again.ready.voice, []);
+  assert.equal((await connect(env, bob.token)).ready.voice[0].channelId, channelId);
+});
+
+test('файлы: загрузка, отдача, Range, attachment, лимит и аватар', async (t) => {
+  const env = await boot(t);
+  const [a, b] = await people(env, 'anna', 'boris');
+  const channelId = channelOf(a, 'text').id;
+  const bytes = Buffer.from('0123456789');
+  const { body } = await upload(env, a.token, bytes, '../Фото "кота".png', 'image/png');
+  assert.match(body.file.id, /^[0-9a-f]{32}$/);
+  assert.deepEqual(body.file, { id: body.file.id, name: '.._Фото _кота_.png', size: 10, mime: 'image/png' });
+
+  const url = `${env.url}/files/${body.file.id}`;
+  const full = await fetch(url);
+  assert.equal(full.headers.get('content-type'), 'image/png');
+  assert.equal(full.headers.get('x-content-type-options'), 'nosniff');
+  assert.match(full.headers.get('content-disposition'), /^inline;/);
+  assert.deepEqual(Buffer.from(await full.arrayBuffer()), bytes);
+  for (const [range, text] of [['bytes=2-4', '234'], ['bytes=7-', '789'], ['bytes=-2', '89']]) {
+    const part = await fetch(url, { headers: { Range: range } });
+    assert.equal(part.status, 206);
+    assert.equal(await part.text(), text);
+  }
+  assert.equal((await fetch(url, { headers: { Range: 'bytes=50-' } })).status, 416);
+
+  for (const [name, type] of [['x.svg', 'image/svg+xml'], ['x.html', 'text/html']]) {
+    const file = (await upload(env, a.token, '<script>1</script>', name, type)).body.file;
+    const res = await fetch(`${env.url}/files/${file.id}`);
+    assert.match(res.headers.get('content-disposition'), /^attachment;/);
+    await res.arrayBuffer();
+  }
+  for (const bad of ['..%2F..%2Fvibegram.db', 'f'.repeat(32), '']) {
+    assert.equal((await fetch(`${env.url}/files/${bad}`)).status, 404);
+  }
+
+  assert.equal((await upload(env, 'bad', 'x', 'x', 'text/plain')).status, 401);
+  const big = Buffer.alloc(50 * 1024 * 1024 + 1);
+  assert.equal((await upload(env, a.token, big, 'big.bin', 'application/zip')).status, 413);
+  const chunked = new ReadableStream({
+    start(controller) {
+      for (let i = 0; i < 51; i++) controller.enqueue(new Uint8Array(1024 * 1024));
+      controller.close();
+    },
+  });
+  assert.equal((await upload(env, a.token, chunked, 'big.bin', 'application/zip')).status, 413);
+  assert.equal(fs.readdirSync(path.join(env.dir, 'files')).some((f) => f.endsWith('.part')), false);
+
+  await b.fails('send', { channelId, fileId: body.file.id });
+  await b.fails('set_profile', { avatarFileId: body.file.id });
+  assert.equal((await a.ok('set_profile', { avatarFileId: body.file.id })).user.avatarFileId, body.file.id);
+  const message = (await a.ok('send', { channelId, fileId: body.file.id })).message;
+  assert.deepEqual([message.text, message.file], ['', body.file]);
+  await a.ok('delete', { messageId: message.id });
+  assert.equal((await fetch(url)).status, 200, 'файл ещё нужен аватару');
+  await a.ok('set_profile', { avatarFileId: null });
+  assert.equal((await fetch(url)).status, 404);
+});
+
+test('голос: комнаты, signal, вытеснение и обрыв', async (t) => {
+  const env = await boot(t);
+  const [a, b, c] = await people(env, 'anna', 'boris', 'clara');
+  const room = channelOf(a, 'voice').id;
+  const idle = { muted: false, deafened: false, screen: false };
+
+  await a.fails('voice_join', { channelId: channelOf(a, 'text').id });
+  await a.fails('voice_update', { muted: true });
+  assert.deepEqual((await a.ok('voice_join', { channelId: room })).participants, [{ userId: a.id, ...idle }]);
+  await a.fails('signal', { to: b.id, data: {} });
+  await b.ok('voice_join', { channelId: room });
+  await b.ok('voice_update', { muted: true, screen: true });
+  const state = await c.next((m) => m.t === 'voice_state' && m.participants[1]?.muted);
+  assert.deepEqual(state.participants[1], { userId: b.id, muted: true, deafened: false, screen: true });
+
+  await a.ok('signal', { to: b.id, data: { sdp: 'offer' } });
+  assert.deepEqual(await b.event('signal'), { t: 'signal', from: a.id, data: { sdp: 'offer' } });
+  await c.fails('signal', { to: a.id, data: {} });
+  await a.fails('signal', { to: c.id, data: {} });
+
+  const second = await connect(env, a.token);
+  assert.equal(second.ready.voice[0].participants.length, 2);
+  await a.drain();
+  await second.ok('voice_join', { channelId: room });
+  assert.deepEqual(await a.event('voice_kicked'), { t: 'voice_kicked' });
+  await b.ok('signal', { to: a.id, data: { n: 1 } });
+  assert.equal((await second.event('signal')).from, b.id);
+  await a.none('signal');
+
+  await c.drain();
+  second.ws.close();
+  const left = await c.event('voice_state');
+  assert.deepEqual(left.participants.map((p) => p.userId), [b.id]);
+  await b.ok('voice_leave');
+  assert.deepEqual((await c.event('voice_state')).participants, []);
+});
+
+test('данные и сессии переживают перезапуск', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vibegram-restart-'));
+  let token;
+  let fileId;
+  await t.test('до перезапуска', async (s) => {
+    const env = await boot(s, dir);
+    const [a] = await people(env, 'Мария');
+    token = a.token;
+    fileId = (await upload(env, token, 'данные', 'a.txt', 'text/plain')).body.file.id;
+    await a.ok('send', { channelId: channelOf(a, 'text').id, text: 'Сохранись', fileId });
+    await env.server.close(); // с живым клиентом
+    assert.equal(await a.closed, 1001);
+  });
+  await t.test('после перезапуска', async (s) => {
+    const env = await boot(s, dir);
+    const a = await connect(env, token);
+    assert.equal(a.ready.me.isOwner, true);
+    assert.equal(a.ready.channels.length, 2, 'каналы по умолчанию не дублируются');
+    const { messages } = await a.ok('search', { query: 'сохранись' });
+    assert.equal(messages[0].file.id, fileId);
+    assert.equal(await (await fetch(`${env.url}/files/${fileId}`)).text(), 'данные');
+    assert.equal((await register(env, 'второй')).user.isOwner, false);
+  });
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+});
+
+test('мусорный ввод не роняет сервер', async (t) => {
+  const env = await boot(t);
+  const [a] = await people(env, 'anna');
+  for (const junk of ['{', 'null', '[]', '"x"', '{"t":"send"}', Buffer.from([0, 255, 1])]) a.raw(junk);
+  for (const type of ['__proto__', 'constructor', 'toString', 'нет', 5]) await a.fails(type);
+  const channelId = channelOf(a, 'text').id;
+  const nasty = [null, -1, 1.5, '1', {}, [], 1e300, true];
+  const requests = ['history', 'send', 'edit', 'delete', 'react', 'typing', 'read', 'create_channel',
+    'delete_channel', 'open_dm', 'search', 'voice_join', 'signal'];
+  for (const value of nasty) {
+    for (const type of requests) {
+      await a.fails(type, { channelId: value, messageId: value, userId: value, query: value, name: value, to: value });
+    }
+  }
+  await a.fails('send', { channelId, text: {} });
+  await a.fails('send', { channelId, text: 'x', fileId: {} });
+  await a.fails('set_profile', { displayName: 42 });
+  await a.ok('history', { channelId, limit: 'много' });
+
+  const huge = await connect(env, a.token);
+  huge.raw('x'.repeat(300 * 1024));
+  assert.equal(await huge.closed, 1009);
+
+  for (const payload of ['garbage\r\n\r\n', 'GET http://[ HTTP/1.1\r\nHost: x\r\n\r\n',
+    'GET /nope HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n']) {
+    await new Promise((resolve) => {
+      const socket = net.connect(env.port, '127.0.0.1', () => socket.end(payload));
+      socket.on('error', () => {});
+      socket.on('close', resolve);
+      socket.resume();
+    });
+  }
+  assert.equal((await upload(env, a.token, 'x', '%', 'bad type')).status, 200);
+  assert.equal((await fetch(`${env.url}/нет`)).status, 404);
+  assert.equal((await fetch(`${env.url}/api/hello?nonce=${'0'.repeat(64)}`)).status, 200);
+  await a.ok('ping');
+});
+
+test('публичный сервер: владелец только с самого ПК, лимиты регистрации и спама, бан', async (t) => {
+  const env = await boot(t);
+  const account = (name, headers) =>
+    post(env, '/api/register', { username: name, password: PASSWORD, accessToken: ACCESS }, headers);
+  const from = (ip) => ({ 'CF-Connecting-IP': ip });
+
+  // незнакомец из интернета успел раньше хозяина — владельцем он не становится
+  const early = await account('stranger', from('203.0.113.5'));
+  assert.equal(early.body.user.isOwner, false);
+  const owner = await register(env, 'hoster');
+  assert.equal(owner.user.isOwner, true);
+
+  assert.equal((await account('two', from('203.0.113.5'))).status, 200);
+  assert.equal((await account('three', from('203.0.113.5'))).status, 200);
+  assert.equal((await account('four', from('203.0.113.5'))).status, 429);
+  const bad = await account('badguy', from('198.51.100.7'));
+
+  const boss = await connect(env, owner.token);
+  const spammer = await connect(env, bad.body.token);
+  const general = channelOf(boss, 'text').id;
+  for (let i = 0; i < 10; i++) await spammer.ok('send', { channelId: general, text: `спам ${i}` });
+  await spammer.fails('send', { channelId: general, text: 'ещё' });
+  for (let i = 0; i < 12; i++) await boss.ok('send', { channelId: general, text: `хозяин ${i}` });
+
+  await spammer.fails('ban', { userId: owner.user.id });
+  await boss.fails('ban', { userId: owner.user.id });
+  await boss.ok('ban', { userId: bad.body.user.id, purge: true });
+  assert.equal(await spammer.closed, 4001);
+  const { messages } = await boss.ok('history', { channelId: general, limit: 100 });
+  assert.equal(messages.filter((m) => m.userId === bad.body.user.id).length, 0);
+  assert.equal(messages.length, 12);
+
+  const login = () =>
+    post(env, '/api/login', { username: 'badguy', password: PASSWORD, accessToken: ACCESS }, from('198.51.100.7'));
+  assert.equal((await login()).status, 403);
+  assert.equal((await account('again', from('198.51.100.7'))).status, 403);
+
+  await boss.ok('unban', { userId: bad.body.user.id });
+  assert.equal((await login()).status, 200);
+  assert.equal((await account('again', from('198.51.100.7'))).status, 200);
+});

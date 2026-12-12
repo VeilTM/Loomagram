@@ -1,0 +1,19 @@
+node_modules/
+dist/
+
+# cloudflared скачивается отдельно
+bin/
+
+# генерируются при сборке; client.json содержит приглашение на ВАШ сервер
+build/client.json
+build/server.json
+
+# ключ и данные сервера
+host.json
+*.db
+*.db-wal
+*.db-shm
+
+*.log
+.env
+.claude/

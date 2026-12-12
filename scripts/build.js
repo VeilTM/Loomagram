@@ -1,0 +1,70 @@
+'use strict';
+// Две программы из одного кода:
+//   Vibegram-Server.exe — для владельца сервера;
+//   Vibegram-Setup.exe и Vibegram.exe — для всех, в них вшито, к какому серверу подключаться.
+const fs = require('node:fs');
+const path = require('node:path');
+const builder = require('electron-builder');
+const { loadIdentity } = require('../src/main/invite');
+
+const root = path.join(__dirname, '..');
+// Та же папка, которой пользуется Vibegram-Server.exe (см. main.js).
+const serverData = path.join(process.env.APPDATA, 'vibegram-server');
+
+function writeConfig(name, value) {
+  const file = path.join(root, 'build', name);
+  fs.writeFileSync(file, JSON.stringify(value));
+  return file;
+}
+
+function config({ appId, productName, win, extraResources, ...rest }) {
+  return {
+    appId,
+    productName,
+    directories: { output: 'dist', buildResources: 'build' },
+    files: ['src/**/*', 'package.json'],
+    extraResources,
+    win: { target: win, icon: 'build/icon.png', signExecutable: false },
+    ...rest,
+  };
+}
+
+async function main() {
+  const identity = loadIdentity(serverData);
+  // Только приглашение: открытый ключ и общий секрет. Приватный ключ остаётся в host.json.
+  const clientFile = writeConfig('client.json', { mode: 'join', invite: identity.invite });
+  const serverFile = writeConfig('server.json', { mode: 'host' });
+
+  await builder.build({
+    targets: builder.Platform.WINDOWS.createTarget(),
+    config: config({
+      appId: 'app.vibegram.server',
+      productName: 'Vibegram Server',
+      win: ['portable'],
+      extraResources: [
+        { from: serverFile, to: 'vibegram.json' },
+        { from: 'bin/cloudflared.exe', to: 'cloudflared.exe' },
+      ],
+      portable: { artifactName: 'Vibegram-Server.exe', unpackDirName: 'VibegramServer' },
+    }),
+  });
+
+  await builder.build({
+    targets: builder.Platform.WINDOWS.createTarget(),
+    config: config({
+      appId: 'app.vibegram.desktop',
+      productName: 'Vibegram',
+      win: ['portable', 'nsis'],
+      extraResources: [{ from: clientFile, to: 'vibegram.json' }],
+      portable: { artifactName: 'Vibegram.exe', unpackDirName: 'VibegramClient' },
+      nsis: { artifactName: 'Vibegram-Setup.exe', oneClick: true, perMachine: false },
+    }),
+  });
+
+  console.log(`\nГотово. Ключ вашего сервера: ${path.join(serverData, 'host.json')} — сделайте его копию.`);
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

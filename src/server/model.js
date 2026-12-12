@@ -1,0 +1,128 @@
+'use strict';
+
+const { check, isId } = require('./util');
+
+/** Чтение из БД в формы из контракта и проверки доступа. */
+function createModel(db, hub) {
+  const userRow = (id) => db.get('SELECT * FROM users WHERE id = ?', id);
+
+  const publicUser = (row) => ({
+    id: row.id,
+    username: row.username,
+    displayName: row.display_name,
+    avatarFileId: row.avatar_file_id,
+    color: row.color,
+    online: hub.isOnline(row.id),
+    isOwner: row.is_owner === 1,
+    banned: row.banned === 1,
+  });
+
+  const listUsers = () => db.all('SELECT * FROM users ORDER BY id').map(publicUser);
+
+  const memberIds = (channelId) =>
+    db.all('SELECT user_id FROM channel_members WHERE channel_id = ? ORDER BY user_id', channelId)
+      .map((row) => row.user_id);
+
+  const canAccess = (channel, userId) =>
+    channel.kind !== 'dm' ||
+    db.get('SELECT 1 AS x FROM channel_members WHERE channel_id = ? AND user_id = ?', channel.id, userId) !==
+      undefined;
+
+  const channelRow = (id) => db.get('SELECT * FROM channels WHERE id = ?', id);
+
+  /** Канал, видимый пользователю. Чужой DM неотличим от несуществующего. */
+  function requireChannel(userId, channelId) {
+    const channel = isId(channelId) ? channelRow(channelId) : undefined;
+    check(channel && canAccess(channel, userId), 'Канал не найден', 404);
+    return channel;
+  }
+
+  function publicChannel(row, userId) {
+    const last = db.get('SELECT MAX(id) AS id FROM messages WHERE channel_id = ?', row.id).id;
+    const read = db.get('SELECT message_id FROM reads WHERE user_id = ? AND channel_id = ?', userId, row.id);
+    const lastReadId = read ? read.message_id : null;
+    const unread = db.get(
+      'SELECT COUNT(*) AS n FROM messages WHERE channel_id = ? AND id > ? AND user_id != ?',
+      row.id, lastReadId ?? 0, userId,
+    ).n;
+    return {
+      id: row.id,
+      name: row.name,
+      kind: row.kind,
+      members: row.kind === 'dm' ? memberIds(row.id) : [],
+      createdBy: row.created_by,
+      lastMessageId: last,
+      lastReadId,
+      unread,
+    };
+  }
+
+  const listChannels = (userId) =>
+    db.all(
+      `SELECT * FROM channels c WHERE c.kind != 'dm' OR EXISTS
+         (SELECT 1 FROM channel_members m WHERE m.channel_id = c.id AND m.user_id = ?)
+       ORDER BY c.id`,
+      userId,
+    ).map((row) => publicChannel(row, userId));
+
+  const publicFile = (row) => ({ id: row.id, name: row.name, size: row.size, mime: row.mime });
+
+  function reactionsOf(messageId) {
+    const groups = new Map();
+    const rows = db.all(
+      'SELECT emoji, user_id FROM reactions WHERE message_id = ? ORDER BY created_at, rowid',
+      messageId,
+    );
+    for (const row of rows) {
+      if (!groups.has(row.emoji)) groups.set(row.emoji, []);
+      groups.get(row.emoji).push(row.user_id);
+    }
+    return Array.from(groups, ([emoji, userIds]) => ({ emoji, userIds }));
+  }
+
+  function publicMessage(row) {
+    const file = row.file_id ? db.get('SELECT * FROM files WHERE id = ?', row.file_id) : undefined;
+    const reply = row.reply_to
+      ? db.get('SELECT id, user_id, text FROM messages WHERE id = ? AND channel_id = ?', row.reply_to, row.channel_id)
+      : undefined;
+    return {
+      id: row.id,
+      channelId: row.channel_id,
+      userId: row.user_id,
+      text: row.text,
+      createdAt: row.created_at,
+      editedAt: row.edited_at,
+      file: file ? publicFile(file) : null,
+      replyTo: reply ? { id: reply.id, userId: reply.user_id, text: reply.text } : null,
+      reactions: reactionsOf(row.id),
+    };
+  }
+
+  const messageRow = (id) => db.get('SELECT * FROM messages WHERE id = ?', id);
+
+  /** Сообщение вместе с каналом, если пользователь имеет к нему доступ. */
+  function requireMessage(userId, messageId) {
+    const message = isId(messageId) ? messageRow(messageId) : undefined;
+    const channel = message ? channelRow(message.channel_id) : undefined;
+    check(channel && canAccess(channel, userId), 'Сообщение не найдено', 404);
+    return { message, channel };
+  }
+
+  return {
+    userRow,
+    publicUser,
+    listUsers,
+    memberIds,
+    canAccess,
+    channelRow,
+    requireChannel,
+    publicChannel,
+    listChannels,
+    publicFile,
+    publicMessage,
+    messageRow,
+    requireMessage,
+  };
+}
+
+module.exports = { createModel };

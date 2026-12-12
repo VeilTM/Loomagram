@@ -1,0 +1,218 @@
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+const {
+  app, BrowserWindow, Menu, Tray, clipboard, desktopCapturer, ipcMain, nativeImage, session, shell,
+} = require('electron');
+const { createHost } = require('./host');
+const { resolveInvite } = require('./resolve');
+
+// Одна кодовая база, две сборки: сервер владельца и клиент для всех, в который вшит этот сервер.
+// Что именно собрано, сказано в resources/vibegram.json; при запуске из исходников это сервер.
+function readBuild() {
+  if (!app.isPackaged) {
+    const invite = process.env.VIBEGRAM_INVITE;
+    return invite ? { mode: 'join', invite } : { mode: 'host', invite: null };
+  }
+  const config = JSON.parse(fs.readFileSync(path.join(process.resourcesPath, 'vibegram.json'), 'utf8'));
+  return { mode: config.mode === 'join' ? 'join' : 'host', invite: config.invite || null };
+}
+const build = readBuild();
+const isHost = build.mode === 'host';
+
+// У сервера и клиента разные папки данных, поэтому их можно запустить на одном ПК.
+// --profile=имя даёт ещё одну независимую копию (удобно для проверки).
+const profile = process.argv.find((arg) => arg.startsWith('--profile='))?.slice(10);
+const suffix = profile && /^[\w-]{1,32}$/.test(profile) ? `-${profile}` : '';
+app.setPath('userData', path.join(app.getPath('appData'), `vibegram-${isHost ? 'server' : 'client'}${suffix}`));
+
+const rendererFile = path.join(__dirname, '..', 'renderer', 'index.html');
+const rendererUrl = pathToFileURL(rendererFile).href;
+const iconFile = path.join(__dirname, 'icon.png');
+const cloudflaredPath = app.isPackaged
+  ? path.join(process.resourcesPath, 'cloudflared.exe')
+  : path.join(__dirname, '..', '..', 'bin', 'cloudflared.exe');
+
+let win = null;
+let tray = null;
+let host = null;
+let quitting = false;
+let screenChoice = null;
+let trayHintShown = false;
+
+const send = (channel, value) => {
+  if (win && !win.isDestroyed()) win.webContents.send(channel, value);
+};
+
+function isOwnPage(url) {
+  return String(url || '').split(/[?#]/)[0] === rendererUrl;
+}
+
+// Ссылки из чата открываются в браузере, вложения скачиваются; само окно никуда не уходит.
+function openLink(url) {
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return;
+  if (/^\/files\/[0-9a-f]{32}$/.test(parsed.pathname)) win.webContents.downloadURL(url);
+  else shell.openExternal(url);
+}
+
+function showWindow() {
+  if (!win) return createWindow();
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1200,
+    height: 780,
+    minWidth: 800,
+    minHeight: 560,
+    backgroundColor: '#11131a',
+    title: 'Vibegram',
+    icon: iconFile,
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      backgroundThrottling: false, // иначе в свёрнутом окне отстают уведомления и звонки
+    },
+  });
+  win.setMenu(null);
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    openLink(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (event, url) => {
+    if (isOwnPage(url)) return;
+    event.preventDefault();
+    openLink(url);
+  });
+  win.webContents.on('before-input-event', (_event, input) => {
+    if (input.type === 'keyDown' && input.key === 'F12') win.webContents.toggleDevTools();
+  });
+  // Пока ПК работает сервером, крестик прячет окно в трей, чтобы друг не отвалился.
+  win.on('close', (event) => {
+    if (quitting || !host?.isRunning()) return;
+    event.preventDefault();
+    win.hide();
+    if (!trayHintShown) {
+      trayHintShown = true;
+      tray.displayBalloon({
+        title: 'Vibegram работает в фоне',
+        content: 'Сервер остаётся включённым. Выйти можно через значок в трее.',
+      });
+    }
+  });
+  win.on('closed', () => { win = null; });
+  win.on('focus', () => win.flashFrame(false));
+  win.loadFile(rendererFile);
+}
+
+function createTray() {
+  tray = new Tray(nativeImage.createFromPath(iconFile).resize({ width: 16, height: 16 }));
+  tray.setToolTip('Vibegram');
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: 'Открыть Vibegram', click: showWindow },
+    { type: 'separator' },
+    { label: 'Выйти', click: () => app.quit() },
+  ]));
+  tray.on('click', showWindow);
+}
+
+function handle(channel, fn) {
+  ipcMain.handle(channel, async (event, ...args) => {
+    try {
+      if (!isOwnPage(event.senderFrame?.url)) throw new Error('Запрещено');
+      return { ok: true, value: await fn(...args) };
+    } catch (error) {
+      console.error(channel, error);
+      return { ok: false, error: error.message || String(error) };
+    }
+  });
+}
+
+function registerIpc() {
+  handle('app:mode', () => build);
+  handle('app:quit', () => app.quit());
+  handle('host:start', () => {
+    if (!isHost) throw new Error('Эта сборка только подключается к серверу');
+    return host.start();
+  });
+  handle('host:stop', () => host.stop());
+  handle('host:status', () => host.status());
+  handle('invite:resolve', (invite) => resolveInvite(invite, { cacheDir: app.getPath('userData') }));
+  handle('clipboard:write', (text) => clipboard.writeText(String(text)));
+  handle('screen:sources', async () => {
+    const sources = await desktopCapturer.getSources({
+      types: ['screen', 'window'],
+      thumbnailSize: { width: 320, height: 180 },
+    });
+    return sources.map((s) => ({ id: s.id, name: s.name, thumbnail: s.thumbnail.toDataURL() }));
+  });
+  handle('screen:select', (id, audio) => {
+    screenChoice = { id: String(id), audio: Boolean(audio) };
+  });
+  handle('window:show', () => showWindow());
+  handle('badge:set', (count) => {
+    const unread = Number(count) || 0;
+    tray.setToolTip(unread ? `Vibegram — непрочитанных: ${unread}` : 'Vibegram');
+    if (win && !win.isFocused()) win.flashFrame(unread > 0);
+  });
+}
+
+function setupPermissions() {
+  const allowed = new Set([
+    'media', 'display-capture', 'notifications', 'clipboard-sanitized-write', 'fullscreen', 'speaker-selection',
+  ]);
+  const ses = session.defaultSession;
+  ses.setPermissionRequestHandler((_wc, permission, callback, details) => {
+    callback(allowed.has(permission) && isOwnPage(details.requestingUrl));
+  });
+  ses.setPermissionCheckHandler((wc, permission) => allowed.has(permission) && isOwnPage(wc?.getURL()));
+  ses.setDisplayMediaRequestHandler(async (_request, callback) => {
+    const choice = screenChoice;
+    screenChoice = null;
+    const sources = choice ? await desktopCapturer.getSources({ types: ['screen', 'window'] }) : [];
+    const video = sources.find((s) => s.id === choice?.id);
+    if (video) callback({ video, ...(choice.audio ? { audio: 'loopback' } : {}) });
+    else {
+      try { callback({}); } catch { /* отмена выбора экрана */ }
+    }
+  });
+}
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', showWindow);
+  app.setAppUserModelId(`app.vibegram.${isHost ? 'server' : 'desktop'}`); // без этого Windows не показывает уведомления
+  app.whenReady().then(() => {
+    host = createHost({
+      dataDir: app.getPath('userData'),
+      cloudflaredPath,
+      onStatus: (status) => send('host:status-changed', status),
+    });
+    setupPermissions();
+    registerIpc();
+    createTray();
+    createWindow();
+  });
+  app.on('window-all-closed', () => app.quit());
+  app.on('before-quit', (event) => {
+    if (quitting) return;
+    quitting = true;
+    if (!host?.isRunning()) return;
+    event.preventDefault();
+    host.stop().finally(() => app.quit());
+  });
+}
