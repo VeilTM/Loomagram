@@ -1151,10 +1151,18 @@ test('нейронка отвечает в поддержку, а сложное
   const answer = await bob.next((m) => m.t === 'support' && m.message.staff, 'ответ');
   assert.equal(answer.message.text, 'Перезапустите программу.\n\n— автоматический ответ');
 
+  const waiting = async () => (await owner.ok('admin_overview')).tickets.find((x) => x.userId === carl.id).waiting;
   await carl.ok('support_send', { text: 'верните деньги' });
+  const handoff = await carl.next((m) => m.t === 'support' && m.message.staff, 'предупреждение');
+  assert.equal(handoff.message.text, 'Передал ваш вопрос человеку, он ответит здесь позже.\n\n— автоматический ответ');
+  assert.equal(await waiting(), true, 'обращение всё ещё ждёт человека');
+
+  // на следующий такой же вопрос то же самое не повторяется
+  await carl.ok('support_send', { text: 'где мои деньги' });
   await new Promise((resolve) => setTimeout(resolve, 300));
-  const ticket = (await owner.ok('admin_overview')).tickets.find((x) => x.userId === carl.id);
-  assert.equal(ticket.waiting, true);
+  const { messages } = await carl.ok('support_history', {});
+  assert.equal(messages.filter((m) => m.staff).length, 1);
+  assert.equal(await waiting(), true);
 });
 
 test('выключенная нейронка ничего не решает; выключает только владелец', async (t) => {

@@ -3,6 +3,7 @@
 /* Команда сервера: жалобы, поддержка, администраторы. Команда — это владелец и назначенные им администраторы. */
 
 const { check, isId, cleanText, RateLimiter } = require('../util');
+const { HANDOFF } = require('../assistant');
 
 const REASONS = new Set(['spam', 'insult', 'illegal', 'other']);
 const ACTIONS = new Set(['dismiss', 'delete_message', 'ban']);
@@ -151,7 +152,7 @@ function staffHandlers(ctx) {
           status: r.status,
           text: r.text.slice(0, 200),
           createdAt: r.created_at,
-          waiting: r.status === 'open' && r.from_id === r.user_id,
+          waiting: r.status === 'open' && (r.from_id === r.user_id || r.text === HANDOFF),
         })),
       };
     },
