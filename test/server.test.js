@@ -13,7 +13,7 @@ const ACCESS = 'secret-access-token';
 const PASSWORD = 'пароль123';
 const signChallenge = (nonce) => `sig:${nonce}`;
 
-async function boot(t, dataDir) {
+async function boot(t, dataDir, options) {
   const dir = dataDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'vibegram-test-'));
   const inbox = new Map(); // вместо почты: адрес -> последний код
   const mail = { down: false };
@@ -21,7 +21,7 @@ async function boot(t, dataDir) {
     if (mail.down) throw new Error('почта недоступна');
     inbox.set(email, code);
   };
-  const server = await startServer({ dataDir: dir, port: 0, accessToken: ACCESS, signChallenge, sendCode });
+  const server = await startServer({ dataDir: dir, port: 0, accessToken: ACCESS, signChallenge, sendCode, ...options });
   const env = { server, dir, port: server.port, url: `http://127.0.0.1:${server.port}`, clients: [], inbox, mail };
   t.after(async () => {
     env.clients.forEach((c) => c.ws.terminate());
@@ -826,7 +826,7 @@ test('обновление базы: общие каналы скрываютс�
   db.run('DROP INDEX users_email');
   db.run('ALTER TABLE users DROP COLUMN email');
   db.run('ALTER TABLE users DROP COLUMN is_admin');
-  for (const table of ['support_messages', 'support_tickets', 'reports', 'chat_prefs', 'poll_votes', 'scheduled', 'blocks']) db.run(`DROP TABLE ${table}`);
+  for (const table of ['support_messages', 'support_tickets', 'reports', 'chat_prefs', 'poll_votes', 'scheduled', 'blocks', 'settings']) db.run(`DROP TABLE ${table}`);
   for (const index of ['messages_expires', 'channels_invite']) db.run(`DROP INDEX ${index}`);
   for (const column of ['messages DROP COLUMN extra', 'messages DROP COLUMN expires_at', 'channels DROP COLUMN private', 'channels DROP COLUMN invite_code', 'channel_members DROP COLUMN admin']) db.run(`ALTER TABLE ${column}`);
   for (const column of ['users DROP COLUMN status', 'users DROP COLUMN last_seen', 'channels DROP COLUMN pinned_id', 'messages DROP COLUMN forwarded_from']) db.run(`ALTER TABLE ${column}`);
@@ -1080,6 +1080,93 @@ test('администраторы группы и канала: назнача�
   await carl.fails('delete_channel', { channelId });
   await bob.ok('set_chat_admin', { channelId, userId: carl.id, value: false });
   await carl.fails('send', { channelId, text: 'снова нельзя' });
+});
+
+/** Вместо LM Studio: отвечает тем, что вернёт decide(запрос). */
+async function fakeModel(t, decide) {
+  const asked = [];
+  const http = require('node:http').createServer((req, res) => {
+    let text = '';
+    req.on('data', (chunk) => { text += chunk; });
+    req.on('end', () => {
+      res.setHeader('Content-Type', 'application/json');
+      if (req.url === '/v1/models') return res.end(JSON.stringify({ data: [{ id: 'qwen3-8b' }] }));
+      const request = JSON.parse(text);
+      asked.push(request);
+      const content = `<think>думаю</think>\n${JSON.stringify(decide(JSON.parse(request.messages.at(-1).content)))}`;
+      res.end(JSON.stringify({ choices: [{ message: { content } }] }));
+    });
+  });
+  await new Promise((resolve) => http.listen(0, '127.0.0.1', resolve));
+  t.after(() => http.close());
+  return { url: `http://127.0.0.1:${http.address().port}`, asked };
+}
+
+async function moderated(t, decide) {
+  const llm = await fakeModel(t, decide);
+  const env = await boot(t, undefined, { llm: llm.url });
+  const [owner, bob, carl] = await people(env, 'owner', 'bob', 'carl');
+  const { id: channelId } = await chat([bob, carl]);
+  return { env, llm, owner, bob, carl, channelId };
+}
+
+async function until(check, label) {
+  for (let i = 0; i < 100; i++) {
+    const value = await check();
+    if (value) return value;
+    await new Promise((resolve) => setTimeout(resolve, 30));
+  }
+  throw new Error(`не дождались: ${label}`);
+}
+
+const firstReport = async (owner) => (await owner.ok('admin_overview')).reports[0];
+
+test('нейронка сама банит по жалобе и пишет причину; бан можно снять', async (t) => {
+  const { llm, owner, bob, carl, channelId } = await moderated(t, () => ({ action: 'ban', reason: 'прямые оскорбления' }));
+  const { message } = await bob.ok('send', { channelId, text: 'обидное' });
+  await carl.ok('report', { userId: bob.id, messageId: message.id, reason: 'insult' });
+  assert.equal(await bob.closed, 4001);
+  const report = await firstReport(owner);
+  assert.deepEqual([report.status, report.action, report.note], ['closed', 'ban', 'прямые оскорбления']);
+  assert.equal(llm.asked[0].model, 'qwen3-8b');
+  await owner.ok('unban', { userId: bob.id });
+});
+
+test('нейронка не трогает команду сервера и выдуманные действия', async (t) => {
+  const { llm, owner, bob, carl } = await moderated(t, () => ({ action: 'wipe_server', reason: 'x' }));
+  await carl.ok('report', { userId: bob.id, reason: 'spam' });
+  await until(() => llm.asked.length > 0, 'вопрос модели');
+  assert.equal((await firstReport(owner)).status, 'open');
+
+  await owner.ok('set_admin', { userId: bob.id, value: true });
+  await carl.ok('report', { userId: owner.id, reason: 'spam' });
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(llm.asked.some((r) => r.messages.at(-1).content.includes('"target":"owner"')), false);
+});
+
+test('нейронка отвечает в поддержку, а сложное оставляет человеку', async (t) => {
+  const { owner, bob, carl } = await moderated(t, (subject) => (subject.thread.at(-1).text.includes('деньги')
+    ? { needsHuman: true, reply: '' } : { needsHuman: false, reply: 'Перезапустите программу.' }));
+  await bob.ok('support_send', { text: 'нет звука' });
+  const answer = await bob.next((m) => m.t === 'support' && m.message.staff, 'ответ');
+  assert.equal(answer.message.text, 'Перезапустите программу.\n\n— автоматический ответ');
+
+  await carl.ok('support_send', { text: 'верните деньги' });
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  const ticket = (await owner.ok('admin_overview')).tickets.find((x) => x.userId === carl.id);
+  assert.equal(ticket.waiting, true);
+});
+
+test('выключенная нейронка ничего не решает; выключает только владелец', async (t) => {
+  const { llm, owner, bob, carl } = await moderated(t, () => ({ action: 'ban', reason: 'x' }));
+  await carl.fails('set_assistant', { value: false });
+  await owner.ok('set_assistant', { value: false });
+  await carl.ok('report', { userId: bob.id, reason: 'spam' });
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(llm.asked.length, 0);
+  assert.equal((await owner.ok('admin_overview')).assistant.enabled, false);
+  await owner.ok('set_assistant', { value: true });
+  await until(async () => (await firstReport(owner)).status === 'closed', 'решение после включения');
 });
 
 async function dmPair(t) {

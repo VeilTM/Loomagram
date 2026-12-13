@@ -40,3 +40,6 @@
 
 select { padding: 9px 11px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--deep); color: var(--text); font: inherit; }
 .menu-item .menu-count { margin-left: auto; min-width: 20px; padding: 0 6px; border-radius: 99px; background: var(--amber); color: var(--amber-ink); font-size: 12px; font-weight: 700; text-align: center; }
+
+.admin-ai { display: flex; flex-direction: column; gap: 4px; flex: none; width: min(680px, 100%); }
+.admin-note { margin: 0; padding-left: 10px; border-left: 2px solid var(--line); color: var(--soft); }

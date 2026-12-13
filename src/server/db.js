@@ -276,6 +276,15 @@ function openDb(dataDir) {
         `);
       });
     }
+    if (db.get('PRAGMA user_version').user_version === 9) {
+      db.tx(() => {
+        raw.exec(`
+          CREATE TABLE settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
+          ALTER TABLE reports ADD COLUMN note TEXT NOT NULL DEFAULT '';
+          PRAGMA user_version = 10;
+        `);
+      });
+    }
   } catch (error) {
     raw.close();
     throw error;

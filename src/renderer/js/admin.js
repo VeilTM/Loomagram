@@ -131,7 +131,21 @@
           act('dismiss', 'Отклонить', 'btn-ghost'),
           r.messageId ? act('delete_message', 'Удалить сообщение', '') : null,
           act('ban', 'Заблокировать', 'btn-danger', `Заблокировать ${store.user(r.targetId).displayName}?`))
-        : el('p', { class: 'hint', text: `Решено: ${ACTIONS[r.action] || r.action}, ${store.user(r.resolvedBy).displayName}` }));
+        : el('p', { class: 'hint', text: `Решено: ${ACTIONS[r.action] || r.action}, ${r.note ? 'нейронкой' : store.user(r.resolvedBy).displayName}` }),
+      r.note ? el('p', { class: 'admin-note', text: r.note }) : null,
+      !open && r.action === 'ban' && store.user(r.targetId).banned
+        ? el('footer', {}, button('Снять бан', '', () => request('unban', { userId: r.targetId }).then(refresh).catch(() => {})))
+        : null);
+  }
+
+  // Выключатель нейронки и причина, если она сейчас не работает. Сервер без неё этого поля не присылает.
+  function assistantBar(state) {
+    if (!state) return null;
+    const box = el('input', { type: 'checkbox', checked: state.enabled, disabled: !store.me.isOwner });
+    box.addEventListener('change', () => request('set_assistant', { value: box.checked }).then(refresh).catch(() => { box.checked = state.enabled; }));
+    return el('div', { class: 'admin-ai' },
+      el('label', { class: 'check' }, box, 'Нейронка сама решает жалобы и отвечает в поддержку'),
+      state.enabled && state.error ? el('p', { class: 'form-error', text: state.error }) : null);
   }
 
   function peopleRow(user) {
@@ -160,6 +174,10 @@
     body.textContent = '';
     if (!data) return body.append(el('p', { class: 'list-empty', text: 'Загружаю…' }));
     const none = (text) => el('p', { class: 'list-empty', text });
+    if (tab === 'reports' || tab === 'support') {
+      const bar = assistantBar(data.assistant);
+      if (bar) body.append(bar);
+    }
 
     if (tab === 'reports') {
       body.append(...(data.reports.length ? data.reports.map(reportCard) : [none('Жалоб нет')]));

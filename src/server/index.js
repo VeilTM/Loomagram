@@ -9,6 +9,7 @@ const { Hub } = require('./hub');
 const { createAuth } = require('./auth');
 const { createFiles } = require('./files');
 const { createVoice } = require('./voice');
+const { createAssistant } = require('./assistant');
 const { backup } = require('./backup');
 const { createHttpHandler } = require('./http');
 const { attachWs } = require('./ws');
@@ -55,7 +56,7 @@ function listen(server, port, host) {
 // Без настроенной почты войти нельзя: коды отправлять нечем.
 const noMail = async () => { throw new ApiError(503, 'На сервере не настроена почта для писем с кодом'); };
 
-async function startServer({ dataDir, port = 0, host = '0.0.0.0', accessToken, signChallenge, sendCode = noMail } = {}) {
+async function startServer({ dataDir, port = 0, host = '0.0.0.0', accessToken, signChallenge, sendCode = noMail, llm } = {}) {
   if (typeof dataDir !== 'string' || !dataDir) throw new TypeError('startServer: нужен dataDir');
   if (typeof accessToken !== 'string' || !accessToken) throw new TypeError('startServer: нужен accessToken');
   if (typeof signChallenge !== 'function') throw new TypeError('startServer: нужен signChallenge');
@@ -79,6 +80,7 @@ async function startServer({ dataDir, port = 0, host = '0.0.0.0', accessToken, s
     server.requestTimeout = 30 * 60 * 1000; // 50 МБ по медленному каналу
     server.headersTimeout = 30 * 1000;
     sockets = attachWs(server, ctx);
+    if (llm) ctx.assistant = createAssistant(ctx, llm); // после attachWs: ему нужны бан и ответы поддержки
     await listen(server, port, host);
     server.on('error', (error) => console.error('[vibegram] server', error));
     ticker = setInterval(() => {
@@ -97,6 +99,7 @@ async function startServer({ dataDir, port = 0, host = '0.0.0.0', accessToken, s
   let closed;
   const shutdown = async () => {
     clearInterval(ticker);
+    context.assistant?.close();
     const stopped = new Promise((resolve) => server.close(resolve));
     await sockets.close();
     server.closeAllConnections();

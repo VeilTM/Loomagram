@@ -41,7 +41,7 @@ function staffHandlers(ctx) {
   const publicReport = (r) => ({
     id: r.id, reporterId: r.reporter_id, targetId: r.target_id, messageId: r.message_id,
     text: r.text, fileName: r.file_name, reason: r.reason, comment: r.comment,
-    status: r.status, action: r.action, resolvedBy: r.resolved_by, createdAt: r.created_at,
+    status: r.status, action: r.action, resolvedBy: r.resolved_by, createdAt: r.created_at, note: r.note,
   });
 
   // staff: ответ команды. Кто именно из команды ответил, человеку не сообщаем.
@@ -66,6 +66,27 @@ function staffHandlers(ctx) {
       .map(publicSupport);
 
   const count = (sql) => db.get(sql).n;
+
+  // note — объяснение нейронки; у решений, принятых человеком, его нет.
+  function resolveReport(staff, report, action, note = '') {
+    if (action === 'ban') ctx.ban(staff, requireUser(report.target_id), false);
+    if (action === 'delete_message') {
+      const message = report.message_id ? model.messageRow(report.message_id) : undefined;
+      if (message) {
+        db.run('DELETE FROM messages WHERE id = ?', message.id);
+        files.removeUnused([message.file_id]);
+        toChannel(model.channelRow(message.channel_id), {
+          t: 'message_deleted', channelId: message.channel_id, messageId: message.id,
+          last: model.lastMessage(message.channel_id),
+        });
+      }
+    }
+    db.run(`UPDATE reports SET status = 'closed', action = ?, resolved_by = ?, note = ? WHERE id = ?`, action, staff.id, note, report.id);
+    changed();
+  }
+
+  // тем же пользуется нейронка
+  Object.assign(ctx, { resolveReport, saveSupport, adminChanged: changed });
 
   return {
     report(conn, { userId, messageId, reason, comment }) {
@@ -93,6 +114,7 @@ function staffHandlers(ctx) {
         conn.userId, target.id, message ? message.id : null, message ? message.text : '', fileName, reason, note, Date.now(),
       );
       changed();
+      ctx.assistant?.kick();
     },
 
     support_history(conn) {
@@ -102,12 +124,15 @@ function staffHandlers(ctx) {
     support_send(conn, { text }) {
       const message = body(text, MAX_SUPPORT, 'Напишите от 1 до 2000 символов');
       check(supportLimit.hit(conn.userId), 'Слишком часто. Подождите минуту', 429);
-      return saveSupport(conn.userId, conn.userId, message);
+      const saved = saveSupport(conn.userId, conn.userId, message);
+      ctx.assistant?.kick();
+      return saved;
     },
 
     admin_overview(conn) {
       requireStaff(conn);
       return {
+        assistant: ctx.assistant?.status() ?? null,
         stats: {
           users: count('SELECT COUNT(*) AS n FROM users'),
           online: hub.users.size,
@@ -136,20 +161,7 @@ function staffHandlers(ctx) {
       check(ACTIONS.has(action), 'Неизвестное действие');
       const report = isId(reportId) ? db.get('SELECT * FROM reports WHERE id = ?', reportId) : undefined;
       check(report && report.status === 'open', 'Жалоба уже закрыта или не найдена', 404);
-      if (action === 'ban') ctx.ban(staff, requireUser(report.target_id), false);
-      if (action === 'delete_message') {
-        const message = report.message_id ? model.messageRow(report.message_id) : undefined;
-        if (message) {
-          db.run('DELETE FROM messages WHERE id = ?', message.id);
-          files.removeUnused([message.file_id]);
-          toChannel(model.channelRow(message.channel_id), {
-            t: 'message_deleted', channelId: message.channel_id, messageId: message.id,
-            last: model.lastMessage(message.channel_id),
-          });
-        }
-      }
-      db.run(`UPDATE reports SET status = 'closed', action = ?, resolved_by = ? WHERE id = ?`, action, staff.id, report.id);
-      changed();
+      resolveReport(staff, report, action);
     },
 
     admin_thread(conn, { userId }) {
@@ -167,6 +179,13 @@ function staffHandlers(ctx) {
     admin_close(conn, { userId }) {
       requireStaff(conn);
       db.run("UPDATE support_tickets SET status = 'closed' WHERE user_id = ?", requireUser(userId).id);
+      changed();
+    },
+
+    set_assistant(conn, { value }) {
+      check(model.userRow(conn.userId).is_owner === 1, 'Это может только владелец сервера', 403);
+      check(ctx.assistant, 'На этом сервере нейронка не подключена');
+      ctx.assistant.setEnabled(value === true);
       changed();
     },
 
