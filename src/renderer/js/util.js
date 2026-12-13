@@ -26,6 +26,9 @@ window.VG = window.VG || {};
   }
 
   const ICONS = {
+    clock: 'M12 3a9 9 0 100 18 9 9 0 000-18zM12 7v5l3 2',
+    camera: 'M3 7h4l2-3h6l2 3h4v13H3zM12 10a3.5 3.5 0 100 7 3.5 3.5 0 000-7z',
+    poll: 'M5 20V10M12 20V4M19 20v-7',
     megaphone: 'M4 10v4h3l9 5V5L7 10H4zM7 14l1.5 6H11l-1.5-5M19.5 9a4 4 0 010 6',
     user: 'M12 12a4 4 0 100-8 4 4 0 000 8zM4.5 20a7.5 7.5 0 0115 0',
     hash: 'M5 9h15M4 15h15M10 4L8 20M16 4l-2 16',
@@ -349,6 +352,6 @@ window.VG = window.VG || {};
   Object.assign(VG, {
     $, el, icon, iconButton, reconcile, clear, time, when, day, dayKey, fileSize, linkify, avatar,
     chatFace, kindIcon, readableOn, storage, toast, modal, confirmDialog, popover, closePopover, emojiPicker, copy,
-    onRender, render, flush,
+    onRender, render, flush, EMOJI,
   });
 })(window.VG);

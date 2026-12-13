@@ -2,12 +2,13 @@
 
 const { check, isId } = require('./util');
 
-const FLAGS = ['muted', 'deafened', 'screen'];
+const FLAGS = ['muted', 'deafened', 'screen', 'camera'];
 
-// Кадр клиента: вид (1 микрофон, 2 экран, 3 звук экрана), флаги, номер, время — всего 14 байт, дальше данные.
+// Кадр клиента: вид (1 микрофон, 2 экран, 3 звук экрана, 4 камера), флаги, номер, время — всего 14 байт, дальше данные.
 const HEADER = 14;
-const VIDEO = 2;
-const KINDS = new Set([1, VIDEO, 3]);
+const SCREEN = 2;
+const CAMERA = 4;
+const KINDS = new Set([1, SCREEN, 3, CAMERA]);
 const MAX_BACKLOG = { video: 1024 * 1024, audio: 2 * 1024 * 1024 };
 
 /**
@@ -23,6 +24,7 @@ function createVoice({ model, hub, toChannel }) {
       muted: p.muted,
       deafened: p.deafened,
       screen: p.screen,
+      camera: p.camera,
       // прошлые версии программы не умеют принимать звук через сервер
       ...(p.conn.media ? {} : { outdated: true }),
     }));
@@ -65,7 +67,7 @@ function createVoice({ model, hub, toChannel }) {
     if (conn.voiceChannel !== channel.id) {
       leave(conn);
       if (!rooms.has(channel.id)) rooms.set(channel.id, new Map());
-      rooms.get(channel.id).set(conn.userId, { conn, muted: false, deafened: false, screen: false });
+      rooms.get(channel.id).set(conn.userId, { conn, muted: false, deafened: false, screen: false, camera: false });
       conn.voiceChannel = channel.id;
     }
     announce(channel.id);
@@ -99,9 +101,11 @@ function createVoice({ model, hub, toChannel }) {
     const sender = Buffer.alloc(4);
     sender.writeUInt32BE(conn.userId);
     const packet = Buffer.concat([sender, data]);
-    const maxBacklog = data[0] === VIDEO ? MAX_BACKLOG.video : MAX_BACKLOG.audio;
+    const maxBacklog = data[0] === SCREEN || data[0] === CAMERA ? MAX_BACKLOG.video : MAX_BACKLOG.audio;
     for (const [userId, target] of room) {
-      if (userId !== conn.userId && target.conn.media) hub.sendBinary(target.conn, packet, maxBacklog);
+      // прошлая версия программы приняла бы картинку с камеры за звук
+      const understands = data[0] === CAMERA ? target.conn.camera : target.conn.media;
+      if (userId !== conn.userId && understands) hub.sendBinary(target.conn, packet, maxBacklog);
     }
   }
 

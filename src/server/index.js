@@ -9,6 +9,7 @@ const { Hub } = require('./hub');
 const { createAuth } = require('./auth');
 const { createFiles } = require('./files');
 const { createVoice } = require('./voice');
+const { backup } = require('./backup');
 const { createHttpHandler } = require('./http');
 const { attachWs } = require('./ws');
 
@@ -53,9 +54,12 @@ async function startServer({ dataDir, port = 0, host = '0.0.0.0', accessToken, s
   const db = openDb(root);
   let server;
   let sockets;
+  let context;
+  let ticker;
   const active = new Set(); // незавершённые HTTP-обработчики
   try {
     const ctx = createContext({ db, dataDir: root, accessToken, signChallenge, sendCode });
+    context = ctx;
     const handle = createHttpHandler(ctx);
     server = http.createServer((req, res) => {
       const task = handle(req, res).catch((error) => console.error('[vibegram] http', error));
@@ -67,6 +71,13 @@ async function startServer({ dataDir, port = 0, host = '0.0.0.0', accessToken, s
     sockets = attachWs(server, ctx);
     await listen(server, port, host);
     server.on('error', (error) => console.error('[vibegram] server', error));
+    ticker = setInterval(() => {
+      try {
+        context.tick();
+      } catch (error) {
+        console.error('[vibegram] tick', error);
+      }
+    }, 1000);
   } catch (error) {
     await sockets?.close();
     db.close();
@@ -75,6 +86,7 @@ async function startServer({ dataDir, port = 0, host = '0.0.0.0', accessToken, s
 
   let closed;
   const shutdown = async () => {
+    clearInterval(ticker);
     const stopped = new Promise((resolve) => server.close(resolve));
     await sockets.close();
     server.closeAllConnections();
@@ -85,6 +97,7 @@ async function startServer({ dataDir, port = 0, host = '0.0.0.0', accessToken, s
 
   return {
     port: server.address().port,
+    backup: (target) => backup(context, target), // только из программы сервера, не из сети
     close: () => (closed ??= shutdown()),
   };
 }

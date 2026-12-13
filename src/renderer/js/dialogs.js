@@ -23,6 +23,7 @@
     let uploading = false;
     const name = el('input', { type: 'text', maxlength: '32', value: store.me.displayName });
     const handle = el('input', { type: 'text', maxlength: '24', spellcheck: 'false', value: store.me.username });
+    const status = el('input', { type: 'text', maxlength: '70', value: store.me.status || '', placeholder: 'Что у вас нового' });
     const error = el('p', { class: 'form-error', role: 'alert' });
     const face = el('div', { class: 'profile-face' });
     const picker = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp', hidden: true });
@@ -78,6 +79,7 @@
       const change = {};
       const username = handle.value.trim().replace(/^@/, '');
       if (username !== store.me.username) change.username = username;
+      if (status.value.trim() !== (store.me.status || '')) change.status = status.value.trim();
       if (displayName !== store.me.displayName) change.displayName = displayName;
       if (color !== store.me.color) change.color = color;
       if (avatarFileId !== store.me.avatarFileId) change.avatarFileId = avatarFileId;
@@ -106,6 +108,7 @@
           el('div', { class: 'column' }, button('Загрузить фото', '', () => picker.click()), removeButton, picker)),
         el('label', { class: 'field' }, 'Отображаемое имя', name),
         el('label', { class: 'field' }, 'Юзернейм', el('span', { class: 'handle' }, el('b', { text: '@' }), handle)),
+        el('label', { class: 'field' }, 'Статус', status),
         el('div', { class: 'field' }, 'Цвет имени', swatches),
         el('p', { class: 'hint', text: store.me.email ? `Для входа используется почта ${store.me.email}.`
           : 'Почта ещё не привязана: при следующем входе укажите её, а затем прежние имя и пароль.' }),
@@ -259,6 +262,52 @@
     input.focus();
   }
 
+  // Копия переписки, аккаунтов и файлов в выбранную папку; потом сервер обновляет её сам раз в сутки.
+  async function backup() {
+    try {
+      const result = await window.vibegram.backup();
+      if (result) VG.toast(`Копия сохранена: ${result.dir}`);
+    } catch (error) {
+      VG.toast(error.message, 'error');
+    }
+  }
+
+  // Куда переслать: только чаты, в которые можно писать.
+  function forward(message) {
+    const list = el('div', { class: 'picker-list' }, [...store.channels.values()].filter((c) => store.canPost(c)).map((c) => el('button', {
+      type: 'button',
+      class: 'member',
+      onclick: async () => {
+        dialog.close();
+        try {
+          const reply = await net.request('forward', { messageId: message.id, channelId: c.id });
+          VG.app.receiveMessage(reply.message);
+          VG.chat.open(c.id);
+        } catch (error) {
+          VG.toast(error.message, 'error');
+        }
+      },
+    }, VG.chatFace(c, 36), el('span', { class: 'member-text' }, el('span', { class: 'nav-name', text: store.title(c) })))));
+    const dialog = modal({ title: 'Переслать', body: list });
+  }
+
+  function folder(channel, save) {
+    const input = el('input', { type: 'text', maxlength: '20', value: channel.folder || '', placeholder: 'Например, «Работа»' });
+    const done = (value) => { dialog.close(); save(value); };
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') done(input.value.trim()); });
+    const dialog = modal({
+      title: 'Папка для чата',
+      body: [
+        el('label', { class: 'field' }, 'Название папки', input),
+        el('div', { class: 'choice-row' }, store.folders().map((name) => button(name, 'choice', () => done(name)))),
+      ],
+      actions: [
+        channel.folder ? button('Убрать из папки', 'btn-ghost', () => done('')) : null,
+        button('Сохранить', 'btn-primary', () => done(input.value.trim())),
+      ].filter(Boolean),
+    });
+  }
+
   /* ---------- группы и каналы ---------- */
 
   const CHAT = {
@@ -285,6 +334,7 @@
     const name = el('input', { type: 'text', maxlength: '48', placeholder: text.placeholder });
     const error = el('p', { class: 'form-error', role: 'alert' });
     const ok = button(text.button, 'btn-primary', submit);
+    const closed = el('input', { type: 'checkbox' });
 
     async function submit() {
       const value = name.value.trim();
@@ -295,7 +345,7 @@
       }
       ok.disabled = true;
       try {
-        const result = await net.request('create_chat', { type, name: value });
+        const result = await net.request('create_chat', { type, name: value, private: closed.checked });
         dialog.close();
         enterChat(result);
       } catch (e) {
@@ -307,7 +357,11 @@
     name.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
     const dialog = modal({
       title: text.title,
-      body: [el('p', { class: 'hint', text: text.hint }), el('label', { class: 'field' }, 'Название', name), error],
+      body: [
+        el('p', { class: 'hint', text: text.hint }), el('label', { class: 'field' }, 'Название', name),
+        el('label', { class: 'check-row' }, closed, el('span', { text: 'Закрытая: вступить можно только по приглашению' })),
+        error,
+      ],
       actions: [button('Отмена', 'btn-ghost', () => dialog.close()), ok],
     });
     name.focus();
@@ -315,7 +369,14 @@
 
   async function findChats() {
     const list = el('div', { class: 'picker-list' }, el('p', { class: 'hint', text: 'Ищу…' }));
-    const dialog = modal({ title: 'Группы и каналы', body: list });
+    const code = el('input', { type: 'text', maxlength: '40', spellcheck: 'false', placeholder: 'Код приглашения vg+…', 'aria-label': 'Код приглашения' });
+    const useCode = () => {
+      const found = /[0-9a-f]{16}/.exec(code.value.trim().toLowerCase());
+      if (found) VG.extras.join(found[0]);
+      else VG.toast('Это не код приглашения', 'error');
+    };
+    code.addEventListener('keydown', (e) => { if (e.key === 'Enter') useCode(); });
+    const dialog = modal({ title: 'Группы и каналы', body: [el('div', { class: 'copy-row' }, code, button('Вступить по коду', 'small-btn', useCode)), list] });
 
     const row = (chat) => el('div', { class: 'find-row' },
       VG.chatFace(chat, 40),
@@ -392,7 +453,7 @@
     });
   }
 
-  VG.dialogs = {
+  VG.dialogs = { backup, forward, folder,
     profile, mailSetup, serverPanel, onHostStatus, createChat, findChats, leaveChat, deleteChannel, newDm, pickScreen,
   };
 })(window.VG);

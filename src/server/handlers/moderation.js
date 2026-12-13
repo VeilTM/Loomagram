@@ -2,13 +2,23 @@
 
 const { check, isId } = require('../util');
 
-/** Блокировка пользователей владельцем: сервер открыт всему интернету. */
-function moderationHandlers({ db, model, hub, files, toChannel }) {
+/** Блокировка пользователей командой сервера: сервер открыт всему интернету. */
+function moderationHandlers(ctx) {
+  const { db, model, hub, files, toChannel } = ctx;
+
+  // Администратора может тронуть только владелец, владельца — никто.
+  function allowed(staff, user) {
+    check(model.isStaff(staff), 'Это может только команда сервера', 403);
+    check(user.is_owner !== 1, 'Владельца заблокировать нельзя', 403);
+    check(user.is_admin !== 1 || staff.is_owner === 1, 'Администратора может заблокировать только владелец', 403);
+  }
+
   function target(conn, userId) {
-    check(model.userRow(conn.userId).is_owner === 1, 'Это может только владелец сервера', 403);
+    const staff = model.userRow(conn.userId);
+    check(model.isStaff(staff), 'Это может только команда сервера', 403);
     const user = isId(userId) ? model.userRow(userId) : undefined;
     check(user, 'Пользователь не найден', 404);
-    check(user.is_owner !== 1, 'Владельца заблокировать нельзя', 403);
+    allowed(staff, user);
     return user;
   }
 
@@ -26,18 +36,23 @@ function moderationHandlers({ db, model, hub, files, toChannel }) {
     files.removeUnused(rows.map((row) => row.file_id));
   }
 
-  return {
-    ban(conn, { userId, purge }) {
-      const user = target(conn, userId);
-      db.tx(() => {
+  function ban(staff, user, purge) {
+    allowed(staff, user);
+    db.tx(() => {
         db.run('UPDATE users SET banned = 1 WHERE id = ?', user.id);
         db.run('DELETE FROM sessions WHERE user_id = ?', user.id);
         if (user.reg_ip) db.run('INSERT OR REPLACE INTO banned_ips (ip, user_id) VALUES (?, ?)', user.reg_ip, user.id);
       });
-      // 4001 отправляет клиента на экран входа, где он увидит, что заблокирован.
+    // 4001 отправляет клиента на экран входа, где он увидит, что заблокирован.
       for (const other of [...(hub.users.get(user.id) ?? [])]) other.ws.close(4001, 'banned');
-      if (purge === true) removeMessages(user.id);
-      announce(user.id);
+    if (purge === true) removeMessages(user.id);
+    announce(user.id);
+  }
+  ctx.ban = ban; // этим же пользуется разбор жалоб
+
+  return {
+    ban(conn, { userId, purge }) {
+      ban(model.userRow(conn.userId), target(conn, userId), purge === true);
     },
 
     unban(conn, { userId }) {

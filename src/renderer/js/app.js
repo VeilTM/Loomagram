@@ -64,7 +64,7 @@
     } else {
       store.channels.set(channel.id, { unread: 0, lastReadId: null, lastMessageId: null, members: [], ...channel });
     }
-    VG.render('rail', 'sidebar', 'incoming');
+    VG.render('rail', 'sidebar', 'incoming', 'header', 'feed', 'right');
     updateBadge();
   }
 
@@ -93,6 +93,7 @@
         userId: message.userId,
         text: message.text,
         fileName: message.file?.name ?? null,
+        label: message.sticker || message.poll || message.media ? store.preview(message) : null,
         createdAt: message.createdAt,
       };
       if (message.userId !== store.me.id) {
@@ -101,10 +102,12 @@
             store.unreadMarker = channel.lastReadId ?? 0;
           }
           channel.unread = (channel.unread || 0) + 1;
+          if (VG.mentionsMe(message.text)) channel.mentions = (channel.mentions || 0) + 1;
         }
         const author = store.user(message.userId).displayName;
         const where = { dm: author, group: `${author} в «${channel.name}»`, channel: channel.name }[channel.kind];
-        notify(where, store.preview(message), channel.id);
+        // Отключённый чат молчит, пока тебя в нём не позвали по юзернейму.
+        if (!channel.muted || VG.mentionsMe(message.text)) notify(where, store.preview(message), channel.id);
       }
     }
     VG.render('rail', 'sidebar', 'feed');
@@ -153,6 +156,10 @@
       channel.last = { ...channel.last, text: message.text };
       VG.render('sidebar');
     }
+    if (channel?.pinnedMessage?.id === message.id) {
+      channel.pinnedMessage = { ...channel.pinnedMessage, text: message.text };
+      VG.render('header');
+    }
     const entry = store.cache.get(message.channelId);
     if (!entry) return;
     entry.list = entry.list.map((m) => {
@@ -166,6 +173,10 @@
   function onDeleted({ channelId, messageId, last }) {
     const channel = store.channels.get(channelId);
     if (channel && last !== undefined) channel.last = last;
+    if (channel?.pinnedMessage?.id === messageId) {
+      channel.pinnedMessage = null;
+      VG.render('header');
+    }
     const entry = store.cache.get(channelId);
     const gone = entry?.list.find((m) => m.id === messageId);
     if (entry) {
@@ -192,6 +203,7 @@
     const channel = store.channels.get(channelId);
     if (!channel) return;
     channel.lastReadId = Math.max(channel.lastReadId || 0, messageId);
+    channel.mentions = 0;
     if (messageId >= (channel.lastMessageId || 0)) {
       channel.unread = 0;
     } else {
@@ -199,6 +211,22 @@
       if (list) channel.unread = list.filter((m) => m.id > messageId && m.userId !== store.me.id).length;
     }
     VG.render('rail', 'sidebar');
+    updateBadge();
+  }
+
+  function onPeerRead({ channelId, messageId }) {
+    const channel = store.channels.get(channelId);
+    if (!channel || messageId <= (channel.peerReadId || 0)) return;
+    channel.peerReadId = messageId;
+    VG.render('feed');
+  }
+
+  function onPrefs({ channelId, muted, pinned, folder }) {
+    const channel = store.channels.get(channelId);
+    if (!channel) return;
+    Object.assign(channel, { muted, pinned, folder });
+    if (String(store.space).startsWith('f:') && !store.inSpace(store.space).length) store.space = null;
+    VG.render('rail', 'sidebar', 'header');
     updateBadge();
   }
 
@@ -231,6 +259,7 @@
 
   // Выход из аккаунта или сервера: забыть всё, что относилось к сессии.
   function teardown() {
+    VG.extras.stopRecording();
     VG.voice.leave();
     net.stop();
     VG.closePopover();
@@ -239,6 +268,7 @@
     store.reset();
     VG.calls.reset();
     VG.search.reset();
+    VG.admin.reset();
     VG.sidebar.closeDrawer();
     for (const id of ['rail-list', 'side-list', 'feed-inner', 'rightbar', 'stage', 'callbar', 'incoming']) VG.clear($(id));
     $('chat-filter').value = '';
@@ -257,6 +287,7 @@
     VG.screens.init();
     VG.chat.init();
     VG.composer.init();
+    VG.extras.init();
     VG.sidebar.init();
     VG.onRender('right', renderRight);
 
@@ -268,7 +299,9 @@
       VG.screens.onStatus();
       if (store.me) VG.render('status', 'feed');
     });
-    net.on('ready', onReady);
+    net.on('ready', (m) => { onReady(m); VG.admin.onReady(); });
+    net.on('admin_changed', () => VG.admin.refresh());
+    net.on('support', (m) => VG.admin.onSupport(m));
     net.on('lost', () => VG.voice.lost());
     net.on('auth-failed', () => VG.screens.expired());
     net.on('message', (m) => receiveMessage(m.message, m.nonce));
@@ -276,6 +309,8 @@
     net.on('message_deleted', onDeleted);
     net.on('typing', onTyping);
     net.on('read', onRead);
+    net.on('peer_read', onPeerRead);
+    net.on('prefs', onPrefs);
     net.on('channel', (m) => upsertChannel(m.channel));
     net.on('channel_deleted', onChannelDeleted);
     net.on('presence', onPresence);

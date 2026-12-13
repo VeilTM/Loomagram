@@ -122,6 +122,10 @@ function createHost({ dataDir, cloudflaredPath, onStatus = () => {}, rendezvous,
       await closing?.close();
     },
     status: () => status,
+    async backup(dir) {
+      if (!server) throw new Error('Сервер не запущен');
+      return server.backup(dir);
+    },
     isRunning: () => Boolean(server),
   };
 }

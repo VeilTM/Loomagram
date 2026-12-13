@@ -60,17 +60,27 @@
 
     // Чаты одной папки.
     inSpace(space) {
-      return [...store.channels.values()].filter((c) => space === null || c.kind === space);
+      return [...store.channels.values()].filter((c) => space === null || c.kind === space || `f:${c.folder}` === space);
+    },
+
+    // Свои папки: названия, которые человек дал чатам.
+    folders() {
+      return [...new Set([...store.channels.values()].map((c) => c.folder).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ru'));
     },
 
     // Группы, каналы и личные чаты: в канале пишет только его создатель.
     canPost(channel) {
-      return channel.kind !== 'channel' || channel.createdBy === store.me.id;
+      return channel.kind !== 'channel' || channel.createdBy === store.me.id || Boolean(channel.admins?.includes(store.me.id));
+    },
+
+    // Удалить группу или назначить администраторов может только создатель и хозяин сервера.
+    owns(channel) {
+      return channel.kind !== 'dm' && (Boolean(store.me.isOwner) || channel.createdBy === store.me.id);
     },
 
     // Создатель группы или канала, а также хозяин сервера.
     canManage(channel) {
-      return channel.kind !== 'dm' && (Boolean(store.me.isOwner) || channel.createdBy === store.me.id);
+      return store.owns(channel) || (channel.kind !== 'dm' && Boolean(channel.admins?.includes(store.me.id)));
     },
 
     dms() {
@@ -85,7 +95,7 @@
 
     totalUnread() {
       let total = 0;
-      for (const channel of store.channels.values()) total += channel.unread || 0;
+      for (const channel of store.channels.values()) if (!channel.muted) total += channel.unread || 0;
       return total;
     },
 
@@ -122,7 +132,10 @@
 
     // Краткое описание сообщения для цитат, поиска и уведомлений.
     preview(message) {
-      if (message.text) return message.text.replace(/\s+/g, ' ').slice(0, 140);
+      if (message.sticker) return 'Стикер';
+      if (message.poll) return `Опрос: ${message.poll.question}`;
+      if (message.media) return message.media === 'voice' ? 'Голосовое сообщение' : 'Кружок';
+      if (message.text) return VG.plain(message.text).slice(0, 140);
       if (message.file) return (message.file.mime || '').startsWith('image/') ? 'Изображение' : `Файл: ${message.file.name}`;
       return message.file === undefined ? 'Вложение' : 'Сообщение';
     },

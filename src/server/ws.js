@@ -5,6 +5,7 @@ const { ApiError, TokenBucket } = require('./util');
 const { messageHandlers } = require('./handlers/messages');
 const { channelHandlers } = require('./handlers/channels');
 const { moderationHandlers } = require('./handlers/moderation');
+const { staffHandlers } = require('./handlers/staff');
 
 const MAX_FRAME = 1024 * 1024; // ключевой кадр демонстрации экрана
 const MAX_TEXT = 256 * 1024;
@@ -31,6 +32,7 @@ function attachWs(server, ctx) {
     ...messageHandlers(ctx),
     ...channelHandlers(ctx),
     ...moderationHandlers(ctx),
+    ...staffHandlers(ctx),
     voice_join: (conn, { channelId }) => voice.join(conn, channelId),
     voice_leave: (conn) => voice.leave(conn),
     voice_update: (conn, request) => voice.update(conn, request),
@@ -58,7 +60,7 @@ function attachWs(server, ctx) {
     }
   }
 
-  function authenticate(conn, { token, media }) {
+  function authenticate(conn, { token, media, camera }) {
     const user = auth.sessionUser(token);
     if (!user) {
       hub.send(conn, { t: 'error', error: 'Сессия недействительна, войдите заново', code: 'auth' });
@@ -71,6 +73,7 @@ function attachWs(server, ctx) {
     }
     conn.userId = user.id;
     conn.media = media === 1;
+    conn.camera = conn.media && camera === 1;
     const first = hub.add(conn);
     hub.send(conn, {
       t: 'ready',
@@ -79,6 +82,7 @@ function attachWs(server, ctx) {
       channels: model.listChannels(user.id),
       voice: voice.snapshot(user.id),
       media: 1, // сервер умеет пересылать звук и экран
+      camera: 1,
     });
     if (first) hub.broadcast({ t: 'presence', userId: user.id, online: true }, conn);
     return true;
@@ -135,7 +139,11 @@ function attachWs(server, ctx) {
       if (conn.userId === null) return;
       try {
         voice.leave(conn);
-        if (hub.remove(conn)) hub.broadcast({ t: 'presence', userId: conn.userId, online: false });
+        if (hub.remove(conn)) {
+          ctx.db.run('UPDATE users SET last_seen = ? WHERE id = ?', Date.now(), conn.userId);
+          hub.broadcast({ t: 'presence', userId: conn.userId, online: false });
+          hub.broadcast({ t: 'user', user: model.publicUser(model.userRow(conn.userId)) });
+        }
       } catch (error) {
         console.error('[vibegram] ws close', error);
       }

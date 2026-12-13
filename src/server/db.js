@@ -180,6 +180,87 @@ function openDb(dataDir) {
         `);
       });
     }
+    // Версия 6: команда сервера — администраторы, жалобы, поддержка.
+    if (db.get('PRAGMA user_version').user_version === 5) {
+      db.tx(() => {
+        raw.exec(`
+          ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0;
+          CREATE TABLE reports (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            reporter_id INTEGER NOT NULL REFERENCES users(id),
+            target_id INTEGER NOT NULL REFERENCES users(id),
+            message_id INTEGER,
+            text TEXT NOT NULL,
+            file_name TEXT,
+            reason TEXT NOT NULL,
+            comment TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'open',
+            action TEXT,
+            resolved_by INTEGER,
+            created_at INTEGER NOT NULL
+          );
+          CREATE TABLE support_tickets (user_id INTEGER PRIMARY KEY REFERENCES users(id), status TEXT NOT NULL);
+          CREATE TABLE support_messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            from_id INTEGER NOT NULL REFERENCES users(id),
+            text TEXT NOT NULL,
+            created_at INTEGER NOT NULL
+          );
+          CREATE INDEX support_thread ON support_messages (user_id, id);
+          PRAGMA user_version = 6;
+        `);
+      });
+    }
+    // Версия 7: закреп, пересылка, настройки чатов, статус и «был в сети».
+    if (db.get('PRAGMA user_version').user_version === 6) {
+      db.tx(() => {
+        raw.exec(`
+          ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT '';
+          ALTER TABLE users ADD COLUMN last_seen INTEGER;
+          ALTER TABLE channels ADD COLUMN pinned_id INTEGER;
+          ALTER TABLE messages ADD COLUMN forwarded_from INTEGER;
+          CREATE TABLE chat_prefs (
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            channel_id INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+            muted INTEGER NOT NULL DEFAULT 0,
+            pinned INTEGER NOT NULL DEFAULT 0,
+            folder TEXT NOT NULL DEFAULT '',
+            PRIMARY KEY (user_id, channel_id)
+          );
+          PRAGMA user_version = 7;
+        `);
+      });
+    }
+    // Версия 8: медиа, опросы, отложенные и исчезающие сообщения, закрытые группы и их администраторы.
+    if (db.get('PRAGMA user_version').user_version === 7) {
+      db.tx(() => {
+        raw.exec(`
+          ALTER TABLE messages ADD COLUMN extra TEXT;
+          ALTER TABLE messages ADD COLUMN expires_at INTEGER;
+          CREATE INDEX messages_expires ON messages (expires_at) WHERE expires_at IS NOT NULL;
+          ALTER TABLE channels ADD COLUMN private INTEGER NOT NULL DEFAULT 0;
+          ALTER TABLE channels ADD COLUMN invite_code TEXT;
+          CREATE UNIQUE INDEX channels_invite ON channels (invite_code) WHERE invite_code IS NOT NULL;
+          ALTER TABLE channel_members ADD COLUMN admin INTEGER NOT NULL DEFAULT 0;
+          CREATE TABLE poll_votes (
+            message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            option INTEGER NOT NULL,
+            PRIMARY KEY (message_id, user_id, option)
+          );
+          CREATE TABLE scheduled (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            channel_id INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+            send_at INTEGER NOT NULL,
+            text TEXT NOT NULL,
+            data TEXT NOT NULL
+          );
+          PRAGMA user_version = 8;
+        `);
+      });
+    }
   } catch (error) {
     raw.close();
     throw error;

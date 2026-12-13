@@ -3,11 +3,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const {
-  app, BrowserWindow, Menu, Tray, clipboard, desktopCapturer, ipcMain, nativeImage, safeStorage, session, shell,
+  app, BrowserWindow, Menu, Tray, clipboard, desktopCapturer, dialog, ipcMain, nativeImage, safeStorage, session, shell,
 } = require('electron');
 const { createHost } = require('./host');
 const { createMailer } = require('./mailer');
 const { resolveInvite } = require('./resolve');
+const { fetchPreview } = require('./preview');
+const { createPtt } = require('./ptt');
 const { isInstalled, createAutostart, createUpdater, startHidden, markHidden } = require('./updater');
 
 // Одна кодовая база, две сборки: сервер владельца и клиент для всех, в который вшит этот сервер.
@@ -15,10 +17,11 @@ const { isInstalled, createAutostart, createUpdater, startHidden, markHidden } =
 function readBuild() {
   if (!app.isPackaged) {
     const invite = process.env.VIBEGRAM_INVITE;
-    return invite ? { mode: 'join', invite } : { mode: 'host', invite: null };
+    const admin = process.env.VIBEGRAM_ADMIN === '1';
+    return invite ? { mode: 'join', invite, admin } : { mode: 'host', invite: null, admin: false };
   }
   const config = JSON.parse(fs.readFileSync(path.join(process.resourcesPath, 'vibegram.json'), 'utf8'));
-  return { mode: config.mode === 'join' ? 'join' : 'host', invite: config.invite || null };
+  return { mode: config.mode === 'join' ? 'join' : 'host', invite: config.invite || null, admin: config.admin === true };
 }
 const build = readBuild();
 const isHost = build.mode === 'host';
@@ -27,7 +30,7 @@ const isHost = build.mode === 'host';
 // --profile=имя даёт ещё одну независимую копию (удобно для проверки).
 const profile = process.argv.find((arg) => arg.startsWith('--profile='))?.slice(10);
 const suffix = profile && /^[\w-]{1,32}$/.test(profile) ? `-${profile}` : '';
-app.setPath('userData', path.join(app.getPath('appData'), `vibegram-${isHost ? 'server' : 'client'}${suffix}`));
+app.setPath('userData', path.join(app.getPath('appData'), `vibegram-${isHost ? 'server' : build.admin ? 'admin' : 'client'}${suffix}`));
 
 const rendererFile = path.join(__dirname, '..', 'renderer', 'index.html');
 const rendererUrl = pathToFileURL(rendererFile).href;
@@ -49,6 +52,11 @@ let mailer = null;
 const send = (channel, value) => {
   if (win && !win.isDestroyed()) win.webContents.send(channel, value);
 };
+
+const ptt = createPtt({
+  file: app.isPackaged ? path.join(process.resourcesPath, 'ptt.exe') : path.join(__dirname, '..', '..', 'build', 'ptt.exe'),
+  onChange: (held) => send('ptt:state', held),
+});
 
 function isOwnPage(url) {
   return String(url || '').split(/[?#]/)[0] === rendererUrl;
@@ -151,6 +159,24 @@ function handle(channel, fn) {
   });
 }
 
+// Папка копий запоминается: пока сервер работает, копия обновляется раз в сутки.
+const backupSettings = () => path.join(app.getPath('userData'), 'backup.json');
+function readBackupDir() {
+  try {
+    return JSON.parse(fs.readFileSync(backupSettings(), 'utf8')).dir || null;
+  } catch {
+    return null;
+  }
+}
+function scheduleBackups() {
+  const run = () => {
+    const dir = readBackupDir();
+    if (dir && host.isRunning()) host.backup(dir).catch((error) => console.error('backup', error));
+  };
+  setTimeout(run, 60 * 1000);
+  setInterval(run, 24 * 60 * 60 * 1000);
+}
+
 function registerIpc() {
   handle('app:mode', () => build);
   handle('app:quit', () => app.quit());
@@ -164,6 +190,19 @@ function registerIpc() {
   const onlyHost = () => { if (!isHost) throw new Error('Почта настраивается на компьютере сервера'); };
   handle('mail:status', () => { onlyHost(); return mailer.status(); });
   handle('mail:save', (settings) => { onlyHost(); return mailer.save(settings); });
+  handle('backup:run', async () => {
+    onlyHost();
+    const picked = await dialog.showOpenDialog(win, {
+      title: 'Куда сохранять резервные копии', defaultPath: readBackupDir() || undefined,
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (picked.canceled) return null;
+    const result = await host.backup(picked.filePaths[0]);
+    fs.writeFileSync(backupSettings(), JSON.stringify({ dir: picked.filePaths[0] }));
+    return result;
+  });
+  handle('ptt:watch', (key) => ptt.watch(key));
+  handle('preview:fetch', (url) => fetchPreview(url));
   handle('invite:resolve', (invite) => resolveInvite(invite, { cacheDir: app.getPath('userData') }));
   handle('clipboard:write', (text) => clipboard.writeText(String(text)));
   handle('screen:sources', async () => {
@@ -227,7 +266,7 @@ async function isBusy() {
 
 function setupUpdates() {
   // --profile — это проверочные копии: им нечего делать в автозагрузке.
-  const installed = app.isPackaged && !isHost && isInstalled(process.execPath);
+  const installed = app.isPackaged && !isHost && !build.admin && isInstalled(process.execPath);
   autostart = createAutostart({ app, available: installed && !suffix });
   autostart.setDefault();
   if (!installed) return;
@@ -247,7 +286,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on('second-instance', showWindow);
   // Без этого Windows не показывает уведомления. У запуска из исходников id свой: иначе ярлык electron.exe,
   // который Windows заводит для уведомлений, подменяет значок настоящей программы на значок Electron.
-  app.setAppUserModelId(`app.vibegram.${isHost ? 'server' : 'desktop'}${app.isPackaged ? '' : '.dev'}`);
+  app.setAppUserModelId(`app.vibegram.${isHost ? 'server' : build.admin ? 'admin' : 'desktop'}${app.isPackaged ? '' : '.dev'}`);
   // Отдельный видеослой Windows на части видеокарт меняет цвета демонстрации и оставляет след курсора.
   app.commandLine.appendSwitch('disable-direct-composition-video-overlays');
 
@@ -268,11 +307,13 @@ if (!app.requestSingleInstanceLock()) {
     createTray();
     createWindow({ show: !startHidden(process.argv, app.getPath('userData')) });
     setupUpdates();
+    if (isHost) scheduleBackups();
   });
   app.on('window-all-closed', () => app.quit());
   app.on('before-quit', (event) => {
     if (quitting) return;
     quitting = true;
+    ptt.watch(null);
     if (!host?.isRunning()) return;
     event.preventDefault();
     host.stop().finally(() => app.quit());

@@ -2,7 +2,7 @@
 'use strict';
 
 (function (VG) {
-  const KIND = { mic: 1, screen: 2, screenAudio: 3 };
+  const KIND = { mic: 1, screen: 2, screenAudio: 3, camera: 4 };
   const KEY = 1;
   const STEREO = 2;
   // VP8 не хранит, в каком диапазоне цвета картинки. Без этих двух пометок получатель искажает полутона.
@@ -91,7 +91,7 @@
     return () => { stop(); close(encoder); };
   }
 
-  function sendVideo({ track, active, backlog, send }) {
+  function sendVideo({ track, kind = KIND.screen, bitrate = 2_000_000, active, backlog, send }) {
     let encoder = null;
     let size = '';
     let seq = 0;
@@ -105,7 +105,7 @@
     function output(chunk, meta) {
       const color = meta?.decoderConfig?.colorSpace;
       if (color) colorFlags = (color.fullRange ? FULL_RANGE : 0) | (color.matrix === 'smpte170m' ? BT601 : 0);
-      send(pack(KIND.screen, (chunk.type === 'key' ? KEY : 0) | colorFlags, seq++, chunk));
+      send(pack(kind, (chunk.type === 'key' ? KEY : 0) | colorFlags, seq++, chunk));
     }
 
     function encode(frame) {
@@ -120,7 +120,7 @@
           size = next;
           wantKey = true;
           encoder = new VideoEncoder({ output, error: (error) => console.warn('video encode', error) });
-          encoder.configure({ codec: 'vp8', width, height, bitrate: 2_000_000, framerate: 15, latencyMode: 'realtime' });
+          encoder.configure({ codec: 'vp8', width, height, bitrate, framerate: 15, latencyMode: 'realtime' });
         }
         const now = performance.now();
         const keyFrame = wantKey || now - keyAt > KEY_EVERY;

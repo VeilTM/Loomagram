@@ -17,6 +17,8 @@ function writeConfig(name, value) {
   return file;
 }
 
+const { buildPtt } = require('./ptt');
+
 function config({ appId, productName, win, extraResources, publish = null, ...rest }) {
   return {
     publish, // откуда программа берёт обновления; null — не обновляется
@@ -24,17 +26,20 @@ function config({ appId, productName, win, extraResources, publish = null, ...re
     productName,
     directories: { output: process.env.VIBEGRAM_OUT || 'dist', buildResources: 'build' }, // своя папка — если программы из dist сейчас запущены
     files: ['src/**/*', 'package.json'],
-    extraResources,
+    extraResources: [...extraResources, { from: 'build/ptt.exe', to: 'ptt.exe' }],
     win: { target: win, icon: 'build/icon.png', signExecutable: false },
     ...rest,
   };
 }
 
 async function main() {
+  buildPtt();
   const identity = loadIdentity(serverData);
   // Только приглашение: открытый ключ и общий секрет. Приватный ключ остаётся в host.json.
   const clientFile = writeConfig('client.json', { mode: 'join', invite: identity.invite });
   const serverFile = writeConfig('server.json', { mode: 'host' });
+  // Админская программа: тот же клиент, но сразу открывает панель. Права проверяет сервер по аккаунту.
+  const adminFile = writeConfig('admin.json', { mode: 'join', invite: identity.invite, admin: true });
 
   await builder.build({
     publish: 'never', // релиз выкладывается вручную
@@ -62,6 +67,18 @@ async function main() {
       portable: { artifactName: 'Vibegram.exe', unpackDirName: 'VibegramClient' },
       nsis: { artifactName: 'Vibegram-Setup.exe', oneClick: true, perMachine: false, include: 'build/installer.nsh' },
       publish: [{ provider: 'github', owner: 'VeilTM', repo: 'Vibegram' }],
+    }),
+  });
+
+  await builder.build({
+    publish: 'never',
+    targets: builder.Platform.WINDOWS.createTarget(),
+    config: config({
+      appId: 'app.vibegram.admin',
+      productName: 'Vibegram Admin',
+      win: ['portable'],
+      extraResources: [{ from: adminFile, to: 'vibegram.json' }],
+      portable: { artifactName: 'Vibegram-Admin.exe', unpackDirName: 'VibegramAdmin' },
     }),
   });
 

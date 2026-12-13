@@ -195,8 +195,9 @@ function createFiles({ db, dataDir }) {
       if (!id) continue;
       const used = db.get(
         `SELECT 1 AS x FROM messages WHERE file_id = ?
-         UNION ALL SELECT 1 FROM users WHERE avatar_file_id = ? LIMIT 1`,
-        id, id,
+         UNION ALL SELECT 1 FROM users WHERE avatar_file_id = ?
+         UNION ALL SELECT 1 FROM scheduled WHERE json_extract(data, '$.fileId') = ? LIMIT 1`,
+        id, id, id,
       );
       const row = used ? undefined : db.get('SELECT * FROM files WHERE id = ?', id);
       if (!row) continue;

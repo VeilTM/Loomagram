@@ -5,7 +5,7 @@
   const { $, el, icon, iconButton, avatar, reconcile, store, net } = VG;
 
   const badge = (count) => (count > 0 ? el('span', { class: 'badge', text: count > 99 ? '99+' : String(count) }) : null);
-  const unreadOf = (channels) => channels.reduce((sum, c) => sum + (c.unread || 0), 0);
+  const unreadOf = (channels) => channels.reduce((sum, c) => sum + (c.muted ? 0 : c.unread || 0), 0);
   let filter = ''; // то, что набрано в поиске по чатам
 
   /* ---------- колонка папок ---------- */
@@ -34,7 +34,8 @@
 
   function renderRail() {
     if (!store.me) return;
-    reconcile($('rail-list'), FOLDERS.map(([space, label, iconName]) => folder(String(space), label,
+    const own = store.folders().map((name) => [`f:${name}`, name, 'file']);
+    reconcile($('rail-list'), [...FOLDERS, ...own].map(([space, label, iconName]) => folder(String(space), label,
       () => icon(iconName, 22), store.space === space, unreadOf(store.inSpace(space)), () => showSpace(space))));
   }
 
@@ -64,10 +65,27 @@
 
   /* ---------- список чатов ---------- */
 
+  function setPrefs(channel, change) {
+    net.request('set_prefs', { channelId: channel.id, ...change }).catch((e) => VG.toast(e.message, 'error'));
+  }
+
+  // Общие пункты для меню в шапке и по правой кнопке на чате.
+  const prefEntries = (channel) => [
+    ['volume', channel.muted ? 'Включить уведомления' : 'Отключить уведомления', () => setPrefs(channel, { muted: !channel.muted })],
+    ['star', channel.pinned ? 'Открепить чат' : 'Закрепить чат', () => setPrefs(channel, { pinned: !channel.pinned })],
+    ['file', channel.folder ? `Папка: ${channel.folder}` : 'В папку…', () => VG.dialogs.folder(channel, (folder) => setPrefs(channel, { folder }))],
+  ];
+
+  function chatMenu(event, channel) {
+    event.preventDefault();
+    const { clientX: x, clientY: y } = event;
+    menu({ getBoundingClientRect: () => ({ top: y, bottom: y, left: x, right: x + 220 }), contains: () => false }, prefEntries(channel));
+  }
+
   function preview(channel) {
     const last = channel.last;
     if (!last) return 'Нет сообщений';
-    const text = last.text ? last.text.replace(/\s+/g, ' ') : last.fileName ? `📎 ${last.fileName}` : 'Вложение';
+    const text = last.label ? last.label : last.text ? VG.plain(last.text) : last.fileName ? `📎 ${last.fileName}` : 'Вложение';
     if (channel.kind === 'channel') return text;
     if (channel.kind === 'dm') return last.userId === store.me.id ? `Вы: ${text}` : text;
     return `${last.userId === store.me.id ? 'Вы' : store.user(last.userId).displayName}: ${text}`;
@@ -90,22 +108,26 @@
     const time = channel.last ? shortDate(channel.last.createdAt) : '';
     return {
       key: 'c' + channel.id,
-      sig: JSON.stringify([title, sub, time, current, channel.unread, participants.length, VG.voice.channelId === channel.id,
+      sig: JSON.stringify([title, sub, time, current, channel.unread, channel.muted, channel.pinned, channel.mentions,
+        participants.length, VG.voice.channelId === channel.id,
         peer && [peer.color, peer.avatarFileId, peer.online], net.endpoint?.url]),
       make: () => el('button', {
         type: 'button',
         class: 'chat-row' + (current ? ' current' : '') + (VG.voice.channelId === channel.id ? ' joined' : '') + (voiced ? ' has-voice' : ''),
         'aria-current': current ? 'page' : null,
         onclick: () => VG.chat.open(channel.id),
+        oncontextmenu: (e) => chatMenu(e, channel),
       },
       VG.chatFace(channel, 46, true),
       el('span', { class: 'chat-row-text' },
         el('span', { class: 'chat-row-line' },
-          el('span', { class: 'chat-row-name' }, VG.kindIcon(channel.kind, 14), el('span', { text: title })),
+          el('span', { class: 'chat-row-name' }, VG.kindIcon(channel.kind, 14), el('span', { text: title }),
+            el('span', { class: 'row-flags' }, channel.pinned ? icon('star', 12) : null, channel.muted ? icon('micOff', 12) : null)),
           el('span', { class: 'chat-row-time', text: time })),
         el('span', { class: 'chat-row-line' },
           el('span', { class: 'chat-row-sub' + (participants.length ? ' live' : ''), text: sub }),
-          badge(channel.unread)))),
+          channel.mentions > 0 ? el('span', { class: 'badge at', text: '@', title: 'Вас упомянули' }) : null,
+          channel.unread > 0 ? el('span', { class: 'badge' + (channel.muted ? ' muted' : ''), text: channel.unread > 99 ? '99+' : String(channel.unread) }) : null))),
     };
   }
 
@@ -129,6 +151,7 @@
         avatar(user, { size: 26 }),
         el('span', { class: 'nav-name', text: user.displayName }),
         p.screen ? el('span', { class: 'live-tag', text: 'экран' }) : null,
+        p.camera ? el('span', { class: 'live-tag', text: 'камера' }) : null,
         p.muted ? icon('micOff', 14) : null,
         p.deafened ? icon('deaf', 14) : null);
       })),
@@ -149,7 +172,7 @@
   /** По свежести последнего сообщения; пустые — новые выше. */
   function ordered(channels) {
     const stamp = (c) => c.last?.createdAt || 0;
-    return channels.sort((a, b) => stamp(b) - stamp(a) || b.id - a.id);
+    return channels.sort((a, b) => Number(b.pinned) - Number(a.pinned) || stamp(b) - stamp(a) || b.id - a.id);
   }
 
   function renderSidebar() {
@@ -212,11 +235,11 @@
   function openDrawer() {
     if (!store.me) return;
     const me = store.me;
-    const item = (iconName, text, run, danger) => el('button', {
+    const item = (iconName, text, run, danger, count) => el('button', {
       type: 'button',
       class: 'menu-item' + (danger ? ' danger' : ''),
       onclick: () => { closeDrawer(); run(); },
-    }, icon(iconName, 20), el('span', { text }));
+    }, icon(iconName, 20), el('span', { text }), count ? el('b', { class: 'menu-count', text: String(count) }) : null);
     const drawer = $('drawer');
     clearTimeout(drawerTimer);
     drawer.classList.remove('closing');
@@ -232,8 +255,13 @@
       item('megaphone', 'Создать канал', () => VG.dialogs.createChat('channel')),
       item('search', 'Найти группу или канал', () => VG.dialogs.findChats()),
       item('star', 'Избранное', () => openDm(me.id)),
+      item('message', 'Поддержка', () => VG.admin.support(), false, VG.admin.supportUnread() ? '!' : 0),
+      VG.admin.isStaff() ? item('warn', 'Админ-панель', () => VG.admin.open(), false, VG.admin.pending()) : null,
+      VG.screens.mode() === 'host' ? item('download', 'Резервная копия', () => VG.dialogs.backup()) : null,
       VG.screens.mode() === 'host' ? item('server', 'Доступ к моему ПК', () => VG.dialogs.serverPanel()) : null,
       VG.screens.mode() === 'host' ? item('mail', 'Почта для кодов', () => VG.dialogs.mailSetup()) : null,
+      item('mic', 'Звонки', () => VG.voice.settings()),
+      item('edit', 'Оформление', () => VG.look.dialog()),
       autostartToggle(),
       item('exit', 'Выйти из аккаунта', () => VG.screens.logout(), true)));
     drawer.hidden = false;
@@ -335,6 +363,34 @@
     }
   }
 
+  function volumeSlider(user) {
+    const value = el('b', { text: `${VG.voice.volumeOf(user.id)}%` });
+    const range = el('input', { type: 'range', min: '0', max: '200', step: '5', 'aria-label': 'Громкость в звонке' });
+    range.value = VG.voice.volumeOf(user.id);
+    range.addEventListener('input', () => {
+      value.textContent = `${range.value}%`;
+      VG.voice.setVolume(user.id, Number(range.value));
+    });
+    return el('label', { class: 'volume' }, el('span', {}, 'Громкость в звонке ', value), range);
+  }
+
+  // Создатель группы или канала назначает администраторов из участников.
+  function chatAdminButton(user) {
+    const channel = store.channel();
+    if (!channel || channel.kind === 'dm' || !store.owns(channel) || user.id === channel.createdBy
+      || !channel.members.includes(user.id)) return null;
+    const on = channel.admins?.includes(user.id);
+    return el('button', {
+      type: 'button',
+      class: 'btn',
+      text: on ? 'Снять администратора чата' : 'Сделать администратором чата',
+      onclick: () => {
+        VG.closePopover();
+        net.request('set_chat_admin', { channelId: channel.id, userId: user.id, value: !on }).catch((e) => VG.toast(e.message, 'error'));
+      },
+    });
+  }
+
   function userCard(userId, anchor) {
     const user = store.user(userId);
     const self = userId === store.me.id;
@@ -344,10 +400,11 @@
         el('div', { class: 'card-names' },
           el('strong', { text: user.displayName }),
           el('span', { text: '@' + user.username }),
-          el('span', { text: user.online ? 'В сети' : 'Не в сети' }),
+          el('span', { text: VG.seen(user) }),
+          user.status ? el('span', { class: 'card-status', text: user.status }) : null,
           user.isOwner ? el('span', { text: 'Владелец' }) : null,
           user.banned ? el('span', { text: 'Заблокирован' }) : null)),
-      store.me.isOwner && !self && !user.isOwner
+      VG.admin.isStaff() && !self && !user.isOwner && (store.me.isOwner || !user.isAdmin)
         ? el('button', {
           type: 'button',
           class: 'btn btn-danger',
@@ -364,6 +421,14 @@
           },
         })
         : null,
+      self ? null : volumeSlider(user),
+      chatAdminButton(user),
+      self ? null : el('button', {
+        type: 'button',
+        class: 'btn btn-ghost',
+        text: 'Пожаловаться',
+        onclick: () => { VG.closePopover(); VG.admin.report(user.id); },
+      }),
       el('div', { class: 'row' },
         el('button', {
           type: 'button',
@@ -415,5 +480,5 @@
   VG.onRender('rail', renderRail);
   VG.onRender('sidebar', renderSidebar);
   VG.onRender('status', renderStatus);
-  VG.sidebar = { init, findPeople, renderMembers, openDm, userCard, menu, closeDrawer, showSpace, onHostStatus, VIA };
+  VG.sidebar = { init, findPeople, prefEntries, renderMembers, openDm, userCard, menu, closeDrawer, showSpace, onHostStatus, VIA };
 })(window.VG);

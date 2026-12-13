@@ -23,6 +23,12 @@ contextBridge.exposeInMainWorld('vibegram', {
   selectScreenSource: (id, audio) => call('screen:select', id, audio),
   setBadge: (count) => call('badge:set', count),
   showWindow: () => call('window:show'),
+  backup: () => call('backup:run'),
+  watchKey: (key) => call('ptt:watch', key),
+  onKeyHeld: (callback) => {
+    ipcRenderer.on('ptt:state', (_event, held) => callback(held));
+  },
+  linkPreview: (url) => call('preview:fetch', url),
   getMail: () => call('mail:status'),
   saveMail: (settings) => call('mail:save', settings),
   getAutostart: () => call('autostart:get'),

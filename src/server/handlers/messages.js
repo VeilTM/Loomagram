@@ -1,6 +1,7 @@
 'use strict';
 
 const { check, isId, cleanText, RateLimiter } = require('../util');
+const { extraOf, TTL } = require('../content');
 
 const MAX_TEXT = 4000;
 const MAX_REACTION_KINDS = 30;
@@ -12,17 +13,91 @@ function textOf(value) {
   check(text.length <= MAX_TEXT, 'Сообщение слишком длинное (максимум 4000 символов)');
   return text;
 }
+const MAX_SCHEDULED = 30;
+const MAX_AHEAD = 365 * 24 * 60 * 60 * 1000;
 
-// В канале пишет только тот, кто его создал.
-const canPost = (channel, userId) => channel.type !== 'channel' || channel.created_by === userId;
-
-function messageHandlers({ db, model, hub, files, toChannel }) {
+function messageHandlers(ctx) {
+  const { db, model, hub, files, toChannel } = ctx;
+  const { canPost } = model;
   const flood = new RateLimiter(10, 10 * 1000); // против спама; на владельца не действует
 
   const updated = (channel, messageId) =>
     toChannel(channel, { t: 'message_updated', message: model.publicMessage(model.messageRow(messageId)) });
 
+  function post(channel, userId, body, { fileId, reply, extra, ttl }, nonce) {
+    const now = Date.now();
+    const json = Object.keys(extra).length ? JSON.stringify(extra) : null;
+    // вопрос опроса тоже находится поиском
+    const searchable = `${body} ${extra.poll?.question ?? ''}`.trim().toLowerCase();
+    const { lastInsertRowid } = db.run(
+      `INSERT INTO messages (channel_id, user_id, text, text_lower, created_at, file_id, reply_to, extra, expires_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      channel.id, userId, body, searchable, now, fileId, reply, json, ttl ? now + ttl * 1000 : null,
+    );
+    const message = model.publicMessage(model.messageRow(Number(lastInsertRowid)));
+    const event = { t: 'message', message };
+    if (nonce !== undefined && nonce !== null) event.nonce = nonce;
+    toChannel(channel, event);
+    return message;
+  }
+
+  function erase(channel, message) {
+    db.run('DELETE FROM messages WHERE id = ?', message.id);
+    files.removeUnused([message.file_id]);
+    toChannel(channel, {
+      t: 'message_deleted', channelId: channel.id, messageId: message.id, last: model.lastMessage(channel.id),
+    });
+  }
+
+  // Раз в секунду: отправить отложенные, убрать отжившие.
+  ctx.tick = () => {
+    const now = Date.now();
+    for (const item of db.all('SELECT * FROM scheduled WHERE send_at <= ? ORDER BY send_at, id LIMIT 50', now)) {
+      db.run('DELETE FROM scheduled WHERE id = ?', item.id);
+      const channel = model.channelRow(item.channel_id);
+      const user = model.userRow(item.user_id);
+      // за это время человека могли заблокировать или убрать из чата
+      if (!channel || user.banned === 1 || !model.canAccess(channel, user.id) || !canPost(channel, user.id)) continue;
+      const data = JSON.parse(item.data);
+      if (data.fileId && !db.get('SELECT 1 AS x FROM files WHERE id = ?', data.fileId)) continue;
+      if (data.reply && !model.messageRow(data.reply)) data.reply = null;
+      post(channel, user.id, item.text, data);
+    }
+    for (const message of db.all('SELECT * FROM messages WHERE expires_at <= ? LIMIT 100', now)) {
+      erase(model.channelRow(message.channel_id), message);
+    }
+  };
+
   return {
+    scheduled(conn, { channelId }) {
+      const channel = model.requireChannel(conn.userId, channelId);
+      return {
+        items: db.all('SELECT id, send_at, text FROM scheduled WHERE user_id = ? AND channel_id = ? ORDER BY send_at, id',
+          conn.userId, channel.id).map((r) => ({ id: r.id, sendAt: r.send_at, text: r.text })),
+      };
+    },
+
+    unschedule(conn, { id }) {
+      const item = isId(id) ? db.get('SELECT * FROM scheduled WHERE id = ? AND user_id = ?', id, conn.userId) : undefined;
+      check(item, 'Отложенное сообщение не найдено', 404);
+      db.run('DELETE FROM scheduled WHERE id = ?', item.id);
+      files.removeUnused([JSON.parse(item.data).fileId]);
+    },
+
+    vote(conn, { messageId, option }) {
+      const { message, channel } = model.requireMessage(conn.userId, messageId);
+      const poll = message.extra ? JSON.parse(message.extra).poll : null;
+      check(poll, 'Это не опрос', 404);
+      check(Number.isSafeInteger(option) && option >= 0 && option < poll.options.length, 'Нет такого варианта');
+      const removed = db.run('DELETE FROM poll_votes WHERE message_id = ? AND user_id = ? AND option = ?',
+        message.id, conn.userId, option).changes;
+      if (!removed) {
+        if (!poll.multi) db.run('DELETE FROM poll_votes WHERE message_id = ? AND user_id = ?', message.id, conn.userId);
+        db.run('INSERT INTO poll_votes (message_id, user_id, option) VALUES (?, ?, ?)', message.id, conn.userId, option);
+      }
+      updated(channel, message.id);
+    },
+
     history(conn, { channelId, before, limit }) {
       const channel = model.requireChannel(conn.userId, channelId);
       check(before === undefined || before === null || isId(before), 'Неверный параметр before');
@@ -35,12 +110,15 @@ function messageHandlers({ db, model, hub, files, toChannel }) {
       return { messages: rows.slice(0, size).reverse().map(model.publicMessage), hasMore };
     },
 
-    send(conn, { channelId, text, fileId, replyTo, nonce }) {
+    send(conn, request) {
+      const { channelId, text, fileId, replyTo, nonce, sendAt, ttl } = request;
       const channel = model.requireChannel(conn.userId, channelId);
       check(canPost(channel, conn.userId), 'В этом канале пишет только создатель', 403);
       const body = textOf(text);
       const file = fileId === undefined || fileId === null ? null : files.requireOwn(conn.userId, fileId);
-      check(body || file, 'Пустое сообщение');
+      const extra = extraOf(request, body, file);
+      check(body || file || extra.sticker || extra.poll, 'Пустое сообщение');
+      check(ttl === undefined || ttl === null || TTL.has(ttl), 'Неверный срок жизни сообщения');
       check(model.userRow(conn.userId).is_owner === 1 || flood.hit(conn.userId),
         'Слишком часто. Подождите несколько секунд', 429);
       let reply = null;
@@ -53,16 +131,35 @@ function messageHandlers({ db, model, hub, files, toChannel }) {
       check(nonce === undefined || nonce === null || typeof nonce === 'number' ||
         (typeof nonce === 'string' && nonce.length <= 100), 'Неверный nonce');
 
+      const data = { fileId: file ? file.id : null, reply, extra, ttl: ttl ?? null };
+      if (sendAt !== undefined && sendAt !== null) {
+        check(Number.isSafeInteger(sendAt) && sendAt > Date.now() && sendAt < Date.now() + MAX_AHEAD, 'Выберите время в будущем');
+        check(db.get('SELECT COUNT(*) AS n FROM scheduled WHERE user_id = ?', conn.userId).n < MAX_SCHEDULED,
+          `Отложенных сообщений может быть не больше ${MAX_SCHEDULED}`);
+        const { lastInsertRowid } = db.run('INSERT INTO scheduled (user_id, channel_id, send_at, text, data) VALUES (?, ?, ?, ?, ?)',
+          conn.userId, channel.id, sendAt, body, JSON.stringify(data));
+        return { scheduled: { id: Number(lastInsertRowid), sendAt, text: body } };
+      }
+      return { message: post(channel, conn.userId, body, data, nonce) };
+    },
+
+    forward(conn, { messageId, channelId, nonce }) {
+      const { message } = model.requireMessage(conn.userId, messageId);
+      const channel = model.requireChannel(conn.userId, channelId);
+      check(canPost(channel, conn.userId), 'В этом канале пишет только создатель', 403);
+      check(!message.expires_at, 'Исчезающее сообщение переслать нельзя');
+      check(!message.extra || !JSON.parse(message.extra).poll, 'Опрос переслать нельзя');
+      check(model.userRow(conn.userId).is_owner === 1 || flood.hit(conn.userId),
+        'Слишком часто. Подождите несколько секунд', 429);
       const { lastInsertRowid } = db.run(
-        `INSERT INTO messages (channel_id, user_id, text, text_lower, created_at, file_id, reply_to)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        channel.id, conn.userId, body, body.toLowerCase(), Date.now(), file ? file.id : null, reply,
+        `INSERT INTO messages (channel_id, user_id, text, text_lower, created_at, file_id, forwarded_from, extra)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        channel.id, conn.userId, message.text, message.text_lower, Date.now(), message.file_id,
+        message.forwarded_from ?? message.user_id, message.extra,
       );
-      const message = model.publicMessage(model.messageRow(Number(lastInsertRowid)));
-      const event = { t: 'message', message };
-      if (nonce !== undefined && nonce !== null) event.nonce = nonce;
-      toChannel(channel, event);
-      return { message };
+      const sent = model.publicMessage(model.messageRow(Number(lastInsertRowid)));
+      toChannel(channel, { t: 'message', message: sent, nonce });
+      return { message: sent };
     },
 
     edit(conn, { messageId, text }) {
@@ -79,14 +176,8 @@ function messageHandlers({ db, model, hub, files, toChannel }) {
     delete(conn, { messageId }) {
       const { message, channel } = model.requireMessage(conn.userId, messageId);
       // Модерирует хозяин сервера, а в группе и канале — ещё и создатель.
-      const moderator = channel.kind !== 'dm' &&
-        (model.userRow(conn.userId).is_owner === 1 || channel.created_by === conn.userId);
-      check(message.user_id === conn.userId || moderator, 'Недостаточно прав', 403);
-      db.run('DELETE FROM messages WHERE id = ?', message.id);
-      files.removeUnused([message.file_id]);
-      toChannel(channel, {
-        t: 'message_deleted', channelId: channel.id, messageId: message.id, last: model.lastMessage(channel.id),
-      });
+      check(message.user_id === conn.userId || model.canManage(channel, conn.userId), 'Недостаточно прав', 403);
+      erase(channel, message);
     },
 
     react(conn, { messageId, emoji }) {
@@ -126,6 +217,7 @@ function messageHandlers({ db, model, hub, files, toChannel }) {
       const saved = db.get('SELECT message_id FROM reads WHERE user_id = ? AND channel_id = ?',
         conn.userId, channel.id).message_id;
       hub.sendUser(conn.userId, { t: 'read', channelId: channel.id, messageId: saved }, conn);
+      toChannel(channel, { t: 'peer_read', channelId: channel.id, messageId: saved }, conn.userId);
     },
 
     search(conn, { query, channelId }) {

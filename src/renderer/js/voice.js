@@ -3,7 +3,7 @@
 'use strict';
 
 (function (VG) {
-  const { el, store, net, media } = VG;
+  const { el, store, net, media, storage } = VG;
 
   const ALONE_TIMEOUT = 12000; // собеседник мог просто переподключаться
   const SPEAK_LEVEL = 0.035;
@@ -22,6 +22,8 @@
   let stopMic = null;
   let stopScreenAudio = null;
   let screenSender = null;
+  let cameraSender = null;
+  let watched = false; // следит ли за клавишей отдельная программа
 
   const voice = {
     channelId: null,
@@ -30,7 +32,52 @@
     deafened: false,
     mic: null,
     screen: null,
+    camera: null,
+    talking: false,
   };
+
+  /* «Говорить по нажатию»: {on, key, label} */
+  const pushToTalk = () => storage.get('ptt', { on: false, key: null, label: '' });
+  const holding = () => pushToTalk().on && pushToTalk().key !== null;
+  // Слышно ли сейчас микрофон.
+  const open = () => !voice.muted && (!holding() || voice.talking);
+
+  function applyMic() {
+    const track = voice.mic?.getAudioTracks()[0];
+    if (track) track.enabled = open();
+  }
+
+  function setTalking(value) {
+    if (voice.talking === value) return;
+    voice.talking = value;
+    applyMic();
+    VG.render('callbar', 'stage');
+  }
+
+  // Клавиша отслеживается только во время звонка.
+  async function watchKey() {
+    const { key } = pushToTalk();
+    const wanted = voice.channelId !== null && holding() ? key : null;
+    watched = await window.vibegram.watchKey(wanted).catch(() => false);
+    if (wanted !== null && !watched) VG.toast('Клавиша будет работать, только пока окно Vibegram открыто перед вами', 'error');
+  }
+
+  // Запасной путь: клавиша в самом окне.
+  function domKey(down) {
+    return (event) => {
+      if (watched || !holding() || voice.channelId === null) return;
+      const key = event.type.startsWith('mouse') ? { 3: 5, 4: 6 }[event.button] : event.keyCode;
+      if (key === pushToTalk().key) setTalking(down);
+    };
+  }
+
+  /* громкость каждого собеседника, в процентах */
+  const volumeOf = (userId) => storage.get('volumes', {})[userId] ?? 100;
+  function setVolume(userId, percent) {
+    storage.set('volumes', { ...storage.get('volumes', {}), [userId]: percent });
+    const entry = remotes.get(userId);
+    if (entry?.gain) entry.gain.gain.value = percent / 100;
+  }
 
   const redraw = () => VG.render('callbar', 'stage', 'sidebar', 'header', 'incoming');
   const joined = () => voice.state === 'joined';
@@ -80,7 +127,7 @@
       for (const sample of meter.data) sum += ((sample - 128) / 128) ** 2;
       const level = Math.sqrt(sum / meter.data.length);
       meter.peak = Math.max(meter.peak, level);
-      const silenced = userId === store.me?.id && voice.muted;
+      const silenced = userId === store.me?.id && !open();
       if (!silenced && level > SPEAK_LEVEL) meter.until = now + 300;
       const active = !silenced && meter.until > now;
       if (active !== speaking.has(userId)) {
@@ -117,7 +164,7 @@
     voice.mic = stream;
     const track = stream?.getAudioTracks()[0];
     if (!track) return;
-    track.enabled = !voice.muted;
+    track.enabled = open();
     track.onended = () => {
       closeMic();
       voice.muted = true;
@@ -126,7 +173,7 @@
       redraw();
     };
     stopMic = media.sendAudio({
-      track, kind: media.KIND.mic, bitrate: 40000, active: () => joined() && !voice.muted, send,
+      track, kind: media.KIND.mic, bitrate: 40000, active: () => joined() && open(), send,
     });
     const source = context().createMediaStreamSource(stream);
     const analyser = audioContext.createAnalyser();
@@ -140,7 +187,7 @@
   function remote(userId) {
     let entry = remotes.get(userId);
     if (!entry) {
-      entry = { players: new Map(), video: null, packets: 0 };
+      entry = { players: new Map(), video: null, cam: null, gain: null, packets: 0 };
       remotes.set(userId, entry);
     }
     return entry;
@@ -160,8 +207,16 @@
     if (!entry) return;
     for (const player of entry.players.values()) player.close();
     entry.video?.close();
+    entry.cam?.close();
+    entry.gain?.disconnect();
     remotes.delete(userId);
     unwatch(userId);
+  }
+
+  function dropCamera(userId) {
+    const entry = remotes.get(userId);
+    entry?.cam?.close();
+    if (entry) entry.cam = null;
   }
 
   const dropAll = () => {
@@ -180,10 +235,20 @@
       entry.video.push(packet);
       return;
     }
+    if (packet.kind === media.KIND.camera) {
+      entry.cam ||= media.videoPlayer(() => VG.render('stage'));
+      entry.cam.push(packet);
+      return;
+    }
     let player = entry.players.get(packet.kind);
     if (player?.channels !== packet.channels) {
       player?.close();
-      player = media.audioPlayer(context(), output, packet.channels);
+      if (!entry.gain) {
+        entry.gain = context().createGain();
+        entry.gain.gain.value = volumeOf(packet.userId) / 100;
+        entry.gain.connect(output);
+      }
+      player = media.audioPlayer(context(), entry.gain, packet.channels);
       entry.players.set(packet.kind, player);
       if (packet.kind === media.KIND.mic) watch(packet.userId, player.analyser);
     }
@@ -195,18 +260,26 @@
     for (const userId of [...remotes.keys()]) {
       const participant = others.get(userId);
       if (!participant) dropRemote(userId);
-      else if (!participant.screen) dropScreen(userId);
+      else {
+        if (!participant.screen) dropScreen(userId);
+        if (!participant.camera) dropCamera(userId);
+      }
     }
     const fresh = [...others.keys()].some((userId) => !present.has(userId));
     present = new Set(others.keys());
-    if (fresh) screenSender?.refresh(); // новому участнику нужен ключевой кадр
+    if (fresh) { // новому участнику нужен ключевой кадр
+      screenSender?.refresh();
+      cameraSender?.refresh();
+    }
   }
 
   /* ---------- вход и выход ---------- */
 
   function sendState() {
     if (!joined()) return;
-    net.request('voice_update', { muted: voice.muted, deafened: voice.deafened, screen: Boolean(voice.screen) }).catch(() => {});
+    net.request('voice_update', {
+      muted: voice.muted, deafened: voice.deafened, screen: Boolean(voice.screen), camera: Boolean(voice.camera),
+    }).catch(() => {});
   }
 
   async function enter(channelId) {
@@ -230,8 +303,10 @@
       store.voice.set(channelId, participants);
       sync(participants);
       company(participants);
-      if (voice.muted || voice.deafened || voice.screen) sendState();
+      if (voice.muted || voice.deafened || voice.screen || voice.camera) sendState();
       screenSender?.refresh();
+      cameraSender?.refresh();
+      watchKey();
       if (!net.media) VG.toast('Сервер ещё не обновлён — голос не заработает, пока не обновят программу сервера', 'error');
     } catch (error) {
       if (mine !== ticket) return;
@@ -297,6 +372,13 @@
     voice.screen = null;
   }
 
+  function closeCamera() {
+    cameraSender?.stop();
+    cameraSender = null;
+    voice.camera?.getTracks().forEach((t) => { t.onended = null; t.stop(); });
+    voice.camera = null;
+  }
+
   // local: сервер уже сам нас убрал, говорить ему об этом не нужно
   function leave(options) {
     ticket += 1;
@@ -307,6 +389,7 @@
     clearAlone();
     dropAll();
     closeScreen();
+    closeCamera();
     closeMic();
     if (store.me) {
       // убрать себя из списка, не дожидаясь события
@@ -317,6 +400,8 @@
     voice.state = 'idle';
     voice.muted = false;
     voice.deafened = false;
+    voice.talking = false;
+    watchKey();
     redraw();
   }
 
@@ -378,8 +463,7 @@
       voice.muted = !voice.muted;
     }
     if (!voice.muted && voice.deafened) setDeafened(false);
-    const track = voice.mic?.getAudioTracks()[0];
-    if (track) track.enabled = !voice.muted;
+    applyMic();
     sendState();
     redraw();
   }
@@ -394,9 +478,41 @@
       setDeafened(false);
       voice.muted = voice.mic ? mutedBeforeDeafen : true;
     }
-    const track = voice.mic?.getAudioTracks()[0];
-    if (track) track.enabled = !voice.muted;
+    applyMic();
     sendState();
+    redraw();
+  }
+
+  async function toggleCamera() {
+    if (voice.camera) {
+      closeCamera();
+      sendState();
+      redraw();
+      return;
+    }
+    const channelId = voice.channelId;
+    if (channelId === null || !joined()) return;
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { max: 15 } },
+      });
+    } catch (error) {
+      console.warn('camera', error);
+      VG.toast('Камера недоступна. Проверьте, что она подключена, разрешена в Windows и не занята другой программой.', 'error');
+      return;
+    }
+    if (voice.channelId !== channelId || voice.camera) {
+      stream.getTracks().forEach((t) => t.stop());
+      return;
+    }
+    voice.camera = stream;
+    const video = stream.getVideoTracks()[0];
+    video.onended = () => { closeCamera(); sendState(); redraw(); };
+    sendState(); // сначала объявляем камеру, потом шлём кадры
+    cameraSender = media.sendVideo({
+      track: video, kind: media.KIND.camera, bitrate: 700_000, active: joined, backlog: () => net.mediaBacklog(), send,
+    });
     redraw();
   }
 
@@ -446,20 +562,21 @@
     redraw();
   }
 
-  // Картинка с экраном участника: своя — <video>, чужая — <canvas> с декодированными кадрами.
-  let ownVideo = null;
-  function videoFor(userId) {
+  // Картинка участника (экран или камера): своя — <video>, чужая — <canvas> с декодированными кадрами.
+  const own = {};
+  function videoFor(userId, kind) {
     if (userId === store.me.id) {
-      const track = voice.screen?.getVideoTracks()[0];
+      const track = voice[kind]?.getVideoTracks()[0];
       if (!track) return null;
-      if (ownVideo?.track !== track) {
+      if (own[kind]?.track !== track) {
         const node = el('video', { autoplay: true, muted: true, playsInline: true });
         node.srcObject = new MediaStream([track]);
-        ownVideo = { track, node };
+        own[kind] = { track, node };
       }
-      return ownVideo.node;
+      return own[kind].node;
     }
-    const player = remotes.get(userId)?.video;
+    const entry = remotes.get(userId);
+    const player = kind === 'camera' ? entry?.cam : entry?.video;
     return player?.frames ? player.canvas : null;
   }
 
@@ -470,10 +587,65 @@
 
   // Что реально пришло от каждого участника — для проверки.
   const stats = () => [...remotes].map(([userId, entry]) => ({
-    userId, packets: entry.packets, frames: entry.video?.frames || 0, peak: meters.get(userId)?.peak || 0,
+    userId, packets: entry.packets, frames: entry.video?.frames || 0, camera: entry.cam?.frames || 0,
+    volume: entry.gain?.gain.value ?? null, peak: meters.get(userId)?.peak || 0,
   }));
 
+  window.addEventListener('keydown', domKey(true));
+  window.addEventListener('keyup', domKey(false));
+  window.addEventListener('mousedown', domKey(true));
+  window.addEventListener('mouseup', domKey(false));
+  window.addEventListener('blur', () => { if (!watched) setTalking(false); });
+  window.vibegram.onKeyHeld((held) => { if (watched && voice.channelId !== null) setTalking(held); });
+
+  /* настройка «говорить по нажатию» */
+  function settings() {
+    let state = pushToTalk();
+    let waiting = false;
+    const save = (next) => {
+      state = next;
+      storage.set('ptt', next);
+      voice.talking = false;
+      applyMic();
+      watchKey();
+      paint();
+      redraw();
+    };
+    const toggle = el('input', { type: 'checkbox', onchange: () => save({ ...state, on: toggle.checked }) });
+    const key = el('button', { type: 'button', class: 'btn choice', onclick: () => { waiting = true; paint(); } });
+    function paint() {
+      toggle.checked = state.on;
+      key.textContent = waiting ? 'Нажмите клавишу или боковую кнопку мыши…' : state.label || 'Назначить клавишу';
+    }
+    const capture = (event) => {
+      if (!waiting) return;
+      const mouse = event.type === 'mousedown';
+      if (mouse && event.button < 3) return;
+      event.preventDefault();
+      event.stopPropagation();
+      waiting = false;
+      if (!mouse && event.key === 'Escape') return paint();
+      const code = mouse ? { 3: 5, 4: 6 }[event.button] : event.keyCode;
+      const label = mouse ? `Боковая кнопка мыши ${event.button - 2}`
+        : event.code.replace(/^Key|^Digit/, '').replace(/(Left|Right)$/, '');
+      save({ ...state, on: true, key: code, label });
+    };
+    key.addEventListener('keydown', capture);
+    key.addEventListener('mousedown', capture);
+    paint();
+    VG.modal({
+      title: 'Звонки',
+      body: [
+        el('label', { class: 'check-row' }, toggle, el('span', { text: 'Говорить по нажатию' })),
+        el('p', { class: 'hint', text: 'Микрофон включён, только пока клавиша зажата. Работает и когда открыта игра; следим только за этой клавишей и только во время звонка.' }),
+        key,
+        el('p', { class: 'hint', text: 'Громкость собеседника меняется в его карточке: щёлкните по имени.' }),
+      ],
+    });
+  }
+
   Object.assign(voice, {
+    toggleCamera, settings, volumeOf, setVolume, holding, keyLabel: () => pushToTalk().label,
     join, leave, lost, ready, onState, onMedia, kicked, toggleMute, toggleDeafen, toggleScreen,
     videoFor, outdated, stats, paintSpeaking,
   });

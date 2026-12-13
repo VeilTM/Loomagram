@@ -75,7 +75,46 @@
         }, 'small')));
     }
     $('btn-attach').disabled = Boolean(d?.editing);
+    for (const id of ['btn-voice', 'btn-circle', 'btn-extra']) $(id).disabled = Boolean(d?.editing);
+    paintNotes(d);
     resize();
+  }
+
+  // Напоминание, что сообщение уйдёт не сейчас или не навсегда.
+  function paintNotes(d) {
+    const box = $('composer-notes');
+    box.textContent = '';
+    const note = (text, off) => box.append(el('div', { class: 'composer-note' }, el('span', { text }), iconButton('close', 'Отменить', off, 'small')));
+    if (d?.sendAt) note(`Отправится: ${VG.when(d.sendAt)}`, () => { d.sendAt = null; paint(); });
+    if (d?.ttl) note(`Исчезающие сообщения: ${VG.extras.TTL.find(([v]) => v === d.ttl)[1]}`, () => { d.ttl = null; paint(); });
+  }
+
+  // Стикер, опрос, запись или GIF уходят сразу, не трогая набранный текст.
+  function push({ file, extra }) {
+    const d = draft();
+    const channel = store.channel();
+    if (!d || d.editing || !channel || !store.canPost(channel)) return;
+    enqueue(boundChannel, d, { text: '', file: file || null, extra });
+    d.replyTo = null;
+    d.sendAt = null;
+    paint();
+    VG.render('feed');
+    VG.flush();
+    VG.chat.toBottom();
+    pump(boundChannel);
+  }
+
+  function enqueue(channelId, d, { text, file, extra, first = true }) {
+    store.outbox.push({
+      nonce: crypto.randomUUID(),
+      channelId,
+      text,
+      file,
+      extra: { ...extra, ...(d.ttl ? { ttl: d.ttl } : null), ...(d.sendAt ? { sendAt: d.sendAt } : null) },
+      replyTo: first ? d.replyTo?.id ?? null : null,
+      status: 'queued',
+      progress: 0,
+    });
   }
 
   function cancelContext() {
@@ -194,17 +233,10 @@
     const count = Math.max(1, files.length);
     for (let i = 0; i < count; i += 1) {
       if (files[i]?.preview) URL.revokeObjectURL(files[i].preview);
-      store.outbox.push({
-        nonce: crypto.randomUUID(),
-        channelId,
-        text: i === 0 ? text : '',
-        file: files[i]?.file || null,
-        replyTo: i === 0 ? d.replyTo?.id ?? null : null,
-        status: 'queued',
-        progress: 0,
-      });
+      enqueue(channelId, d, { text: i === 0 ? text : '', file: files[i]?.file || null, first: i === 0 });
     }
     d.replyTo = null;
+    d.sendAt = null;
     d.text = '';
     input().value = '';
     lastTyping = 0;
@@ -251,9 +283,18 @@
       const data = { channelId: item.channelId, text: item.text, nonce: item.nonce };
       if (item.fileId) data.fileId = item.fileId;
       if (item.replyTo) data.replyTo = item.replyTo;
+      Object.assign(data, item.extra);
+      const url = /https?:\/\/[^\s<>"']*[^\s<>"'.,;:!?)\]»]/.exec(item.text)?.[0];
+      if (url) data.preview = await window.vibegram.linkPreview(url).catch(() => null);
+      if (item.cancelled) return;
       requested = true;
-      const { message } = await net.request('send', data);
-      VG.app.receiveMessage(message, item.nonce);
+      const reply = await net.request('send', data);
+      if (reply.scheduled) {
+        drop(item);
+        VG.toast(`Отправится ${VG.when(reply.scheduled.sendAt)}`);
+      } else {
+        VG.app.receiveMessage(reply.message, item.nonce);
+      }
     } catch (error) {
       item.upload = null;
       if (item.cancelled || error.code === 'aborted') return;
@@ -333,7 +374,7 @@
       }
     });
     $('btn-send').addEventListener('click', () => { submit(); focus(); });
-    $('btn-emoji').addEventListener('click', (e) => VG.emojiPicker(e.currentTarget, insert));
+    $('btn-emoji').addEventListener('click', (e) => VG.extras.picker(e.currentTarget, insert));
     $('btn-attach').addEventListener('click', () => $('file-input').click());
     $('file-input').addEventListener('change', (e) => {
       addFiles([...e.target.files]);
@@ -380,5 +421,5 @@
     paint();
   }
 
-  VG.composer = { init, save, restore, focus, reply, edit, forget, cancelContext, retry, cancel, drop, flush, reset, paint };
+  VG.composer = { push, init, save, restore, focus, reply, edit, forget, cancelContext, retry, cancel, drop, flush, reset, paint };
 })(window.VG);

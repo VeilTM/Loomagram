@@ -13,9 +13,15 @@ function createModel(db, hub) {
     avatarFileId: row.avatar_file_id,
     color: row.color,
     online: hub.isOnline(row.id),
+    status: row.status,
+    lastSeen: row.last_seen,
     isOwner: row.is_owner === 1,
+    isAdmin: row.is_admin === 1,
     banned: row.banned === 1,
   });
+
+  /** Команда сервера: владелец и администраторы. */
+  const isStaff = (row) => row.is_owner === 1 || row.is_admin === 1;
 
   const listUsers = () => db.all('SELECT * FROM users ORDER BY id').map(publicUser);
 
@@ -26,6 +32,17 @@ function createModel(db, hub) {
   const isMember = (channelId, userId) =>
     db.get('SELECT 1 AS x FROM channel_members WHERE channel_id = ? AND user_id = ?', channelId, userId) !== undefined;
 
+  const isChatAdmin = (channelId, userId) =>
+    db.get('SELECT 1 AS x FROM channel_members WHERE channel_id = ? AND user_id = ? AND admin = 1', channelId, userId) !== undefined;
+
+  /** Создатель, назначенные им администраторы и хозяин сервера. */
+  const canManage = (channel, userId) => channel.kind !== 'dm'
+    && (channel.created_by === userId || isChatAdmin(channel.id, userId) || userRow(userId).is_owner === 1);
+
+  // В канале пишут только создатель и администраторы.
+  const canPost = (channel, userId) =>
+    channel.type !== 'channel' || channel.created_by === userId || isChatAdmin(channel.id, userId);
+
   // Чат без type и не личный — общий чат прошлых версий: он скрыт от всех.
   const canAccess = (channel, userId) =>
     (channel.kind === 'dm' || channel.type !== null) && isMember(channel.id, userId);
@@ -33,7 +50,7 @@ function createModel(db, hub) {
   /** Последнее сообщение для списка чатов. */
   function lastMessage(channelId) {
     const row = db.get(
-      `SELECT m.id, m.user_id, m.text, m.created_at, f.name AS file_name
+      `SELECT m.id, m.user_id, m.text, m.created_at, m.extra, f.name AS file_name
        FROM messages m LEFT JOIN files f ON f.id = m.file_id
        WHERE m.channel_id = ? ORDER BY m.id DESC LIMIT 1`,
       channelId,
@@ -44,8 +61,17 @@ function createModel(db, hub) {
       userId: row.user_id,
       text: row.text.slice(0, 200),
       fileName: row.file_name ?? null,
+      label: labelOf(row.extra),
       createdAt: row.created_at,
     };
+  }
+
+  function labelOf(json) {
+    const extra = json ? JSON.parse(json) : {};
+    if (extra.sticker) return 'Стикер';
+    if (extra.poll) return `Опрос: ${extra.poll.question}`.slice(0, 200);
+    if (extra.media) return extra.media === 'voice' ? 'Голосовое сообщение' : 'Кружок';
+    return null;
   }
 
   const channelRow = (id) => db.get('SELECT * FROM channels WHERE id = ?', id);
@@ -55,6 +81,29 @@ function createModel(db, hub) {
     const channel = isId(channelId) ? channelRow(channelId) : undefined;
     check(channel && canAccess(channel, userId), 'Канал не найден', 404);
     return channel;
+  }
+
+  // «@юзернейм» целиком: @carl не считается внутри @carlos.
+  const mentioned = (text, username) =>
+    new RegExp(`(^|[^\\p{L}\\p{N}_.-])@${username.replace(/[.\\-]/g, '\\$&')}(?![\\p{L}\\p{N}_-])`, 'iu').test(text);
+
+  function mentionCount(channelId, userId, after) {
+    const { username } = userRow(userId);
+    return db.all(
+      `SELECT text FROM messages WHERE channel_id = ? AND id > ? AND user_id != ? AND instr(text, '@') > 0
+       ORDER BY id DESC LIMIT 100`,
+      channelId, after, userId,
+    ).filter((m) => mentioned(m.text, username)).length;
+  }
+
+  function pinnedMessage(row) {
+    const message = row.pinned_id
+      ? db.get(`SELECT m.id, m.user_id, m.text, f.name AS file_name FROM messages m LEFT JOIN files f ON f.id = m.file_id
+                WHERE m.id = ? AND m.channel_id = ?`, row.pinned_id, row.id)
+      : undefined;
+    return message
+      ? { id: message.id, userId: message.user_id, text: message.text.slice(0, 200), fileName: message.file_name ?? null }
+      : null;
   }
 
   function publicChannel(row, userId) {
@@ -68,8 +117,18 @@ function createModel(db, hub) {
     const kind = row.kind === 'dm' ? 'dm' : row.type;
     const members = memberIds(row.id);
     // Кто подписан на канал, видят только его создатель и хозяин сервера.
-    const hidden = kind === 'channel' && row.created_by !== userId && userRow(userId).is_owner !== 1;
+    const hidden = kind === 'channel' && !canManage(row, userId);
+    const peerReadId = db.get('SELECT MAX(message_id) AS id FROM reads WHERE channel_id = ? AND user_id != ?', row.id, userId).id;
+    const prefs = db.get('SELECT * FROM chat_prefs WHERE user_id = ? AND channel_id = ?', userId, row.id);
     return {
+      peerReadId: peerReadId ?? null,
+      pinnedMessage: pinnedMessage(row),
+      muted: prefs?.muted === 1,
+      pinned: prefs?.pinned === 1,
+      folder: prefs?.folder ?? '',
+      mentions: mentionCount(row.id, userId, lastReadId ?? 0),
+      private: row.private === 1,
+      admins: db.all('SELECT user_id FROM channel_members WHERE channel_id = ? AND admin = 1 ORDER BY user_id', row.id).map((r) => r.user_id),
       id: row.id,
       name: row.name,
       kind,
@@ -105,7 +164,17 @@ function createModel(db, hub) {
     return Array.from(groups, ([emoji, userIds]) => ({ emoji, userIds }));
   }
 
+  function publicPoll(messageId, poll) {
+    const votes = db.all('SELECT user_id, option FROM poll_votes WHERE message_id = ? ORDER BY rowid', messageId);
+    return {
+      question: poll.question,
+      multi: poll.multi,
+      options: poll.options.map((text, i) => ({ text, userIds: votes.filter((v) => v.option === i).map((v) => v.user_id) })),
+    };
+  }
+
   function publicMessage(row) {
+    const extra = row.extra ? JSON.parse(row.extra) : {};
     const file = row.file_id ? db.get('SELECT * FROM files WHERE id = ?', row.file_id) : undefined;
     const reply = row.reply_to
       ? db.get('SELECT id, user_id, text FROM messages WHERE id = ? AND channel_id = ?', row.reply_to, row.channel_id)
@@ -120,6 +189,13 @@ function createModel(db, hub) {
       file: file ? publicFile(file) : null,
       replyTo: reply ? { id: reply.id, userId: reply.user_id, text: reply.text } : null,
       reactions: reactionsOf(row.id),
+      forwardedFrom: row.forwarded_from ?? null,
+      media: extra.media ?? null,
+      duration: extra.duration ?? null,
+      sticker: extra.sticker ?? null,
+      preview: extra.preview ?? null,
+      poll: extra.poll ? publicPoll(row.id, extra.poll) : null,
+      expiresAt: row.expires_at ?? null,
     };
   }
 
@@ -136,6 +212,10 @@ function createModel(db, hub) {
   return {
     userRow,
     publicUser,
+    isStaff,
+    isChatAdmin,
+    canManage,
+    canPost,
     listUsers,
     memberIds,
     canAccess,

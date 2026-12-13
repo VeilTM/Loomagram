@@ -215,7 +215,7 @@
     socket = ws;
     ws.binaryType = 'arraybuffer';
     authTimer = setTimeout(() => lost('Сервер не отвечает'), AUTH_TIMEOUT);
-    ws.onopen = () => ws.send(JSON.stringify({ t: 'auth', token: session.token, media: 1 }));
+    ws.onopen = () => ws.send(JSON.stringify({ t: 'auth', token: session.token, media: 1, camera: 1 }));
     ws.onmessage = (event) => receive(event.data);
     ws.onclose = (event) => {
       if (event.code === 4001) authFailed();
@@ -257,6 +257,7 @@
       attempt = 0;
       everReady = true;
       net.media = msg.media === 1;
+      net.camera = msg.camera === 1;
       net.lastError = '';
       setStatus('online');
     }

@@ -26,7 +26,7 @@
     VG.sidebar.closeDrawer();
     const changed = store.current !== channelId;
     // Список переключается на ту папку, где лежит открытый чат.
-    if (store.space !== null && store.space !== channel.kind) store.space = null;
+    if (store.space !== null && !store.inSpace(store.space).includes(channel)) store.space = null;
     if (changed) {
       VG.composer.save();
       store.current = channelId;
@@ -186,6 +186,7 @@
     const last = list[list.length - 1].id;
     const changed = channel.unread > 0 || (channel.lastReadId || 0) < last;
     if (!changed) return;
+    channel.mentions = 0;
     channel.unread = 0;
     channel.lastReadId = last;
     net.request('read', { channelId: channel.id, messageId: last }).catch(() => {});
@@ -248,7 +249,7 @@
       onclick: () => (replyTo.deleted ? null : jumpTo(channelId, replyTo.id)),
     },
     el('strong', { text: author.displayName }),
-    el('span', { text: replyTo.deleted ? 'Сообщение удалено' : replyTo.text ? replyTo.text.replace(/\s+/g, ' ').slice(0, 140) : 'Вложение' }));
+    el('span', { text: replyTo.deleted ? 'Сообщение удалено' : replyTo.text ? VG.plain(replyTo.text).slice(0, 140) : 'Вложение' }));
     node.style.setProperty('--c', author.color);
     return node;
   }
@@ -263,12 +264,18 @@
     }, el('span', { text: r.emoji }), el('b', { text: String(r.userIds.length) }))));
   }
 
+  const canPin = (channel) => channel.kind === 'dm' || store.canManage(channel);
+
+  function pin(channelId, messageId) {
+    net.request('pin', { channelId, messageId }).catch((e) => VG.toast(e.message, 'error'));
+  }
+
   function actions(message) {
     const own = message.userId === store.me.id;
     return el('div', { class: 'msg-actions' },
       iconButton('smile', 'Реакция', (e) => VG.emojiPicker(e.currentTarget, (emoji) => react(message, emoji)), 'small'),
       store.canPost(store.channel()) ? iconButton('reply', 'Ответить', () => VG.composer.reply(message), 'small') : null,
-      own ? iconButton('edit', 'Изменить', () => VG.composer.edit(message), 'small') : null,
+      own && !message.sticker && !message.poll && !message.media ? iconButton('edit', 'Изменить', () => VG.composer.edit(message), 'small') : null,
       store.canDeleteMessage(message) ? iconButton('trash', 'Удалить', () => remove(message), 'small') : null);
   }
 
@@ -286,8 +293,14 @@
       store.canPost(store.channel()) && ['reply', 'Ответить', () => VG.composer.reply(message)],
       ['smile', 'Реакция', () => VG.emojiPicker(anchor, (emoji) => react(message, emoji))],
       message.text && ['copy', 'Копировать текст', () => VG.copy(message.text)],
-      own && ['edit', 'Изменить', () => VG.composer.edit(message)],
+      ['send', 'Переслать', () => VG.dialogs.forward(message)],
+      canPin(store.channel()) && (store.channel().pinnedMessage?.id === message.id
+        ? ['star', 'Открепить', () => pin(message.channelId, null)]
+        : ['star', 'Закрепить', () => pin(message.channelId, message.id)]),
+      own && !message.sticker && !message.poll && !message.media && ['edit', 'Изменить', () => VG.composer.edit(message)],
+      message.file?.mime === 'image/gif' && ['plus', 'Сохранить GIF', () => VG.extras.saveGif(message.file.id)],
       store.canDeleteMessage(message) && ['trash', 'Удалить', () => remove(message), true],
+      !own && ['warn', 'Пожаловаться', () => VG.admin.report(message.userId, message), true],
     ]);
   }
 
@@ -308,10 +321,18 @@
       title: new Date(message.editedAt || message.createdAt).toLocaleString('ru-RU'),
       text: edited(message) + VG.time(message.createdAt),
     });
+    // Галочки у своих: одна — на сервере, две — прочитано. В «Избранном» читать некому.
+    const channel = store.channels.get(message.channelId);
+    if (own && channel && !store.isSaved(channel)) {
+      const read = message.id <= (channel.peerReadId || 0);
+      meta.append(el('span', { class: 'ticks' + (read ? ' seen' : ''), text: read ? '✓✓' : '✓', title: read ? 'Прочитано' : 'Отправлено' }));
+    }
+    if (message.expiresAt) meta.prepend(el('span', { title: `Исчезнет ${VG.when(message.expiresAt)}`, text: '⏱ ' }));
     // Время стоит в конце последней строки текста; под вложением — отдельной строкой.
-    const inline = Boolean(message.text) && !message.file && !message.reactions?.length;
+    const inline = Boolean(message.text) && !message.file && !message.reactions?.length && !message.poll && !message.preview;
+    const bare = Boolean(message.sticker) || message.media === 'circle';
     return el('article', {
-      class: 'msg' + (first ? ' first' : '') + (tail ? ' tail' : '') + (own ? ' own' : ''),
+      class: 'msg' + (first ? ' first' : '') + (tail ? ' tail' : '') + (own ? ' own' : '') + (bare ? ' bare' : ''),
       dataset: { mid: message.id },
       oncontextmenu: (e) => contextMenu(e, message),
     },
@@ -320,9 +341,14 @@
       : null),
     el('div', { class: 'bubble' },
       name,
+      message.forwardedFrom ? el('div', { class: 'forwarded', text: `Переслано от ${store.user(message.forwardedFrom).displayName}` }) : null,
       message.replyTo ? quote(message.replyTo, message.channelId) : null,
-      message.text ? el('div', { class: 'msg-text' }, VG.linkify(message.text), inline ? meta : null) : null,
-      message.file ? attachment(message.file) : null,
+      message.text ? el('div', { class: 'msg-text' }, VG.format(message.text), inline ? meta : null) : null,
+      message.preview ? VG.extras.linkCard(message.preview) : null,
+      message.sticker ? VG.extras.sticker(message.sticker) : null,
+      message.poll ? VG.extras.pollCard(message) : null,
+      message.file ? (message.media === 'voice' ? VG.extras.voicePlayer(message)
+        : message.media === 'circle' ? VG.extras.circlePlayer(message) : attachment(message.file)) : null,
       inline ? null : el('div', { class: 'msg-foot' }, reactions(message), meta),
       actions(message)));
   }
@@ -434,7 +460,7 @@
         const author = store.user(message.userId);
         items.push({
           key: 'm' + message.id,
-          sig: JSON.stringify([message.text, message.editedAt, message.reactions, message.replyTo, message.file?.id, shape,
+          sig: JSON.stringify([message.poll, message.userId === store.me.id && message.id <= (channel.peerReadId || 0), message.text, message.editedAt, message.reactions, message.replyTo, message.file?.id, shape,
             author.displayName, author.color, author.avatarFileId, store.canDeleteMessage(message), net.endpoint?.url,
             message.replyTo ? store.user(message.replyTo.userId).displayName : '']),
           make: () => {
@@ -475,7 +501,8 @@
   function subtitle(channel) {
     if (channel.kind === 'dm') {
       if (store.isSaved(channel)) return '';
-      return store.dmPeer(channel).online ? 'в сети' : 'не в сети';
+      const peer = store.dmPeer(channel);
+      return peer.status ? `${VG.seen(peer)} · ${peer.status}` : VG.seen(peer);
     }
     if (channel.kind === 'channel') return `подписчиков: ${channel.count}`;
     const online = channel.members.filter((id) => store.user(id).online).length;
@@ -489,6 +516,7 @@
     title.textContent = '';
     actionsBox.textContent = '';
     title.closest('.chat-head').hidden = !channel;
+    renderPinned(channel);
     if (!channel) return;
     const saved = store.isSaved(channel);
     const face = VG.chatFace(channel, 40);
@@ -507,9 +535,24 @@
     const joined = channel.kind !== 'dm' && channel.createdBy !== store.me.id;
     actionsBox.append(iconButton('more', 'Ещё', (e) => VG.sidebar.menu(e.currentTarget, [
       ['users', 'Информация', () => VG.app.togglePanel('members')],
+      ...VG.sidebar.prefEntries(channel),
+      channel.kind !== 'dm' && store.canManage(channel) && ['users', 'Пригласить', () => VG.extras.invite(channel)],
+      store.owns(channel) && ['server', channel.private ? 'Сделать открытой' : 'Сделать закрытой', () => net.request('set_private', { channelId: channel.id, value: !channel.private }).catch((e) => VG.toast(e.message, 'error'))],
       joined && ['exit', room ? 'Отписаться' : 'Выйти из группы', () => VG.dialogs.leaveChat(channel), true],
-      store.canManage(channel) && ['trash', room ? 'Удалить канал' : 'Удалить группу', () => VG.dialogs.deleteChannel(channel), true],
+      store.owns(channel) && ['trash', room ? 'Удалить канал' : 'Удалить группу', () => VG.dialogs.deleteChannel(channel), true],
     ])));
+  }
+
+  function renderPinned(channel) {
+    const bar = $('pinbar');
+    const message = channel?.pinnedMessage;
+    bar.hidden = !message;
+    bar.textContent = '';
+    if (!message) return;
+    bar.append(el('button', { type: 'button', class: 'pin-text', onclick: () => jumpTo(channel.id, message.id) },
+      el('b', { text: 'Закреплённое сообщение' }),
+      el('span', { text: message.text ? VG.plain(message.text) : message.fileName || 'Вложение' })),
+    canPin(channel) ? iconButton('close', 'Открепить', () => pin(channel.id, null), 'small') : null);
   }
 
   function renderTyping() {

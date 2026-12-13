@@ -9,16 +9,16 @@
   const notified = new Set();
   let ringTimer = null;
   let ringContext = null;
-  let expanded = null; // чей экран развёрнут на всё окно
+  let expanded = null; // какая картинка развёрнута на всё окно: "номер:вид"
 
   /* ---------- просмотр чужого экрана ---------- */
 
   // Разворачиваем внутри окна: полный экран самого кадра на части видеокарт менял цвета и оставлял следы курсора.
-  function setExpanded(userId) {
-    expanded = userId;
-    if (userId === null && document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  function setExpanded(key) {
+    expanded = key;
+    if (key === null && document.fullscreenElement) document.exitFullscreen().catch(() => {});
     for (const box of document.querySelectorAll('.video-box')) {
-      box.classList.toggle('expanded', Number(box.dataset.user) === userId);
+      box.classList.toggle('expanded', box.dataset.video === key);
     }
   }
 
@@ -28,14 +28,14 @@
     return true;
   };
 
-  function videoBox(userId, video) {
-    const open = expanded === userId;
-    const box = el('div', { class: 'video-box' + (open ? ' expanded' : ''), dataset: { user: userId } });
+  function videoBox(key, video, mirrored) {
+    const open = expanded === key;
+    const box = el('div', { class: 'video-box' + (open ? ' expanded' : '') + (mirrored ? ' mirrored' : ''), dataset: { video: key } });
     // В полный экран уходит вся рамка вместе с кнопками, а не один кадр.
     const full = () => (document.fullscreenElement ? document.exitFullscreen() : box.requestFullscreen()).catch(() => {});
-    box.addEventListener('click', () => setExpanded(expanded === userId ? null : userId));
+    box.addEventListener('click', () => setExpanded(expanded === key ? null : key));
     box.append(video, el('div', { class: 'video-tools', onclick: (e) => e.stopPropagation() },
-      iconButton('expand', 'Во весь экран', () => { setExpanded(userId); full(); }),
+      iconButton('expand', 'Во весь экран', () => { setExpanded(key); full(); }),
       iconButton('shrink', 'Свернуть (Esc)', () => setExpanded(null), 'shrink')));
     return box;
   }
@@ -45,16 +45,21 @@
     const screen = iconButton(voice.screen ? 'screenOff' : 'screen', voice.screen ? 'Остановить демонстрацию' : 'Показать экран',
       () => voice.toggleScreen(), 'ctl' + (voice.screen ? ' on' : ''));
     screen.disabled = !joined;
+    const camera = iconButton('camera', voice.camera ? 'Выключить камеру' : 'Включить камеру',
+      () => voice.toggleCamera(), 'ctl' + (voice.camera ? ' on' : ''));
+    camera.disabled = !joined || !VG.net.camera;
+    if (joined && !VG.net.camera) camera.title = 'Сервер ещё не обновлён — камера не заработает';
     return el('div', { class: 'controls' },
       iconButton(voice.muted ? 'micOff' : 'mic', voice.muted ? 'Включить микрофон' : 'Выключить микрофон',
         () => voice.toggleMute(), 'ctl' + (voice.muted ? ' off' : '')),
       iconButton(voice.deafened ? 'deaf' : 'headphones', voice.deafened ? 'Включить звук' : 'Оглушить (выключить звук и микрофон)',
         () => voice.toggleDeafen(), 'ctl' + (voice.deafened ? ' off' : '')),
+      camera,
       screen,
       iconButton('hangup', 'Отключиться', () => voice.leave(), 'ctl hang'));
   }
 
-  const controlSig = () => [voice.state, voice.muted, voice.deafened, Boolean(voice.screen)];
+  const controlSig = () => [voice.state, voice.muted, voice.deafened, Boolean(voice.screen), Boolean(voice.camera), VG.net.camera];
 
   function renderCallbar() {
     const bar = $('callbar');
@@ -68,7 +73,8 @@
     const label = voice.state === 'joining' ? 'Подключаю голос…'
       : voice.state === 'waiting' ? 'Жду связи с сервером…'
         : problem ? 'Не все вас слышат'
-          : channel.kind === 'dm' ? 'Идёт звонок' : 'Голос подключён';
+          : voice.holding() && !voice.muted ? (voice.talking ? 'Вас слышно' : `Зажмите ${voice.keyLabel()}, чтобы говорить`)
+            : channel.kind === 'dm' ? 'Идёт звонок' : 'Голос подключён';
     reconcile(bar, [{
       key: 'bar',
       sig: JSON.stringify([channel.id, store.title(channel), label, problem, ...controlSig()]),
@@ -82,20 +88,23 @@
 
   function tile(participant, mine) {
     const user = store.user(participant.userId);
-    const video = mine && participant.screen ? voice.videoFor(user.id) : null;
+    const video = mine && participant.screen ? voice.videoFor(user.id, 'screen') : null;
+    const face = mine && participant.camera ? voice.videoFor(user.id, 'camera') : null;
     const problem = mine && voice.outdated().includes(user.id);
     return {
       key: 'p' + user.id,
       sig: JSON.stringify([user.displayName, user.color, user.avatarFileId, participant.muted, participant.deafened,
-        participant.screen, Boolean(video), video?.srcObject?.id, problem, VG.net.endpoint?.url]),
-      make: () => el('div', { class: 'tile' + (video ? ' has-video' : '') + (problem ? ' problem' : ''), dataset: { voiceUser: user.id } },
-        video ? videoBox(user.id, video) : avatar(user, { size: 64 }),
+        participant.screen, participant.camera, Boolean(video), video?.srcObject?.id, Boolean(face), face?.srcObject?.id, problem, VG.net.endpoint?.url]),
+      make: () => el('div', { class: 'tile' + (video || face ? ' has-video' : '') + (problem ? ' problem' : ''), dataset: { voiceUser: user.id } },
+        face ? videoBox(`${user.id}:camera`, face, user.id === store.me.id) : null,
+        video ? videoBox(`${user.id}:screen`, video) : null,
+        face || video ? null : avatar(user, { size: 64 }),
         el('div', { class: 'tile-name' },
           el('span', { text: user.displayName }),
           participant.muted ? icon('micOff', 14) : null,
           participant.deafened ? icon('deaf', 14) : null,
           participant.screen && !video ? el('span', { class: 'live-tag', text: 'экран' }) : null)),
-      update: () => { if (video?.paused) video.play().catch(() => {}); },
+      update: () => { for (const node of [video, face]) if (node?.paused) node.play().catch(() => {}); },
     };
   }
 
@@ -126,8 +135,9 @@
       });
     }
 
-    const sharing = mine && participants.some((p) => p.screen);
-    if (expanded !== null && !(mine && participants.some((p) => p.userId === expanded && p.screen))) setExpanded(null);
+    const sharing = mine && participants.some((p) => p.screen || p.camera);
+    if (expanded !== null && !(mine && participants.some((p) => (p.screen && expanded === `${p.userId}:screen`)
+      || (p.camera && expanded === `${p.userId}:camera`)))) setExpanded(null);
     stage.classList.toggle('sharing', sharing);
 
     if (participants.length) {

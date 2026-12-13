@@ -1,6 +1,6 @@
 'use strict';
 
-const { check, isId, cleanName, checkUsername } = require('../util');
+const { check, isId, cleanName, checkUsername, randomHex } = require('../util');
 
 const MAX_OWN_CHATS = 20;
 const MAX_CHATS = 500;
@@ -26,8 +26,14 @@ function channelHandlers({ db, model, hub, files, voice }) {
   const addMember = (channelId, userId) =>
     db.run('INSERT OR IGNORE INTO channel_members (channel_id, user_id) VALUES (?, ?)', channelId, userId);
 
+  function enter(row, userId) {
+    addMember(row.id, userId);
+    announce(row, model.memberIds(row.id));
+    return { channel: model.publicChannel(row, userId), voice: voice.snapshot(userId) };
+  }
+
   return {
-    create_chat(conn, { type, name }) {
+    create_chat(conn, { type, name, private: closed }) {
       check(TYPES.has(type), 'Выберите, что создать: группу или канал');
       const title = cleanName(name, 48, 'Название: от 1 до 48 символов');
       const own = db.get('SELECT COUNT(*) AS n FROM channels WHERE type IS NOT NULL AND created_by = ?', conn.userId).n;
@@ -36,8 +42,8 @@ function channelHandlers({ db, model, hub, files, voice }) {
         'На сервере слишком много групп и каналов');
       const id = db.tx(() => {
         const channelId = Number(db.run(
-          "INSERT INTO channels (name, kind, type, created_by, created_at) VALUES (?, 'text', ?, ?, ?)",
-          title, type, conn.userId, Date.now(),
+          "INSERT INTO channels (name, kind, type, created_by, created_at, private) VALUES (?, 'text', ?, ?, ?, ?)",
+          title, type, conn.userId, Date.now(), closed === true ? 1 : 0,
         ).lastInsertRowid);
         addMember(channelId, conn.userId);
         return channelId;
@@ -51,7 +57,7 @@ function channelHandlers({ db, model, hub, files, voice }) {
       const rows = db.all(
         `SELECT c.id, c.name, c.type, c.created_by, COUNT(m.user_id) AS count, MAX(m.user_id = ?) AS joined
          FROM channels c JOIN channel_members m ON m.channel_id = c.id
-         WHERE c.type IS NOT NULL GROUP BY c.id ORDER BY count DESC, c.id`,
+         WHERE c.type IS NOT NULL GROUP BY c.id HAVING c.private = 0 OR joined = 1 ORDER BY count DESC, c.id`,
         conn.userId,
       );
       return {
@@ -64,9 +70,42 @@ function channelHandlers({ db, model, hub, files, voice }) {
 
     join_chat(conn, { channelId }) {
       const row = requireChat(channelId);
-      addMember(row.id, conn.userId);
+      // закрытый чат для посторонних неотличим от несуществующего
+      check(row.private !== 1 || model.isMember(row.id, conn.userId), 'Группа или канал не найдены', 404);
+      return enter(row, conn.userId);
+    },
+
+    join_invite(conn, { code }) {
+      const row = typeof code === 'string' && /^[0-9a-f]{16}$/.test(code)
+        ? db.get('SELECT * FROM channels WHERE invite_code = ?', code) : undefined;
+      check(row && row.type, 'Приглашение недействительно', 404);
+      return enter(row, conn.userId);
+    },
+
+    chat_invite(conn, { channelId, reset }) {
+      const row = requireChat(channelId);
+      check(model.canManage(row, conn.userId), 'Приглашать по ссылке могут только администраторы', 403);
+      let code = row.invite_code;
+      if (!code || reset === true) {
+        code = randomHex(8);
+        db.run('UPDATE channels SET invite_code = ? WHERE id = ?', code, row.id);
+      }
+      return { code };
+    },
+
+    set_private(conn, { channelId, value }) {
+      const row = requireChat(channelId);
+      check(row.created_by === conn.userId || isHost(conn.userId), 'Это может только создатель', 403);
+      db.run('UPDATE channels SET private = ? WHERE id = ?', value === true ? 1 : 0, row.id);
+      announce(model.channelRow(row.id), model.memberIds(row.id));
+    },
+
+    set_chat_admin(conn, { channelId, userId, value }) {
+      const row = requireChat(channelId);
+      check(row.created_by === conn.userId || isHost(conn.userId), 'Назначать администраторов может только создатель', 403);
+      check(isId(userId) && model.isMember(row.id, userId), 'Этого человека нет в чате', 404);
+      db.run('UPDATE channel_members SET admin = ? WHERE channel_id = ? AND user_id = ?', value === true ? 1 : 0, row.id, userId);
       announce(row, model.memberIds(row.id));
-      return { channel: model.publicChannel(row, conn.userId), voice: voice.snapshot(conn.userId) };
     },
 
     leave_chat(conn, { channelId }) {
@@ -114,7 +153,39 @@ function channelHandlers({ db, model, hub, files, voice }) {
       return { channel: model.publicChannel(row, conn.userId) };
     },
 
-    set_profile(conn, { displayName, avatarFileId, color, username }) {
+    pin(conn, { channelId, messageId }) {
+      const row = model.requireChannel(conn.userId, channelId);
+      check(row.kind === 'dm' || model.canManage(row, conn.userId), 'Закреплять могут только администраторы', 403);
+      let pinned = null;
+      if (messageId !== null) {
+        const message = isId(messageId) ? model.messageRow(messageId) : undefined;
+        check(message && message.channel_id === row.id, 'Сообщение не найдено', 404);
+        pinned = message.id;
+      }
+      db.run('UPDATE channels SET pinned_id = ? WHERE id = ?', pinned, row.id);
+      announce(model.channelRow(row.id), model.memberIds(row.id));
+    },
+
+    // Отключение уведомлений, закреп чата и своя папка — личные настройки, другим их не видно.
+    set_prefs(conn, { channelId, muted, pinned, folder }) {
+      const row = model.requireChannel(conn.userId, channelId);
+      const now = db.get('SELECT * FROM chat_prefs WHERE user_id = ? AND channel_id = ?', conn.userId, row.id);
+      const name = folder === undefined ? now?.folder ?? ''
+        : folder === '' ? '' : cleanName(folder, 20, 'Название папки: до 20 символов');
+      const flag = (value, old) => (value === undefined ? old ?? 0 : value === true ? 1 : 0);
+      const next = { muted: flag(muted, now?.muted), pinned: flag(pinned, now?.pinned), folder: name };
+      db.run(`INSERT INTO chat_prefs (user_id, channel_id, muted, pinned, folder) VALUES (?, ?, ?, ?, ?)
+              ON CONFLICT (user_id, channel_id) DO UPDATE SET muted = excluded.muted, pinned = excluded.pinned, folder = excluded.folder`,
+        conn.userId, row.id, next.muted, next.pinned, next.folder);
+      hub.sendUser(conn.userId, {
+        t: 'prefs', channelId: row.id, muted: next.muted === 1, pinned: next.pinned === 1, folder: next.folder,
+      });
+    },
+
+    set_profile(conn, { displayName, avatarFileId, color, username, status }) {
+      check(status === undefined || (typeof status === 'string' && status.length <= 200), 'Статус: до 70 символов');
+      const about = status === undefined ? undefined : status.replace(/\s+/g, ' ').trim() === ''
+        ? '' : cleanName(status, 70, 'Статус: до 70 символов');
       const user = model.userRow(conn.userId);
       const handle = username === undefined ? user.username : checkUsername(username);
       const taken = db.get('SELECT 1 AS x FROM users WHERE username_lower = ? AND id != ?', handle.toLowerCase(), user.id);
@@ -128,8 +199,8 @@ function channelHandlers({ db, model, hub, files, voice }) {
         avatar = avatarFileId;
       }
       check(color === undefined || (typeof color === 'string' && /^#[0-9a-fA-F]{6}$/.test(color)), 'Неверный цвет');
-      db.run('UPDATE users SET display_name = ?, avatar_file_id = ?, color = ?, username = ?, username_lower = ? WHERE id = ?',
-        name, avatar, color ?? user.color, handle, handle.toLowerCase(), user.id);
+      db.run('UPDATE users SET display_name = ?, avatar_file_id = ?, color = ?, username = ?, username_lower = ?, status = ? WHERE id = ?',
+        name, avatar, color ?? user.color, handle, handle.toLowerCase(), about ?? user.status, user.id);
       if (user.avatar_file_id !== avatar) files.removeUnused([user.avatar_file_id]);
       const result = model.publicUser(model.userRow(user.id));
       hub.broadcast({ t: 'user', user: result });

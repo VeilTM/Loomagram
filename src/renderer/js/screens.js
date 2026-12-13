@@ -8,7 +8,7 @@
   const SCREENS = ['auth', 'boot'];
   const RETRY_MS = 3000;
 
-  let build = null; // {mode: 'host'|'join', invite} — из сборки приложения
+  let build = null; // {mode: 'host'|'join', invite, admin} — из сборки приложения
   let session = storage.get('session', null); // {mode, invite, token}
   let pendingEndpoint = null; // куда отправлять вход/регистрацию
   let step = 'email';
@@ -256,7 +256,7 @@
     else find();
   }
 
-  VG.screens = {
+  VG.screens = { isAdminApp: () => Boolean(build?.admin),
     init, begin, show, current, onStatus, logout, expired, stopServer,
     mode: () => build?.mode,
   };
