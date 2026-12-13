@@ -8,6 +8,8 @@ const ASK_TIMEOUT = 3 * 60 * 1000;
 const MAX_TRIES = 3;
 const SIGNATURE = '\n\n— автоматический ответ';
 const ACTIONS = ['dismiss', 'delete_message', 'ban'];
+// Только по этой просьбе обращение уходит человеку.
+const OPERATOR = /дай(те)?\s+(мне\s+)?оператора/i;
 // Чтобы человек не сидел в тишине. Обращение с этим последним сообщением всё ещё считается ждущим.
 const HANDOFF = `Передал ваш вопрос человеку, он ответит здесь позже.${SIGNATURE}`;
 
@@ -17,7 +19,7 @@ const RULES = `Ты модератор мессенджера. Тебе дают
 
 const REPORT = `Реши жалобу. dismiss — нарушения нет или оно не доказано; delete_message — разовое нарушение в сообщении; ban — тяжёлое или повторное нарушение (угрозы, травля, спам, запрещённый контент). reason — одно предложение, почему.`;
 
-const SUPPORT = `Ответь человеку от имени поддержки: коротко и по делу, в reply. Ничего не выдумывай и не обещай того, чего не можешь сделать. На приветствия, благодарности, проверочные и непонятные сообщения отвечай сам и спроси, чем помочь. Только если речь о деньгах, снятии бана, доступе к аккаунту, жалобе на команду или о том, чего ты не знаешь о программе, поставь needsHuman: true, а reply оставь пустым.
+const SUPPORT = `Ответь человеку от имени поддержки: коротко и по делу, в reply. reply не бывает пустым. Ничего не выдумывай и не обещай того, чего не можешь сделать. На приветствия и непонятные сообщения спроси, чем помочь. Деньги, снятие бана и доступ к аккаунту ты решить не можешь, и если не знаешь ответа — честно скажи об этом и подскажи: чтобы позвать человека, нужно написать «дай мне оператора».
 Что ты знаешь о программе: вход по коду из письма; есть группы, каналы, личные чаты, звонки и демонстрация экрана; если не подключается или не слышно — обновить и перезапустить программу, проверить микрофон в настройках Windows, выключить VPN.`;
 
 const schema = (properties) => ({
@@ -29,7 +31,7 @@ const schema = (properties) => ({
   },
 });
 const REPORT_FORM = schema({ action: { type: 'string', enum: ACTIONS }, reason: { type: 'string' } });
-const SUPPORT_FORM = schema({ needsHuman: { type: 'boolean' }, reply: { type: 'string' } });
+const SUPPORT_FORM = schema({ reply: { type: 'string' } });
 
 function createAssistant(ctx, url) {
   const { db, model } = ctx;
@@ -103,20 +105,29 @@ function createAssistant(ctx, url) {
   const lastSupport = (userId) =>
     db.get('SELECT id, from_id FROM support_messages WHERE user_id = ? ORDER BY id DESC LIMIT 1', userId);
 
+  const operatorKey = (userId) => `operator:${userId}`;
+
+  /** true — обращение у человека, нейронка в него не лезет, пока его не закроют. */
+  function withOperator(userId, owner) {
+    if (db.get('SELECT 1 FROM settings WHERE name = ?', operatorKey(userId))) return true;
+    const asked = db.all(`SELECT text FROM support_messages WHERE user_id = ? AND id >
+      COALESCE((SELECT MAX(id) FROM support_messages WHERE user_id = ? AND from_id <> user_id), 0)`, userId, userId)
+      .some((m) => OPERATOR.test(m.text));
+    if (!asked) return false;
+    db.run("INSERT INTO settings (name, value) VALUES (?, '1')", operatorKey(userId));
+    ctx.saveSupport(userId, owner.id, HANDOFF);
+    return true;
+  }
+
   async function answerTicket(userId, lastId, owner) {
+    if (withOperator(userId, owner)) return;
     const thread = db.all('SELECT * FROM (SELECT * FROM support_messages WHERE user_id = ? ORDER BY id DESC LIMIT 12) ORDER BY id', userId)
       .map((m) => ({ from: m.from_id === m.user_id ? 'user' : 'support', text: m.text }));
     const decision = await ask(SUPPORT, SUPPORT_FORM, { user: username(userId), thread });
     const text = String(decision.reply ?? '').trim().slice(0, 1800);
+    if (!text) throw new Error('Нейронка ответила не по форме');
     if (stop.signal.aborted || !enabled() || lastSupport(userId).id !== lastId) return;
-    if (decision.needsHuman !== true && text) {
-      ctx.saveSupport(userId, owner.id, text + SIGNATURE);
-      return;
-    }
-    skipped.add(`ticket:${lastId}`);
-    // уже предупредили и с тех пор человек из команды не отвечал — не повторяемся
-    const answered = db.get('SELECT text FROM support_messages WHERE user_id = ? AND from_id <> user_id ORDER BY id DESC LIMIT 1', userId);
-    if (answered?.text !== HANDOFF) ctx.saveSupport(userId, owner.id, HANDOFF);
+    ctx.saveSupport(userId, owner.id, text + SIGNATURE);
   }
 
   /** Всё, что ждёт решения. Дела команды сервера всегда разбирает человек. */

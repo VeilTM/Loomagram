@@ -1144,25 +1144,34 @@ test('нейронка не трогает команду сервера и вы
   assert.equal(llm.asked.some((r) => r.messages.at(-1).content.includes('"target":"owner"')), false);
 });
 
-test('нейронка отвечает в поддержку, а сложное оставляет человеку', async (t) => {
-  const { owner, bob, carl } = await moderated(t, (subject) => (subject.thread.at(-1).text.includes('деньги')
-    ? { needsHuman: true, reply: '' } : { needsHuman: false, reply: 'Перезапустите программу.' }));
-  await bob.ok('support_send', { text: 'нет звука' });
-  const answer = await bob.next((m) => m.t === 'support' && m.message.staff, 'ответ');
-  assert.equal(answer.message.text, 'Перезапустите программу.\n\n— автоматический ответ');
-
+test('нейронка отвечает на всё, пока человек не попросил оператора', async (t) => {
+  const { llm, owner, bob, carl } = await moderated(t, () => ({ reply: 'Перезапустите программу.' }));
+  const reply = () => carl.next((m) => m.t === 'support' && m.message.staff, 'ответ').then((m) => m.message.text);
   const waiting = async () => (await owner.ok('admin_overview')).tickets.find((x) => x.userId === carl.id).waiting;
-  await carl.ok('support_send', { text: 'верните деньги' });
-  const handoff = await carl.next((m) => m.t === 'support' && m.message.staff, 'предупреждение');
-  assert.equal(handoff.message.text, 'Передал ваш вопрос человеку, он ответит здесь позже.\n\n— автоматический ответ');
-  assert.equal(await waiting(), true, 'обращение всё ещё ждёт человека');
+  const quiet = () => new Promise((resolve) => setTimeout(resolve, 300));
+  const auto = 'Перезапустите программу.\n\n— автоматический ответ';
 
-  // на следующий такой же вопрос то же самое не повторяется
-  await carl.ok('support_send', { text: 'где мои деньги' });
-  await new Promise((resolve) => setTimeout(resolve, 300));
-  const { messages } = await carl.ok('support_history', {});
-  assert.equal(messages.filter((m) => m.staff).length, 1);
+  await carl.ok('support_send', { text: 'верните деньги, позовите человека' });
+  assert.equal(await reply(), auto, 'без точной просьбы отвечает нейронка');
+
+  const before = llm.asked.length;
+  await carl.ok('support_send', { text: 'ДАЙ МНЕ ОПЕРАТОРА!' });
+  assert.equal(await reply(), 'Передал ваш вопрос человеку, он ответит здесь позже.\n\n— автоматический ответ');
   assert.equal(await waiting(), true);
+
+  await carl.ok('support_send', { text: 'ау' });
+  await quiet();
+  await owner.ok('admin_reply', { userId: carl.id, text: 'я тут' });
+  assert.equal(await reply(), 'я тут');
+  await carl.ok('support_send', { text: 'всё ещё не работает' });
+  await quiet();
+  assert.equal(llm.asked.length, before, 'пока обращение у оператора, нейронка молчит');
+  assert.equal(await waiting(), true);
+
+  await owner.ok('admin_close', { userId: carl.id });
+  await carl.ok('support_send', { text: 'нет звука' });
+  assert.equal(await reply(), auto, 'после закрытия отвечает снова');
+  assert.ok(bob);
 });
 
 test('выключенная нейронка ничего не решает; выключает только владелец', async (t) => {

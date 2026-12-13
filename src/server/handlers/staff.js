@@ -179,7 +179,9 @@ function staffHandlers(ctx) {
 
     admin_close(conn, { userId }) {
       requireStaff(conn);
-      db.run("UPDATE support_tickets SET status = 'closed' WHERE user_id = ?", requireUser(userId).id);
+      const { id } = requireUser(userId);
+      db.run("UPDATE support_tickets SET status = 'closed' WHERE user_id = ?", id);
+      db.run('DELETE FROM settings WHERE name = ?', `operator:${id}`); // снова отвечает нейронка
       changed();
     },
 
