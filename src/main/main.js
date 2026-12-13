@@ -6,7 +6,7 @@ const {
   app, BrowserWindow, Menu, Tray, clipboard, desktopCapturer, dialog, ipcMain, nativeImage, safeStorage, session, shell,
 } = require('electron');
 const { createHost } = require('./host');
-const { createMailer } = require('./mailer');
+const { createMailer, SCRIPT: MAIL_SCRIPT } = require('./mailer');
 const { resolveInvite } = require('./resolve');
 const { fetchPreview } = require('./preview');
 const { createPtt } = require('./ptt');
@@ -188,7 +188,7 @@ function registerIpc() {
   handle('host:status', () => host.status());
   // Почта для писем с кодом — только у сервера; пароль наружу не отдаётся.
   const onlyHost = () => { if (!isHost) throw new Error('Почта настраивается на компьютере сервера'); };
-  handle('mail:status', () => { onlyHost(); return mailer.status(); });
+  handle('mail:status', () => { onlyHost(); return { ...mailer.status(), code: MAIL_SCRIPT }; });
   handle('mail:save', (settings) => { onlyHost(); return mailer.save(settings); });
   handle('backup:run', async () => {
     onlyHost();

@@ -176,3 +176,6 @@ input[type="color"]::-webkit-color-swatch { border: 2px solid var(--side); borde
 .handle { position: relative; display: block; }
 .handle b { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
 .handle input { width: 100%; padding-left: 30px; }
+
+.steps { margin: 0; padding-left: 18px; }
+.modal-body > * { flex: none; }

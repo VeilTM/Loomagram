@@ -208,15 +208,18 @@
   function mailSetup(onSaved) {
     const user = el('input', { type: 'email', maxlength: '254', spellcheck: 'false', placeholder: 'name@gmail.com' });
     const pass = el('input', { type: 'password', maxlength: '64', autocomplete: 'off', placeholder: 'xxxx xxxx xxxx xxxx' });
+    const link = el('input', { type: 'text', maxlength: '300', spellcheck: 'false', placeholder: 'https://script.google.com/macros/s/…/exec' });
     const error = el('p', { class: 'form-error', role: 'alert' });
     const saveButton = button('Проверить и сохранить', 'btn-primary', submit);
+    let code = '';
+    const copy = button('Скопировать код скрипта', '', () => navigator.clipboard.writeText(code).then(() => VG.toast('Код скопирован')));
 
     async function submit() {
       error.textContent = '';
       saveButton.disabled = true;
       saveButton.textContent = 'Проверяю…';
       try {
-        await window.vibegram.saveMail({ user: user.value, pass: pass.value });
+        await window.vibegram.saveMail({ user: user.value, pass: pass.value, script: link.value });
         dialog.close();
         VG.toast('Почта настроена');
         onSaved?.();
@@ -227,7 +230,7 @@
       }
     }
 
-    pass.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
+    for (const input of [pass, link]) input.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
     const dialog = modal({
       title: 'Почта для кодов',
       body: [
@@ -236,13 +239,25 @@
           el('a', { href: 'https://myaccount.google.com/apppasswords', target: '_blank', rel: 'noopener noreferrer', text: 'странице паролей приложений Google' }), '.'),
         el('label', { class: 'field' }, 'Адрес Gmail', user),
         el('label', { class: 'field' }, 'Пароль приложения', pass),
+        el('h3', { text: 'Если провайдер не пропускает почту' }),
+        el('p', { class: 'hint', text: 'Поля выше тогда не нужны: письма отправит скрипт в вашем Google-аккаунте.' }),
+        el('ol', { class: 'hint steps' },
+          el('li', {}, 'Откройте ', el('a', { href: 'https://script.google.com/home/projects/create', target: '_blank', rel: 'noopener noreferrer', text: 'новый проект Apps Script' }), '.'),
+          el('li', { text: 'Замените весь код скопированным и сохраните.' }),
+          el('li', { text: '«Начать развёртывание» → «Новое развёртывание» → тип «Веб-приложение».' }),
+          el('li', { text: 'Запуск от имени: «Я». Доступ: «Все». Разрешите отправку писем.' }),
+          el('li', { text: 'Скопируйте ссылку веб-приложения и вставьте сюда.' })),
+        copy,
+        el('label', { class: 'field' }, 'Ссылка скрипта Google', link),
         error,
       ],
       actions: [saveButton],
     });
     window.vibegram.getMail().then((mail) => {
       user.value = user.value || mail.user;
-      if (mail.configured) pass.placeholder = 'Пароль сохранён. Введите новый, чтобы заменить';
+      code = mail.code;
+      if (mail.viaScript) link.placeholder = 'Ссылка сохранена. Вставьте новую, чтобы заменить';
+      else if (mail.configured) pass.placeholder = 'Пароль сохранён. Введите новый, чтобы заменить';
     }).catch(() => {});
   }
 
