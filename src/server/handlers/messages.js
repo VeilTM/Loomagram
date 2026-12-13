@@ -13,6 +13,30 @@ function textOf(value) {
   check(text.length <= MAX_TEXT, 'Сообщение слишком длинное (максимум 4000 символов)');
   return text;
 }
+const ENVELOPE = /^e2e1\.[A-Za-z0-9_-]{16,48000}$/;
+
+// Конверт сквозного шифрования: только в личке и вместо всего содержимого сразу.
+function sealedOf(request, channel) {
+  if (request.enc === undefined || request.enc === null) return null;
+  check(channel.kind === 'dm', 'Шифруются только личные чаты');
+  check(typeof request.enc === 'string' && ENVELOPE.test(request.enc), 'Неверное зашифрованное сообщение');
+  check(!request.text && !request.sticker && !request.media && !request.preview, 'Лишние открытые данные');
+  return request.enc;
+}
+
+// От опроса серверу нужно только число вариантов: по нему считаются голоса.
+function sealedExtra(request) {
+  const extra = { e2e: 1 };
+  if (request.poll) {
+    const { n, multi } = request.poll;
+    check(Number.isSafeInteger(n) && n >= 2 && n <= 10, 'В опросе от 2 до 10 вариантов');
+    extra.poll = { question: '', options: Array(n).fill(''), multi: multi === true };
+  }
+  return extra;
+}
+
+const sealedRow = (message) => Boolean(message.extra && JSON.parse(message.extra).e2e);
+
 const MAX_SCHEDULED = 30;
 const MAX_AHEAD = 365 * 24 * 60 * 60 * 1000;
 
@@ -24,16 +48,16 @@ function messageHandlers(ctx) {
   const updated = (channel, messageId) =>
     toChannel(channel, { t: 'message_updated', message: model.publicMessage(model.messageRow(messageId)) });
 
-  function post(channel, userId, body, { fileId, reply, extra, ttl }, nonce) {
+  function post(channel, userId, body, { fileId, reply, extra, ttl, forwardedFrom }, nonce) {
     const now = Date.now();
     const json = Object.keys(extra).length ? JSON.stringify(extra) : null;
     // вопрос опроса тоже находится поиском
-    const searchable = `${body} ${extra.poll?.question ?? ''}`.trim().toLowerCase();
+    const searchable = extra.e2e ? '' : `${body} ${extra.poll?.question ?? ''}`.trim().toLowerCase();
     revive(channel);
     const { lastInsertRowid } = db.run(
-      `INSERT INTO messages (channel_id, user_id, text, text_lower, created_at, file_id, reply_to, extra, expires_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      channel.id, userId, body, searchable, now, fileId, reply, json, ttl ? now + ttl * 1000 : null,
+      `INSERT INTO messages (channel_id, user_id, text, text_lower, created_at, file_id, reply_to, extra, expires_at, forwarded_from)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      channel.id, userId, body, searchable, now, fileId, reply, json, ttl ? now + ttl * 1000 : null, forwardedFrom ?? null,
     );
     const message = model.publicMessage(model.messageRow(Number(lastInsertRowid)));
     const event = { t: 'message', message };
@@ -77,8 +101,10 @@ function messageHandlers(ctx) {
     scheduled(conn, { channelId }) {
       const channel = model.requireChannel(conn.userId, channelId);
       return {
-        items: db.all('SELECT id, send_at, text FROM scheduled WHERE user_id = ? AND channel_id = ? ORDER BY send_at, id',
-          conn.userId, channel.id).map((r) => ({ id: r.id, sendAt: r.send_at, text: r.text })),
+        items: db.all('SELECT id, send_at, text, data FROM scheduled WHERE user_id = ? AND channel_id = ? ORDER BY send_at, id',
+          conn.userId, channel.id).map((r) => ({
+          id: r.id, sendAt: r.send_at, ...(JSON.parse(r.data).extra.e2e ? { text: '', enc: r.text } : { text: r.text }),
+        })),
       };
     },
 
@@ -116,13 +142,25 @@ function messageHandlers(ctx) {
     },
 
     send(conn, request) {
-      const { channelId, text, fileId, replyTo, nonce, sendAt, ttl } = request;
+      const { channelId, text, fileId, replyTo, nonce, sendAt, ttl, forwardOf } = request;
       const channel = model.requireChannel(conn.userId, channelId);
       check(canPost(channel, conn.userId), 'В этом канале пишет только создатель', 403);
       model.checkOpen(channel, conn.userId);
-      const body = textOf(text);
-      const file = fileId === undefined || fileId === null ? null : files.requireOwn(conn.userId, fileId);
-      const extra = extraOf(request, body, file);
+      const envelope = sealedOf(request, channel);
+      const body = envelope ?? textOf(text);
+      // Пересылка из личного чата идёт заново от пересылающего: сервер расшифровать оригинал не может.
+      let source = null;
+      if (forwardOf !== undefined && forwardOf !== null) {
+        source = model.requireMessage(conn.userId, forwardOf).message;
+        check(!source.expires_at, 'Исчезающее сообщение переслать нельзя');
+      }
+      let file = null;
+      if (fileId !== undefined && fileId !== null) {
+        file = source && source.file_id === fileId
+          ? db.get('SELECT * FROM files WHERE id = ?', fileId)
+          : files.requireOwn(conn.userId, fileId);
+      }
+      const extra = envelope ? sealedExtra(request) : extraOf(request, body, file);
       check(body || file || extra.sticker || extra.poll, 'Пустое сообщение');
       check(ttl === undefined || ttl === null || TTL.has(ttl), 'Неверный срок жизни сообщения');
       check(model.userRow(conn.userId).is_owner === 1 || flood.hit(conn.userId),
@@ -138,6 +176,7 @@ function messageHandlers(ctx) {
         (typeof nonce === 'string' && nonce.length <= 100), 'Неверный nonce');
 
       const data = { fileId: file ? file.id : null, reply, extra, ttl: ttl ?? null };
+      if (source) data.forwardedFrom = source.forwarded_from ?? source.user_id;
       if (sendAt !== undefined && sendAt !== null) {
         check(Number.isSafeInteger(sendAt) && sendAt > Date.now() && sendAt < Date.now() + MAX_AHEAD, 'Выберите время в будущем');
         check(db.get('SELECT COUNT(*) AS n FROM scheduled WHERE user_id = ?', conn.userId).n < MAX_SCHEDULED,
@@ -156,6 +195,7 @@ function messageHandlers(ctx) {
       model.checkOpen(channel, conn.userId);
       check(!message.expires_at, 'Исчезающее сообщение переслать нельзя');
       check(!message.extra || !JSON.parse(message.extra).poll, 'Опрос переслать нельзя');
+      check(!sealedRow(message), 'Обновите Vibegram, чтобы переслать это сообщение');
       check(model.userRow(conn.userId).is_owner === 1 || flood.hit(conn.userId),
         'Слишком часто. Подождите несколько секунд', 429);
       revive(channel);
@@ -170,15 +210,26 @@ function messageHandlers(ctx) {
       return { message: sent };
     },
 
-    edit(conn, { messageId, text }) {
+    edit(conn, request) {
+      const { messageId, text } = request;
       const { message, channel } = model.requireMessage(conn.userId, messageId);
       check(message.user_id === conn.userId, 'Можно изменять только свои сообщения', 403);
       model.checkOpen(channel, conn.userId);
-      const body = textOf(text);
+      const envelope = sealedOf(request, channel);
+      check(envelope || !sealedRow(message), 'Это сообщение зашифровано: измените его из обновлённой программы');
+      const body = envelope ?? textOf(text);
       check(body || message.file_id, 'Пустое сообщение');
       if (body === message.text) return;
-      db.run('UPDATE messages SET text = ?, text_lower = ?, edited_at = ? WHERE id = ?',
-        body, body.toLowerCase(), Date.now(), message.id);
+      const extra = message.extra ? JSON.parse(message.extra) : {};
+      if (envelope) {
+        extra.e2e = 1;
+        delete extra.preview; // всё, что было открытым, теперь внутри конверта
+        delete extra.sticker;
+        delete extra.media;
+        delete extra.duration;
+      }
+      db.run('UPDATE messages SET text = ?, text_lower = ?, edited_at = ?, extra = ? WHERE id = ?',
+        body, envelope ? '' : body.toLowerCase(), Date.now(), Object.keys(extra).length ? JSON.stringify(extra) : null, message.id);
       updated(channel, message.id);
     },
 

@@ -217,6 +217,17 @@ function channelHandlers({ db, model, hub, files, voice }) {
       });
     },
 
+    // Открытый ключ для сквозного шифрования. Сменить его можно только осознанно: старую переписку новый не откроет.
+    e2e_publish(conn, { key, replace }) {
+      check(typeof key === 'string' && /^[A-Za-z0-9_-]{43}$/.test(key), 'Неверный ключ шифрования');
+      const current = model.userRow(conn.userId).e2e_key;
+      if (current === key) return {};
+      check(!current || replace === true, 'Ключ уже есть: введите код восстановления', 409);
+      db.run('UPDATE users SET e2e_key = ? WHERE id = ?', key, conn.userId);
+      hub.broadcast({ t: 'user', user: model.publicUser(model.userRow(conn.userId)) });
+      return {};
+    },
+
     set_profile(conn, { displayName, avatarFileId, color, username, status }) {
       check(status === undefined || (typeof status === 'string' && status.length <= 200), 'Статус: до 70 символов');
       const about = status === undefined ? undefined : status.replace(/\s+/g, ' ').trim() === ''

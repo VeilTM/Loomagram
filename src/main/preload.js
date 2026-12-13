@@ -18,6 +18,8 @@ contextBridge.exposeInMainWorld('vibegram', {
     ipcRenderer.on('host:status-changed', (_event, status) => callback(status));
   },
   resolveInvite: (invite) => call('invite:resolve', invite),
+  loadKeys: () => call('e2e:load'),
+  saveKeys: (data) => call('e2e:save', data),
   copyText: (text) => call('clipboard:write', text),
   getScreenSources: () => call('screen:sources'),
   selectScreenSource: (id, audio) => call('screen:select', id, audio),

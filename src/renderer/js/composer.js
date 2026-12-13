@@ -273,7 +273,7 @@
         item.upload = net.upload(item.file, (ratio) => {
           item.progress = ratio;
           if (item.statusNode) item.statusNode.textContent = `загружается ${Math.round(ratio * 100)}%`;
-        });
+        }, item.channelId);
         item.fileId = (await item.upload.promise).id;
         item.upload = null;
       }

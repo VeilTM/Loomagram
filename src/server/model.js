@@ -20,7 +20,12 @@ function createModel(db, hub) {
     banned: row.banned === 1,
     bannedForever: row.banned_forever === 1,
     isBot: row.bot_owner !== null,
+    e2eKey: row.e2e_key,
   });
+
+  /* Зашифрованное сообщение сервер прочитать не может: отдаёт конверт как есть, в поле enc. */
+  const sealed = (row) => Boolean(row.extra && JSON.parse(row.extra).e2e);
+  const textOf = (row, max) => (sealed(row) ? { text: '', enc: row.text } : { text: max ? row.text.slice(0, max) : row.text });
 
   /** Команда сервера: владелец и администраторы. */
   const isStaff = (row) => row.is_owner === 1 || row.is_admin === 1;
@@ -90,8 +95,8 @@ function createModel(db, hub) {
     return {
       id: row.id,
       userId: row.user_id,
-      text: row.text.slice(0, 200),
-      fileName: row.file_name ?? null,
+      ...textOf(row, 200),
+      fileName: sealed(row) ? null : row.file_name ?? null,
       label: labelOf(row.extra),
       createdAt: row.created_at,
     };
@@ -129,11 +134,11 @@ function createModel(db, hub) {
 
   function pinnedMessage(row) {
     const message = row.pinned_id
-      ? db.get(`SELECT m.id, m.user_id, m.text, f.name AS file_name FROM messages m LEFT JOIN files f ON f.id = m.file_id
+      ? db.get(`SELECT m.id, m.user_id, m.text, m.extra, f.name AS file_name FROM messages m LEFT JOIN files f ON f.id = m.file_id
                 WHERE m.id = ? AND m.channel_id = ?`, row.pinned_id, row.id)
       : undefined;
     return message
-      ? { id: message.id, userId: message.user_id, text: message.text.slice(0, 200), fileName: message.file_name ?? null }
+      ? { id: message.id, userId: message.user_id, ...textOf(message, 200), fileName: message.file_name ?? null }
       : null;
   }
 
@@ -210,17 +215,17 @@ function createModel(db, hub) {
     const extra = row.extra ? JSON.parse(row.extra) : {};
     const file = row.file_id ? db.get('SELECT * FROM files WHERE id = ?', row.file_id) : undefined;
     const reply = row.reply_to
-      ? db.get('SELECT id, user_id, text FROM messages WHERE id = ? AND channel_id = ?', row.reply_to, row.channel_id)
+      ? db.get('SELECT id, user_id, text, extra FROM messages WHERE id = ? AND channel_id = ?', row.reply_to, row.channel_id)
       : undefined;
     return {
       id: row.id,
       channelId: row.channel_id,
       userId: row.user_id,
-      text: row.text,
+      ...textOf(row),
       createdAt: row.created_at,
       editedAt: row.edited_at,
       file: file ? publicFile(file) : null,
-      replyTo: reply ? { id: reply.id, userId: reply.user_id, text: reply.text } : null,
+      replyTo: reply ? { id: reply.id, userId: reply.user_id, ...textOf(reply) } : null,
       reactions: reactionsOf(row.id),
       forwardedFrom: row.forwarded_from ?? null,
       media: extra.media ?? null,

@@ -214,11 +214,19 @@
       time.textContent = clock(mine && audio.currentTime ? audio.currentTime : message.duration || 0);
     };
     const start = () => {
-      if (playing !== message.id) {
-        playing = message.id;
+      const run = () => audio.play().catch(() => VG.toast('Не удалось проиграть запись', 'error'));
+      if (playing === message.id) return run();
+      playing = message.id;
+      if (!message.file.e2e) {
         audio.src = net.fileUrl(message.file.id);
+        return run();
       }
-      audio.play().catch(() => VG.toast('Не удалось проиграть запись', 'error'));
+      audio.removeAttribute('src');
+      return net.blobUrl(message.file).then((url) => {
+        if (playing !== message.id) return;
+        audio.src = url;
+        run();
+      }, () => VG.toast('Не удалось проиграть запись', 'error'));
     };
     toggle.addEventListener('click', () => (playing === message.id && !audio.paused ? audio.pause() : start()));
     track.addEventListener('click', (e) => {
@@ -235,7 +243,7 @@
   }
 
   function circlePlayer(message) {
-    const video = el('video', { src: net.fileUrl(message.file.id), preload: 'metadata', playsinline: '' });
+    const video = net.fileSrc(el('video', { preload: 'metadata', playsinline: '' }), message.file);
     const node = el('button', { type: 'button', class: 'circle-msg', 'aria-label': 'Кружок' },
       video, el('span', { class: 'circle-time', text: clock(message.duration || 0) }));
     node.addEventListener('click', () => {

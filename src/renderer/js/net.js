@@ -20,6 +20,10 @@
   let authTimer = null;
   let pingTimer = null;
   let everReady = false;
+  let inbox = Promise.resolve(); // сообщения сервера расшифровываются строго по очереди
+  const blobs = new Map(); // id файла -> Promise<blob-адрес расшифрованного>
+  // Только эти виды открываются в окне программы: остальное из расшифрованного лишь скачивается.
+  const SHOWABLE = /^(image\/(png|jpe?g|gif|webp|bmp|avif)|audio\/[\w.+-]+|video\/[\w.+-]+)/;
 
   const net = {
     MAX_UPLOAD,
@@ -73,21 +77,38 @@
       else net.retryNow();
     },
 
-    request(t, data) {
-      if (net.status !== 'online' || !socket || socket.readyState !== WebSocket.OPEN) {
-        return Promise.reject(failure('offline', 'Нет соединения с сервером'));
-      }
-      const id = ++rid;
-      return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => {
-          pending.delete(id);
-          reject(failure('timeout', 'Сервер не ответил вовремя'));
-        }, t === 'ping' ? PING_TIMEOUT : REQUEST_TIMEOUT);
-        pending.set(id, { resolve, reject, timer });
-        socket.send(JSON.stringify({ t, rid: id, ...data }));
-      });
+    async request(t, data) {
+      if (t === 'ping') return exchange(t, data);
+      if (!online()) throw failure('offline', 'Нет соединения с сервером');
+      const prepared = await net.e2e.outgoing(t, data);
+      const reply = await exchange(prepared.t, prepared.data, { t, data });
+      return t === 'search' ? net.e2e.search(data, reply) : reply;
     },
 
+    // Расшифрованный файл из личного чата как blob-адрес.
+    blobUrl(file) {
+      let found = blobs.get(file.id);
+      if (!found) {
+        found = decryptFile(file.id, file.e2e).then((bytes) => URL.createObjectURL(
+          new Blob([bytes], { type: SHOWABLE.test(file.mime) ? file.mime : 'application/octet-stream' })));
+        found.catch(() => blobs.delete(file.id));
+        blobs.set(file.id, found);
+      }
+      return found;
+    },
+
+    // Адрес файла подставляется сразу, а зашифрованного — когда расшифруется.
+    fileSrc(node, file, attr = 'src') {
+      if (!file.e2e) node.setAttribute(attr, net.fileUrl(file.id));
+      else net.blobUrl(file).then((url) => node.setAttribute(attr, url), () => node.dispatchEvent(new Event('error')));
+      return node;
+    },
+
+    online: () => online(),
+
+    raw(t, data) {
+      return exchange(t, data);
+    },
     // Кадр звука или экрана. Без ответа; если канал забит, кадр пропускается.
     sendMedia(packet) {
       if (net.status !== 'online' || !net.media || socket?.readyState !== WebSocket.OPEN) return;
@@ -120,8 +141,25 @@
       return data;
     },
 
-    // -> {promise, abort()}; XHR нужен ради прогресса загрузки.
-    upload(file, onProgress) {
+    // -> {promise, abort()}. В личном чате файл шифруется до отправки.
+    upload(file, onProgress, channelId) {
+      const state = channelId === undefined ? 'none' : net.e2e.state(channelId);
+      if (state === 'none' || state === 'open') return net.uploadPlain(file, onProgress);
+      let current = null;
+      let aborted = false;
+      const promise = (async () => {
+        const sealed = await net.e2e.sealFile(channelId, { name: file.name, type: file.type, bytes: new Uint8Array(await file.arrayBuffer()) });
+        if (aborted) throw failure('aborted', 'Загрузка отменена');
+        current = net.uploadPlain(sealed ? new File([sealed.bytes], sealed.name, { type: sealed.type }) : file, onProgress);
+        const saved = await current.promise;
+        if (sealed) net.e2e.uploaded(saved.id, sealed.meta);
+        return saved;
+      })();
+      return { promise, abort: () => { aborted = true; current?.abort(); } };
+    },
+
+    // XHR нужен ради прогресса загрузки.
+    uploadPlain(file, onProgress) {
       const xhr = new XMLHttpRequest();
       const promise = new Promise((resolve, reject) => {
         if (!session || !net.endpoint || net.status !== 'online') {
@@ -147,6 +185,29 @@
       return { promise, abort: () => xhr.abort() };
     },
   };
+
+  const online = () => net.status === 'online' && socket?.readyState === WebSocket.OPEN;
+
+  // Один запрос и ответ на него. origin — что спрашивала программа, если запрос пришлось переписать.
+  function exchange(t, data, origin) {
+    // именно сокет, а не status: ключ публикуется ещё до того, как связь объявлена готовой
+    if (socket?.readyState !== WebSocket.OPEN) return Promise.reject(failure('offline', 'Нет соединения с сервером'));
+    const id = ++rid;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(failure('timeout', 'Сервер не ответил вовремя'));
+      }, t === 'ping' ? PING_TIMEOUT : REQUEST_TIMEOUT);
+      pending.set(id, { resolve, reject, timer, origin: origin || { t, data } });
+      socket.send(JSON.stringify({ t, rid: id, ...data }));
+    });
+  }
+
+  async function decryptFile(id, keys) {
+    const response = await fetch(net.fileUrl(id));
+    if (!response.ok) throw new Error('Файл уже удалён с сервера');
+    return net.e2e.openFile(keys, await response.arrayBuffer());
+  }
 
   function failure(code, message) {
     return Object.assign(new Error(message), { code });
@@ -176,6 +237,7 @@
   }
 
   function closeSocket() {
+    inbox = Promise.resolve();
     clearTimeout(authTimer);
     clearInterval(pingTimer);
     retryTimer = null;
@@ -216,14 +278,14 @@
     ws.binaryType = 'arraybuffer';
     authTimer = setTimeout(() => lost('Сервер не отвечает'), AUTH_TIMEOUT);
     ws.onopen = () => ws.send(JSON.stringify({ t: 'auth', token: session.token, media: 1, camera: 1 }));
-    ws.onmessage = (event) => receive(event.data);
+    ws.onmessage = (event) => receive(event.data, ws);
     ws.onclose = (event) => {
       if (event.code === 4001) authFailed();
       else lost(everReady ? 'Соединение прервано' : 'Сервер не отвечает');
     };
   }
 
-  function receive(raw) {
+  function receive(raw, from) {
     if (typeof raw !== 'string') {
       emit('media', raw);
       return;
@@ -235,10 +297,18 @@
       return;
     }
     if (!msg || typeof msg.t !== 'string') return;
+    inbox = inbox.then(() => (from === socket ? dispatch(msg, from) : null)).catch((error) => console.error('receive', error));
+  }
+
+  async function dispatch(msg, from) {
+    const entry = msg.rid !== undefined ? pending.get(msg.rid) : undefined;
+    if (msg.t !== 'error') {
+      await net.e2e.incoming(msg, entry?.origin).catch((error) => console.error('e2e', error));
+      if (from !== socket) return;
+    }
 
     if ((msg.t === 'ok' || msg.t === 'error') && msg.rid !== undefined) {
-      const entry = pending.get(msg.rid);
-      if (!entry) return;
+      if (!entry || !pending.has(msg.rid)) return;
       pending.delete(msg.rid);
       clearTimeout(entry.timer);
       if (msg.t === 'ok') entry.resolve(msg);
@@ -295,6 +365,18 @@
     net.stop();
     emit('auth-failed', text);
   }
+
+  net.e2e = VG.e2eModule.createSession({
+    load: () => window.vibegram.loadKeys(),
+    save: (data) => window.vibegram.saveKeys(data),
+    request: (t, data) => exchange(t, data),
+    // пересылка из личного чата в обычный: там файл нужен открытым
+    reupload: async (id, meta) => {
+      const file = new File([await decryptFile(id, meta)], meta.n, { type: meta.t });
+      return (await net.uploadPlain(file).promise).id;
+    },
+    onNewCode: (code) => emit('e2e-code', code),
+  });
 
   VG.net = net;
 })(window.VG);

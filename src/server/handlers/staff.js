@@ -92,18 +92,23 @@ function staffHandlers(ctx) {
   Object.assign(ctx, { resolveReport, saveSupport, adminChanged: changed });
 
   return {
-    report(conn, { userId, messageId, reason, comment }) {
+    report(conn, { userId, messageId, reason, comment, quote }) {
       const target = requireUser(userId);
       check(target.id !== conn.userId, 'На себя пожаловаться нельзя');
       check(REASONS.has(reason), 'Выберите причину');
       const note = comment === undefined || comment === '' ? '' : body(comment, 500, 'Комментарий: до 500 символов');
       let message = null;
       let fileName = null;
+      let sealedText = null;
       if (messageId !== undefined && messageId !== null) {
         // Жаловаться можно только на то, что человек видит сам: копия уйдёт команде.
         ({ message } = model.requireMessage(conn.userId, messageId));
         check(message.user_id === target.id, 'Это сообщение другого человека');
-        if (message.file_id) fileName = db.get('SELECT name FROM files WHERE id = ?', message.file_id)?.name ?? null;
+        // Зашифрованное сервер прочитать не может: текст присылает тот, кто жалуется, и проверить его нечем.
+        if (message.extra && JSON.parse(message.extra).e2e) {
+          sealedText = `[зашифровано, со слов жалобщика] ${body(quote, 4000, 'Обновите Vibegram, чтобы пожаловаться на это сообщение')}`;
+        }
+        if (message.file_id && !sealedText) fileName = db.get('SELECT name FROM files WHERE id = ?', message.file_id)?.name ?? null;
       }
       const same = db.get(
         `SELECT 1 AS x FROM reports WHERE status = 'open' AND reporter_id = ? AND target_id = ? AND message_id IS ?`,
@@ -112,9 +117,10 @@ function staffHandlers(ctx) {
       check(!same, 'Такая жалоба уже отправлена');
       check(reportLimit.hit(conn.userId), 'Слишком много жалоб. Попробуйте позже', 429);
       db.run(
-        `INSERT INTO reports (reporter_id, target_id, message_id, text, file_name, reason, comment, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        conn.userId, target.id, message ? message.id : null, message ? message.text : '', fileName, reason, note, Date.now(),
+        `INSERT INTO reports (reporter_id, target_id, message_id, text, file_name, reason, comment, created_at, unverified)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        conn.userId, target.id, message ? message.id : null, sealedText ?? message?.text ?? '', fileName, reason, note, Date.now(),
+        sealedText ? 1 : 0,
       );
       changed();
       ctx.assistant?.kick();

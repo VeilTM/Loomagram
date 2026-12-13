@@ -262,6 +262,7 @@
       VG.screens.mode() === 'host' ? item('download', 'Резервная копия', () => VG.dialogs.backup()) : null,
       VG.screens.mode() === 'host' ? item('server', 'Доступ к моему ПК', () => VG.dialogs.serverPanel()) : null,
       VG.screens.mode() === 'host' ? item('mail', 'Почта для кодов', () => VG.dialogs.mailSetup()) : null,
+      item('lock', 'Шифрование', () => VG.encryption.settings()),
       item('mic', 'Звонки', () => VG.voice.settings()),
       item('edit', 'Оформление', () => VG.look.dialog()),
       autostartToggle(),

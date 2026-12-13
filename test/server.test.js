@@ -195,7 +195,7 @@ test('hello, CORS, регистрация, вход и отказы', async (t) 
 
   const first = await register(env, 'Алёна');
   assert.deepEqual(Object.keys(first.user).sort(),
-    ['avatarFileId', 'banned', 'bannedForever', 'color', 'displayName', 'id', 'isAdmin', 'isBot', 'isOwner', 'lastSeen', 'online', 'status', 'username']);
+    ['avatarFileId', 'banned', 'bannedForever', 'color', 'displayName', 'e2eKey', 'id', 'isAdmin', 'isBot', 'isOwner', 'lastSeen', 'online', 'status', 'username']);
   assert.equal(first.user.isOwner, true);
   assert.equal((await register(env, 'bob')).user.isOwner, false);
 
@@ -828,7 +828,7 @@ test('обновление базы: общие каналы скрываютс�
   db.run('ALTER TABLE users DROP COLUMN is_admin');
   for (const table of ['support_messages', 'support_tickets', 'reports', 'chat_prefs', 'poll_votes', 'scheduled', 'blocks', 'settings', 'screen_queue']) db.run(`DROP TABLE ${table}`);
   for (const trigger of ['screen_new', 'screen_edit']) db.run(`DROP TRIGGER ${trigger}`);
-  for (const column of ['banned_forever', 'bot_owner']) db.run(`ALTER TABLE users DROP COLUMN ${column}`);
+  for (const column of ['banned_forever', 'bot_owner', 'e2e_key']) db.run(`ALTER TABLE users DROP COLUMN ${column}`);
   for (const index of ['messages_expires', 'channels_invite']) db.run(`DROP INDEX ${index}`);
   for (const column of ['messages DROP COLUMN extra', 'messages DROP COLUMN expires_at', 'channels DROP COLUMN private', 'channels DROP COLUMN invite_code', 'channel_members DROP COLUMN admin']) db.run(`ALTER TABLE ${column}`);
   for (const column of ['users DROP COLUMN status', 'users DROP COLUMN last_seen', 'channels DROP COLUMN pinned_id', 'messages DROP COLUMN forwarded_from']) db.run(`ALTER TABLE ${column}`);

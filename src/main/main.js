@@ -209,6 +209,20 @@ function registerIpc() {
   handle('preview:fetch', (url) => fetchPreview(url));
   handle('invite:resolve', (invite) => resolveInvite(invite, { cacheDir: app.getPath('userData') }));
   handle('clipboard:write', (text) => clipboard.writeText(String(text)));
+  // Ключи переписки лежат на диске зашифрованными средствами Windows.
+  handle('e2e:load', () => {
+    try {
+      return JSON.parse(safeStorage.decryptString(fs.readFileSync(path.join(app.getPath('userData'), 'e2e.bin'))));
+    } catch (error) {
+      if (error.code === 'ENOENT') return null;
+      throw new Error('Не удалось прочитать ключи переписки на этом компьютере');
+    }
+  });
+  handle('e2e:save', (data) => {
+    const file = path.join(app.getPath('userData'), 'e2e.bin');
+    fs.writeFileSync(`${file}.tmp`, safeStorage.encryptString(JSON.stringify(data)));
+    fs.renameSync(`${file}.tmp`, file);
+  });
   handle('screen:sources', async () => {
     const sources = await desktopCapturer.getSources({
       types: ['screen', 'window'],

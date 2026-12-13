@@ -88,6 +88,7 @@ function attachWs(server, ctx) {
       voice: voice.snapshot(user.id),
       blocked: model.blockedBy(user.id),
       media: 1, // сервер умеет пересылать звук и экран
+      e2e: 1,
       camera: 1,
     });
     if (first) hub.broadcast({ t: 'presence', userId: user.id, online: true }, conn);

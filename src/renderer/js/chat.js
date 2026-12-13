@@ -208,18 +208,21 @@
 
   /* ---------- отрисовка ---------- */
 
+  // Ссылка на файл. Расшифрованный скачивается из памяти, поэтому без target: открывать его окном нельзя.
+  const fileLink = (file, props, ...children) => net.fileSrc(
+    el('a', { ...props, ...(file.e2e ? {} : { target: '_blank', rel: 'noopener' }), download: file.name }, ...children), file, 'href');
+
   function lightbox(file) {
-    const url = net.fileUrl(file.id);
     VG.modal({
       title: file.name,
       wide: true,
-      body: el('img', { class: 'lightbox', src: url, alt: file.name }),
-      actions: [el('a', { class: 'btn', href: url, target: '_blank', rel: 'noopener', download: file.name, text: 'Скачать' })],
+      body: net.fileSrc(el('img', { class: 'lightbox', alt: file.name }), file),
+      actions: [fileLink(file, { class: 'btn', text: 'Скачать' })],
     });
   }
 
   function fileCard(file) {
-    return el('a', { class: 'file-card', href: net.fileUrl(file.id), target: '_blank', rel: 'noopener', download: file.name },
+    return fileLink(file, { class: 'file-card' },
       icon('file', 26),
       el('span', { class: 'file-text' },
         el('span', { class: 'file-name', text: file.name }),
@@ -229,15 +232,14 @@
 
   function attachment(file) {
     const mime = file.mime || '';
-    const url = net.fileUrl(file.id);
     if (IMAGE.test(mime)) {
-      const img = el('img', { src: url, alt: file.name, loading: 'lazy' });
+      const img = net.fileSrc(el('img', { alt: file.name, loading: 'lazy' }), file);
       const button = el('button', { type: 'button', class: 'image', title: file.name, onclick: () => lightbox(file) }, img);
       img.addEventListener('error', () => button.replaceWith(fileCard(file)));
       return button;
     }
-    if (mime.startsWith('video/')) return el('div', { class: 'media' }, el('video', { src: url, controls: true, preload: 'metadata' }), fileCard(file));
-    if (mime.startsWith('audio/')) return el('div', { class: 'media' }, el('audio', { src: url, controls: true, preload: 'metadata' }), fileCard(file));
+    if (mime.startsWith('video/')) return el('div', { class: 'media' }, net.fileSrc(el('video', { controls: true, preload: 'metadata' }), file), fileCard(file));
+    if (mime.startsWith('audio/')) return el('div', { class: 'media' }, net.fileSrc(el('audio', { controls: true, preload: 'metadata' }), file), fileCard(file));
     return fileCard(file);
   }
 
@@ -298,7 +300,7 @@
         ? ['star', 'Открепить', () => pin(message.channelId, null)]
         : ['star', 'Закрепить', () => pin(message.channelId, message.id)]),
       own && !message.sticker && !message.poll && !message.media && ['edit', 'Изменить', () => VG.composer.edit(message)],
-      message.file?.mime === 'image/gif' && ['plus', 'Сохранить GIF', () => VG.extras.saveGif(message.file.id)],
+      message.file?.mime === 'image/gif' && !message.file.e2e && ['plus', 'Сохранить GIF', () => VG.extras.saveGif(message.file.id)],
       store.canDeleteMessage(message) && ['trash', 'Удалить', () => remove(message), true],
       !own && ['warn', 'Пожаловаться', () => VG.admin.report(message.userId, message), true],
     ]);
@@ -327,6 +329,7 @@
       const read = message.id <= (channel.peerReadId || 0);
       meta.append(el('span', { class: 'ticks' + (read ? ' seen' : ''), text: read ? '✓✓' : '✓', title: read ? 'Прочитано' : 'Отправлено' }));
     }
+    if (message.plain) meta.prepend(el('span', { class: 'unsealed', text: 'не зашифровано ', title: 'Это сообщение сервер может прочитать' }));
     if (message.expiresAt) meta.prepend(el('span', { title: `Исчезнет ${VG.when(message.expiresAt)}`, text: '⏱ ' }));
     // Время стоит в конце последней строки текста; под вложением — отдельной строкой.
     const inline = Boolean(message.text) && !message.file && !message.reactions?.length && !message.poll && !message.preview;
@@ -529,6 +532,8 @@
         el('span', { class: 'chat-sub', text: subtitle(channel) }))));
 
     const inThisCall = VG.voice.channelId === channel.id;
+    const lock = VG.encryption.button(channel);
+    if (lock) actionsBox.append(lock);
     actionsBox.append(iconButton('search', 'Поиск (Ctrl+F)', () => VG.search.toggle(), store.panel === 'search' ? 'active' : ''));
     if ((channel.kind === 'group' || (channel.kind === 'dm' && !saved)) && !inThisCall && !store.isClosed(channel)) {
       actionsBox.append(iconButton('phone', channel.kind === 'group' ? 'Голосовой чат' : 'Позвонить', () => VG.voice.join(channel.id)));

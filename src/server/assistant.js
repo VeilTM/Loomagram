@@ -40,6 +40,7 @@ const SUPPORT = `Ответь человеку от имени поддержк�
 Крестик сворачивает в трей; выйти совсем — правой кнопкой по значку в трее → «Выйти». Обновляется сама: кнопка «Готово обновление» перезапускает.
 ПРОБЛЕМЫ
 Не слышно друга: проверить, что не нажаты наушники; щёлкнуть по имени друга и поднять «Громкость в звонке»; проверить устройство вывода в Windows: Параметры → Система → Звук; обоим выйти из звонка и зайти снова.
+Шифрование: личные чаты и личные звонки зашифрованы сквозным шифрованием, группы и каналы нет. На новом компьютере нужен код восстановления: меню → «Шифрование». Потерянный код не восстановить никому, там же можно начать с новым ключом, но старая личная переписка не откроется.
 Тебя не слышно: кнопка микрофона не выключена; Windows: Параметры → Конфиденциальность → Микрофон (разрешить) и Система → Звук (выбрать нужный микрофон); выключить «Говорить по нажатию» в меню → «Звонки» или зажимать назначенную клавишу. Выбора устройства в самой программе нет.
 Не видно демонстрацию или камеру: остановить и включить заново, перезайти в звонок.
 Не подключается: подождать, нажать «Повторить сейчас», выключить VPN, перезапустить программу через трей.
@@ -180,6 +181,7 @@ function createAssistant(ctx, url) {
 
   /** Что в сообщении можно прочитать: текст, имя файла, вопрос и варианты опроса. */
   function readable(row) {
+    if (row.extra && JSON.parse(row.extra).e2e) return ''; // личное зашифровано
     const poll = row.extra ? JSON.parse(row.extra).poll : null;
     const name = row.file_id ? db.get('SELECT name FROM files WHERE id = ?', row.file_id)?.name : null;
     return [row.text, name, poll?.question, ...(poll?.options ?? [])].filter(Boolean).join('\n').slice(0, 2000);
@@ -232,7 +234,8 @@ function createAssistant(ctx, url) {
     const owner = db.get('SELECT * FROM users WHERE is_owner = 1');
     if (!owner) return [];
     const team = (userId) => model.isStaff(model.userRow(userId));
-    const reports = db.all("SELECT * FROM reports WHERE status = 'open' AND category IS NULL ORDER BY id LIMIT 20")
+    // жалобу на зашифрованное нейронка не разбирает: цитату жалобщик мог придумать
+    const reports = db.all("SELECT * FROM reports WHERE status = 'open' AND category IS NULL AND unverified = 0 ORDER BY id LIMIT 20")
       .filter((r) => !team(r.target_id))
       .map((r) => ({ key: `report:${r.id}`, run: () => judge(r, owner) }));
     const tickets = db.all("SELECT user_id FROM support_tickets WHERE status = 'open'")

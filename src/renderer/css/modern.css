@@ -154,3 +154,9 @@ input:focus, textarea:focus { box-shadow: 0 0 0 3px color-mix(in srgb, var(--amb
 @media (max-width: 899px) {
   .app { gap: 6px; padding: 6px 6px 6px 0; }
 }
+
+/* сквозное шифрование */
+.icon-btn.lock-ok { color: var(--mint); }
+.icon-btn.lock-warn { color: var(--danger); }
+.meta .unsealed { color: var(--danger); }
+.recovery-code { font: 600 18px/1.6 Consolas, monospace; text-align: center; user-select: all; word-spacing: 4px; }

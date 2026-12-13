@@ -301,6 +301,16 @@ function openDb(dataDir) {
         `);
       });
     }
+    // Версия 12: сквозное шифрование личных чатов.
+    if (db.get('PRAGMA user_version').user_version === 11) {
+      db.tx(() => {
+        raw.exec(`
+          ALTER TABLE users ADD COLUMN e2e_key TEXT;
+          ALTER TABLE reports ADD COLUMN unverified INTEGER NOT NULL DEFAULT 0;
+          PRAGMA user_version = 12;
+        `);
+      });
+    }
   } catch (error) {
     raw.close();
     throw error;

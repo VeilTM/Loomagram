@@ -26,6 +26,7 @@ window.VG = window.VG || {};
   }
 
   const ICONS = {
+    lock: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 017 0v3',
     clock: 'M12 3a9 9 0 100 18 9 9 0 000-18zM12 7v5l3 2',
     camera: 'M3 7h4l2-3h6l2 3h4v13H3zM12 10a3.5 3.5 0 100 7 3.5 3.5 0 000-7z',
     poll: 'M5 20V10M12 20V4M19 20v-7',

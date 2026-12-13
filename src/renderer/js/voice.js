@@ -81,7 +81,19 @@
 
   const redraw = () => VG.render('callbar', 'stage', 'sidebar', 'header', 'incoming');
   const joined = () => voice.state === 'joined';
-  const send = (packet) => { net.sendMedia(packet); };
+  // Кадры личного звонка шифруются; очереди держат порядок, без него рассыпается видео.
+  let outgoing = Promise.resolve();
+  let incoming = Promise.resolve();
+
+  function send(packet) {
+    const channelId = voice.channelId;
+    if (net.e2e.state(channelId) === 'none') return net.sendMedia(packet);
+    const sealed = net.e2e.sealFrame(channelId, packet);
+    outgoing = outgoing.then(async () => {
+      const frame = await sealed;
+      if (frame && voice.channelId === channelId) net.sendMedia(frame);
+    }).catch((error) => console.warn('seal frame', error));
+  }
 
   function context() {
     if (!audioContext) {
@@ -225,6 +237,16 @@
   };
 
   function onMedia(buffer) {
+    const channelId = voice.channelId;
+    if (net.e2e.state(channelId) === 'none') return play(buffer);
+    const opened = net.e2e.openFrame(channelId, buffer);
+    incoming = incoming.then(async () => {
+      const frame = await opened;
+      if (frame && voice.channelId === channelId) play(frame);
+    }).catch((error) => console.warn('open frame', error));
+  }
+
+  function play(buffer) {
     if (!joined()) return;
     const packet = media.unpack(buffer);
     if (!packet || !present.has(packet.userId)) return; // запоздавшие кадры вышедших
