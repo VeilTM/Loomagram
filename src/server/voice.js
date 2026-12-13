@@ -48,6 +48,8 @@ function createVoice({ model, hub, toChannel, revive }) {
     if (conn.voiceChannel !== null) remove(conn.voiceChannel, conn.userId);
   }
 
+  const busy = () => rooms.size > 0;
+
   /** Вытесняет участие того же пользователя с другого соединения. */
   function kickOthers(conn) {
     for (const [channelId, room] of rooms) {
@@ -139,7 +141,7 @@ function createVoice({ model, hub, toChannel, revive }) {
     drop(channelId);
   }
 
-  return { join, leave, update, signal, relay, drop, expel, close, snapshot };
+  return { busy, join, leave, update, signal, relay, drop, expel, close, snapshot };
 }
 
 module.exports = { createVoice };

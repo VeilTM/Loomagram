@@ -11,6 +11,7 @@ const { resolveInvite } = require('./resolve');
 const { fetchPreview } = require('./preview');
 const { createPtt } = require('./ptt');
 const { isInstalled, createAutostart, createUpdater, startHidden, markHidden } = require('./updater');
+const { createUpdateKey, REPO } = require('./update-key');
 
 // Одна кодовая база, две сборки: сервер владельца и клиент для всех, в который вшит этот сервер.
 // Что именно собрано, сказано в resources/vibegram.json; при запуске из исходников это сервер.
@@ -46,7 +47,9 @@ let quitting = false;
 let screenChoice = null;
 let trayHintShown = false;
 let autostart = null;
+let installing = false; // сервер остановлен ради обновления: не поднимать его заново
 let updater = null;
+let updateKey = null;
 let mailer = null;
 
 const send = (channel, value) => {
@@ -89,7 +92,7 @@ function createWindow({ show = true } = {}) {
     height: 780,
     minWidth: 800,
     minHeight: 560,
-    backgroundColor: '#121213',
+    backgroundColor: '#090b0f',
     title: 'Vibegram',
     icon: iconFile,
     autoHideMenuBar: true,
@@ -182,6 +185,7 @@ function registerIpc() {
   handle('app:quit', () => app.quit());
   handle('host:start', () => {
     if (!isHost) throw new Error('Эта сборка только подключается к серверу');
+    if (installing) throw new Error('Сервер обновляется');
     return host.start();
   });
   handle('host:stop', () => host.stop());
@@ -220,6 +224,29 @@ function registerIpc() {
   handle('autostart:set', (enabled) => autostart.set(Boolean(enabled)));
   handle('update:version', () => updater?.version() ?? null);
   handle('update:install', () => updater?.install());
+  // Ключ обновлений сервера: вводится только здесь и наружу не отдаётся.
+  const onlyServer = () => { if (!isHost) throw new Error('Это настраивается на компьютере сервера'); };
+  handle('update:state', () => {
+    onlyServer();
+    return {
+      current: app.getVersion(), installed: Boolean(updateKey), saved: Boolean(updateKey?.read()),
+      ready: updater?.version() ?? null, error: updater?.error() ?? '',
+    };
+  });
+  handle('update:key-save', async (token) => {
+    onlyServer();
+    if (!updateKey) throw new Error('Обновляется только установленная программа: поставьте её через Vibegram-Server-Setup.exe');
+    await updateKey.save(token);
+    startServerUpdates();
+  });
+  handle('update:key-remove', () => {
+    onlyServer();
+    updateKey?.remove();
+  });
+  handle('update:check', () => {
+    onlyServer();
+    return updater?.check().then(() => {});
+  });
   handle('badge:set', (count) => {
     const unread = Number(count) || 0;
     tray.setToolTip(unread ? `Vibegram — непрочитанных: ${unread}` : 'Vibegram');
@@ -264,9 +291,48 @@ async function isBusy() {
   }
 }
 
+// Сервер берёт обновления из приватного репозитория, поэтому без ключа не проверяет ничего.
+function startServerUpdates() {
+  const token = updateKey?.read();
+  if (!token) return;
+  const { autoUpdater } = require('electron-updater');
+  autoUpdater.setFeedURL({ provider: 'github', ...REPO, private: true, token });
+  if (updater) {
+    updater.check();
+    return;
+  }
+  const shown = () => Boolean(win?.isVisible());
+  updater = createUpdater({
+    autoUpdater,
+    // окно сервера часто открыто — его это не держит; держат звонок и начатое сообщение
+    isHidden: () => true,
+    isBusy: async () => host.busy() || (shown() && isBusy()),
+    beforeSilentInstall: () => { if (!shown()) markHidden(app.getPath('userData')); },
+    beforeInstall: async () => {
+      installing = true;
+      // не установилось — поднимаем сервер обратно
+      setTimeout(() => { installing = false; host.start().catch((e) => console.error('host', e)); }, 60_000).unref();
+      await host.stop();
+    },
+    onReady: (version) => send('update:ready', version),
+  });
+  updater.start();
+}
+
 function setupUpdates() {
+  if (isHost) {
+    autostart = createAutostart({ app, available: false });
+    if (!app.isPackaged || suffix || !isInstalled(process.execPath, 'Vibegram Server')) return;
+    updateKey = createUpdateKey({
+      file: path.join(app.getPath('userData'), 'update.json'),
+      encrypt: (text) => safeStorage.encryptString(text),
+      decrypt: (data) => safeStorage.decryptString(data),
+    });
+    startServerUpdates();
+    return;
+  }
   // --profile — это проверочные копии: им нечего делать в автозагрузке.
-  const installed = app.isPackaged && !isHost && !build.admin && isInstalled(process.execPath);
+  const installed = app.isPackaged && !build.admin && isInstalled(process.execPath);
   autostart = createAutostart({ app, available: installed && !suffix });
   autostart.setDefault();
   if (!installed) return;

@@ -9,7 +9,7 @@ const RETRY = 5 * 60 * 1000; // сразу после входа в Windows се
 const IDLE_EVERY = 60 * 1000;
 const MARK_FRESH = 10 * 60 * 1000;
 
-const isInstalled = (execPath) => fs.existsSync(path.join(path.dirname(execPath), 'Uninstall Vibegram.exe'));
+const isInstalled = (execPath, name = 'Vibegram') => fs.existsSync(path.join(path.dirname(execPath), `Uninstall ${name}.exe`));
 
 const markFile = (userData) => path.join(userData, 'start-hidden');
 
@@ -59,9 +59,12 @@ function createAutostart({ app, available, execPath = process.execPath }) {
  * onReady(version) предлагает перезапуск; в любом случае обновление встанет при выходе.
  */
 function createUpdater({
-  autoUpdater, isHidden, isBusy, beforeSilentInstall = () => {}, onReady = () => {}, log = console.error,
+  autoUpdater, isHidden, isBusy, beforeSilentInstall = () => {}, beforeInstall = () => {}, onReady = () => {},
+  log = console.error,
 }) {
   let version = null;
+  let started = false;
+  let lastError = '';
   const timers = new Set();
   const later = (fn, ms) => {
     const timer = setTimeout(() => { timers.delete(timer); fn(); }, ms);
@@ -73,15 +76,24 @@ function createUpdater({
 
   function retry(error) {
     log('обновление:', error.message || error);
+    lastError = String(error.message || error).split('\n')[0].slice(0, 200);
     if (retrying || version) return;
     retrying = true;
     later(() => { retrying = false; check(); }, RETRY);
   }
 
-  const check = () => Promise.resolve(autoUpdater.checkForUpdates()).catch(retry);
+  const check = () => {
+    lastError = '';
+    return Promise.resolve(autoUpdater.checkForUpdates()).catch(retry);
+  };
 
+  // Серверу перед установкой надо остановиться; обычной программе ждать нечего.
   function install() {
-    if (version) autoUpdater.quitAndInstall(true, true);
+    if (!version) return;
+    const go = () => autoUpdater.quitAndInstall(true, true);
+    const wait = beforeInstall();
+    if (wait?.then) wait.then(go, retry);
+    else go();
   }
 
   async function installIfIdle() {
@@ -91,6 +103,8 @@ function createUpdater({
   }
 
   function start() {
+    if (started) return;
+    started = true;
     autoUpdater.autoDownload = true;
     autoUpdater.autoInstallOnAppQuit = true;
     autoUpdater.on('error', retry);
@@ -109,7 +123,7 @@ function createUpdater({
     timers.clear();
   }
 
-  return { start, stop, install, version: () => version };
+  return { start, stop, install, check, version: () => version, error: () => lastError };
 }
 
 module.exports = { isInstalled, createAutostart, createUpdater, startHidden, markHidden };

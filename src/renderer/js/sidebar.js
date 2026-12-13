@@ -256,6 +256,7 @@
       item('megaphone', 'Создать канал', () => VG.dialogs.createChat('channel')),
       item('search', 'Найти группу или канал', () => VG.dialogs.findChats()),
       item('star', 'Избранное', () => openDm(me.id)),
+      item('server', 'Мои боты', () => VG.dialogs.bots()),
       item('message', 'Поддержка', () => VG.admin.support(), false, VG.admin.supportUnread() ? '!' : 0),
       VG.admin.isStaff() ? item('warn', 'Админ-панель', () => VG.admin.open(), false, VG.admin.pending()) : null,
       VG.screens.mode() === 'host' ? item('download', 'Резервная копия', () => VG.dialogs.backup()) : null,
@@ -411,11 +412,11 @@
         el('div', { class: 'card-names' },
           el('strong', { text: user.displayName }),
           el('span', { text: '@' + user.username }),
-          el('span', { text: VG.seen(user) }),
+          el('span', { text: user.isBot ? 'бот' : VG.seen(user) }),
           user.status ? el('span', { class: 'card-status', text: user.status }) : null,
           user.isOwner ? el('span', { text: 'Владелец' }) : null,
           user.banned ? el('span', { text: 'Заблокирован' }) : null)),
-      VG.admin.isStaff() && !self && !user.isOwner && (store.me.isOwner || !user.isAdmin)
+      VG.admin.isStaff() && !self && !user.isOwner && (store.me.isOwner || !user.bannedForever) && (store.me.isOwner || !user.isAdmin)
         ? el('button', {
           type: 'button',
           class: 'btn btn-danger',

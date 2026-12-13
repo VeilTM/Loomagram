@@ -174,6 +174,51 @@
     );
   }
 
+  // Обновления сервера лежат в приватном репозитории, поэтому нужен ключ GitHub только на чтение.
+  function updatesBlock() {
+    const box = el('div', { class: 'update-settings' });
+    const error = el('p', { class: 'form-error', role: 'alert' });
+    const attempt = async (work) => {
+      error.textContent = '';
+      try {
+        await work();
+        await paint();
+      } catch (e) {
+        error.textContent = e.message;
+      }
+    };
+
+    async function paint() {
+      const state = await window.vibegram.getUpdateState();
+      box.textContent = '';
+      box.append(el('h3', { text: `Обновления (сейчас версия ${state.current})` }));
+      if (!state.installed) {
+        box.append(el('p', { class: 'hint', text: 'Обновляется сама только установленная программа: поставьте сервер через Vibegram-Server-Setup.exe.' }));
+        return;
+      }
+      if (!state.saved) {
+        const input = el('input', { type: 'password', maxlength: '255', autocomplete: 'off', spellcheck: 'false', placeholder: 'github_pat_…' });
+        box.append(
+          el('p', { class: 'hint', text: 'GitHub → Settings → Developer settings → Fine-grained tokens: доступ только к репозиторию vibegram-server, право Contents: Read.' }),
+          el('label', { class: 'field' }, 'Ключ GitHub', input),
+          button('Сохранить ключ', 'btn-primary', () => attempt(() => window.vibegram.saveUpdateKey(input.value))),
+        );
+      } else {
+        box.append(
+          el('p', { class: 'hint', text: state.ready ? `Версия ${state.ready} скачана и встанет сама, когда никто не звонит.` : 'Сервер сам проверяет и ставит новые версии.' }),
+          state.error ? el('p', { class: 'form-error', text: state.error }) : '',
+          el('div', { class: 'row' },
+            button('Проверить сейчас', '', () => attempt(() => window.vibegram.checkUpdates())),
+            button('Убрать ключ', 'btn-ghost', () => attempt(() => window.vibegram.removeUpdateKey()))),
+        );
+      }
+      box.append(error);
+    }
+
+    paint().catch(() => {});
+    return box;
+  }
+
   async function serverPanel() {
     serverView = el('div', { class: 'server-status' });
     const dialog = modal({
@@ -181,6 +226,7 @@
       body: [
         el('p', { class: 'hint', text: 'Раздавайте программу Vibegram-Setup.exe: ваш сервер в ней уже прописан. Зайти сможет любой, у кого она есть.' }),
         serverView,
+        updatesBlock(),
       ],
       actions: [button('Выключить сервер и закрыть', 'btn-danger push-left', async () => {
         if (!(await VG.confirmDialog('Остановить сервер?', 'Все участники отключатся, пока вы не запустите сервер снова.', 'Остановить'))) return;
@@ -259,6 +305,99 @@
       if (mail.viaScript) link.placeholder = 'Ссылка сохранена. Вставьте новую, чтобы заменить';
       else if (mail.configured) pass.placeholder = 'Пароль сохранён. Введите новый, чтобы заменить';
     }).catch(() => {});
+  }
+
+  /* ---------- боты ---------- */
+
+  // Ключ показывается один раз: в нём приглашение (чтобы бот нашёл сервер) и токен самого бота.
+  function botKey(bot, token) {
+    modal({
+      title: `Ключ бота @${bot.username}`,
+      body: [
+        el('p', { class: 'hint', text: 'Сохраните сейчас: второй раз он не покажется. Никому не присылайте: с ним можно писать от имени бота.' }),
+        copyRow(`${net.endpoint.invite}#${token}`, 'Ключ'),
+        el('p', { class: 'hint' }, 'Как написать бота: ',
+          el('a', { href: 'https://github.com/VeilTM/Vibegram/tree/main/bot', target: '_blank', rel: 'noopener noreferrer', text: 'инструкция и пример' }), '.'),
+      ],
+    });
+  }
+
+  function bots() {
+    const name = el('input', { type: 'text', maxlength: '32', placeholder: 'Например, Погода' });
+    const handle = el('input', { type: 'text', maxlength: '24', spellcheck: 'false', placeholder: 'weather_bot' });
+    const error = el('p', { class: 'form-error', role: 'alert' });
+    const list = el('div', { class: 'picker-list' });
+    const fail = (e) => { error.textContent = e.message; };
+
+    async function load() {
+      const mine = (await net.request('my_bots')).bots;
+      list.textContent = '';
+      for (const bot of mine) {
+        list.append(el('div', { class: 'admin-row' },
+          el('span', { class: 'member-text' }, el('span', { class: 'nav-name', text: bot.displayName }), el('span', { class: 'hint', text: '@' + bot.username })),
+          button('Новый ключ', 'btn-ghost', async () => {
+            if (!(await VG.confirmDialog(`Выдать новый ключ для @${bot.username}?`, 'Старый перестанет работать.', 'Выдать'))) return;
+            net.request('bot_token', { botId: bot.id }).then(({ token }) => botKey(bot, token)).catch(fail);
+          }),
+          button('Удалить', 'btn-danger', async () => {
+            if (!(await VG.confirmDialog(`Удалить @${bot.username}?`, 'Бот выйдет из всех чатов. Вернуть его нельзя.', 'Удалить'))) return;
+            net.request('delete_bot', { botId: bot.id }).then(load).catch(fail);
+          })));
+      }
+    }
+
+    const create = button('Создать бота', 'btn-primary', async () => {
+      error.textContent = '';
+      try {
+        const { bot, token } = await net.request('create_bot', { name: name.value, username: handle.value.trim().replace(/^@/, '') });
+        VG.app.upsertUser(bot);
+        name.value = handle.value = '';
+        await load();
+        botKey(bot, token);
+      } catch (e) {
+        fail(e);
+      }
+    });
+
+    modal({
+      title: 'Мои боты',
+      body: [
+        el('p', { class: 'hint', text: 'Бот — это программа, которая отвечает в чатах. Ему можно написать в личку или добавить в группу через «⋮».' }),
+        list,
+        el('label', { class: 'field' }, 'Имя', name),
+        el('label', { class: 'field' }, 'Юзернейм (оканчивается на bot)', handle),
+        error,
+      ],
+      actions: [create],
+    });
+    load().catch(fail);
+  }
+
+  function addBot(channel) {
+    const input = el('input', { type: 'text', maxlength: '25', spellcheck: 'false', placeholder: '@weather_bot' });
+    const error = el('p', { class: 'form-error', role: 'alert' });
+    const submit = async () => {
+      const wanted = input.value.trim().replace(/^@/, '').toLowerCase();
+      const bot = [...store.users.values()].find((u) => u.isBot && !u.banned && u.username.toLowerCase() === wanted);
+      if (!bot) {
+        error.textContent = 'Бот с таким юзернеймом не найден';
+        return;
+      }
+      try {
+        await net.request('add_bot', { channelId: channel.id, userId: bot.id });
+        dialog.close();
+        VG.toast('Бот добавлен');
+      } catch (e) {
+        error.textContent = e.message;
+      }
+    };
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
+    const dialog = modal({
+      title: 'Добавить бота',
+      body: [el('label', { class: 'field' }, 'Юзернейм бота', input), error],
+      actions: [button('Добавить', 'btn-primary', submit)],
+    });
+    input.focus();
   }
 
   // Собеседника ищут по юзернейму: списка всех людей нет.
@@ -519,6 +658,6 @@
   }
 
   VG.dialogs = { backup, forward, folder,
-    profile, mailSetup, serverPanel, onHostStatus, createChat, findChats, exits, setBlock, newDm, pickScreen,
+    bots, addBot, profile, mailSetup, serverPanel, onHostStatus, createChat, findChats, exits, setBlock, newDm, pickScreen,
   };
 })(window.VG);

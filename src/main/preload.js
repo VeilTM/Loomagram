@@ -35,6 +35,10 @@ contextBridge.exposeInMainWorld('vibegram', {
   setAutostart: (enabled) => call('autostart:set', enabled),
   getUpdateVersion: () => call('update:version'),
   installUpdate: () => call('update:install'),
+  getUpdateState: () => call('update:state'),
+  saveUpdateKey: (token) => call('update:key-save', token),
+  removeUpdateKey: () => call('update:key-remove'),
+  checkUpdates: () => call('update:check'),
   onUpdateReady: (callback) => {
     ipcRenderer.on('update:ready', (_event, version) => callback(version));
   },

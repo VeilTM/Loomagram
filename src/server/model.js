@@ -18,6 +18,8 @@ function createModel(db, hub) {
     isOwner: row.is_owner === 1,
     isAdmin: row.is_admin === 1,
     banned: row.banned === 1,
+    bannedForever: row.banned_forever === 1,
+    isBot: row.bot_owner !== null,
   });
 
   /** Команда сервера: владелец и администраторы. */

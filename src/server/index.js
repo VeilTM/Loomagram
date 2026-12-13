@@ -111,6 +111,7 @@ async function startServer({ dataDir, port = 0, host = '0.0.0.0', accessToken, s
   return {
     port: server.address().port,
     backup: (target) => backup(context, target), // только из программы сервера, не из сети
+    busy: () => context.voice.busy(), // идёт ли сейчас звонок: тогда обновление подождёт
     close: () => (closed ??= shutdown()),
   };
 }

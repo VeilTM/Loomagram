@@ -36,10 +36,11 @@ function moderationHandlers(ctx) {
     files.removeUnused(rows.map((row) => row.file_id));
   }
 
-  function ban(staff, user, purge) {
+  // forever — за запрещённое (наркотики и подобное): такой бан снимает только владелец.
+  function ban(staff, user, purge, forever = false) {
     allowed(staff, user);
     db.tx(() => {
-        db.run('UPDATE users SET banned = 1 WHERE id = ?', user.id);
+        db.run('UPDATE users SET banned = 1, banned_forever = MAX(banned_forever, ?) WHERE id = ?', forever ? 1 : 0, user.id);
         db.run('DELETE FROM sessions WHERE user_id = ?', user.id);
         if (user.reg_ip) db.run('INSERT OR REPLACE INTO banned_ips (ip, user_id) VALUES (?, ?)', user.reg_ip, user.id);
       });
@@ -47,6 +48,13 @@ function moderationHandlers(ctx) {
       for (const other of [...(hub.users.get(user.id) ?? [])]) other.ws.close(4001, 'banned');
     if (purge === true) removeMessages(user.id);
     announce(user.id);
+    // вместе с хозяином выключаются его боты
+    for (const bot of db.all('SELECT id FROM users WHERE bot_owner = ? AND banned = 0', user.id)) {
+      db.run('UPDATE users SET banned = 1 WHERE id = ?', bot.id);
+      db.run('DELETE FROM sessions WHERE user_id = ?', bot.id);
+      for (const other of [...(hub.users.get(bot.id) ?? [])]) other.ws.close(4001, 'banned');
+      announce(bot.id);
+    }
   }
   ctx.ban = ban; // этим же пользуется разбор жалоб
 
@@ -57,7 +65,8 @@ function moderationHandlers(ctx) {
 
     unban(conn, { userId }) {
       const user = target(conn, userId);
-      db.run('UPDATE users SET banned = 0 WHERE id = ?', user.id);
+      check(!user.banned_forever || model.userRow(conn.userId).is_owner === 1, 'Вечный бан может снять только владелец', 403);
+      db.run('UPDATE users SET banned = 0, banned_forever = 0 WHERE id = ?', user.id);
       db.run('DELETE FROM banned_ips WHERE user_id = ?', user.id);
       announce(user.id);
     },

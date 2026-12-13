@@ -169,7 +169,7 @@ function createAuth({ db, model, hub, accessToken, sendCode }) {
     );
   }
 
-  return { requestCode, login, sessionUser };
+  return { requestCode, login, sessionUser, createSession };
 }
 
 module.exports = { createAuth };

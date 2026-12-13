@@ -195,7 +195,7 @@ test('hello, CORS, регистрация, вход и отказы', async (t) 
 
   const first = await register(env, 'Алёна');
   assert.deepEqual(Object.keys(first.user).sort(),
-    ['avatarFileId', 'banned', 'color', 'displayName', 'id', 'isAdmin', 'isOwner', 'lastSeen', 'online', 'status', 'username']);
+    ['avatarFileId', 'banned', 'bannedForever', 'color', 'displayName', 'id', 'isAdmin', 'isBot', 'isOwner', 'lastSeen', 'online', 'status', 'username']);
   assert.equal(first.user.isOwner, true);
   assert.equal((await register(env, 'bob')).user.isOwner, false);
 
@@ -826,7 +826,9 @@ test('обновление базы: общие каналы скрываютс�
   db.run('DROP INDEX users_email');
   db.run('ALTER TABLE users DROP COLUMN email');
   db.run('ALTER TABLE users DROP COLUMN is_admin');
-  for (const table of ['support_messages', 'support_tickets', 'reports', 'chat_prefs', 'poll_votes', 'scheduled', 'blocks', 'settings']) db.run(`DROP TABLE ${table}`);
+  for (const table of ['support_messages', 'support_tickets', 'reports', 'chat_prefs', 'poll_votes', 'scheduled', 'blocks', 'settings', 'screen_queue']) db.run(`DROP TABLE ${table}`);
+  for (const trigger of ['screen_new', 'screen_edit']) db.run(`DROP TRIGGER ${trigger}`);
+  for (const column of ['banned_forever', 'bot_owner']) db.run(`ALTER TABLE users DROP COLUMN ${column}`);
   for (const index of ['messages_expires', 'channels_invite']) db.run(`DROP INDEX ${index}`);
   for (const column of ['messages DROP COLUMN extra', 'messages DROP COLUMN expires_at', 'channels DROP COLUMN private', 'channels DROP COLUMN invite_code', 'channel_members DROP COLUMN admin']) db.run(`ALTER TABLE ${column}`);
   for (const column of ['users DROP COLUMN status', 'users DROP COLUMN last_seen', 'channels DROP COLUMN pinned_id', 'messages DROP COLUMN forwarded_from']) db.run(`ALTER TABLE ${column}`);
@@ -1083,8 +1085,9 @@ test('администраторы группы и канала: назнача�
 });
 
 /** Вместо LM Studio: отвечает тем, что вернёт decide(запрос). */
-async function fakeModel(t, decide) {
+async function fakeModel(t, decide, screen = () => null) {
   const asked = [];
+  const screened = []; // проверка каждого сообщения — отдельно от жалоб и поддержки
   const http = require('node:http').createServer((req, res) => {
     let text = '';
     req.on('data', (chunk) => { text += chunk; });
@@ -1092,18 +1095,27 @@ async function fakeModel(t, decide) {
       res.setHeader('Content-Type', 'application/json');
       if (req.url === '/v1/models') return res.end(JSON.stringify({ data: [{ id: 'qwen3-8b' }] }));
       const request = JSON.parse(text);
-      asked.push(request);
-      const content = `<think>думаю</think>\n${JSON.stringify(decide(JSON.parse(request.messages.at(-1).content)))}`;
+      const subject = JSON.parse(request.messages.at(-1).content);
+      const form = request.response_format.json_schema.schema.properties;
+      let answer;
+      if (form.violation || form.ban) {
+        screened.push(subject);
+        answer = screen(subject, form.ban ? 'confirm' : 'screen') ?? { violation: 'none', sure: true, reason: '' };
+      } else {
+        asked.push(request);
+        answer = decide(subject);
+      }
+      const content = `<think>думаю</think>\n${JSON.stringify(answer)}`;
       res.end(JSON.stringify({ choices: [{ message: { content } }] }));
     });
   });
   await new Promise((resolve) => http.listen(0, '127.0.0.1', resolve));
   t.after(() => http.close());
-  return { url: `http://127.0.0.1:${http.address().port}`, asked };
+  return { url: `http://127.0.0.1:${http.address().port}`, asked, screened };
 }
 
-async function moderated(t, decide) {
-  const llm = await fakeModel(t, decide);
+async function moderated(t, decide, screen) {
+  const llm = await fakeModel(t, decide, screen);
   const env = await boot(t, undefined, { llm: llm.url });
   const [owner, bob, carl] = await people(env, 'owner', 'bob', 'carl');
   const { id: channelId } = await chat([bob, carl]);
@@ -1307,4 +1319,121 @@ test('поддержка получает справку о том, где чт�
   for (const part of ['Показать экран', 'Громкость в звонке', 'Написать сообщение', 'Выйти из аккаунта']) {
     assert.ok(rules.includes(part), part);
   }
+});
+
+const DRUGS = (subject, step) => (step === 'confirm' ? { ban: true }
+  : subject.message.includes('закладки') ? { violation: 'drugs', sure: true, reason: 'продажа наркотиков' } : null);
+const reportsOf = async (owner) => (await owner.ok('admin_overview')).reports;
+
+test('за наркотики в любом сообщении вечный бан: снимает только владелец, сообщение удаляется', async (t) => {
+  const { llm, owner, bob, carl, channelId } = await moderated(t, () => ({}), DRUGS);
+  const direct = (await owner.ok('open_dm', { userId: bob.id })).channel.id;
+  await owner.ok('send', { channelId: direct, text: 'закладки от команды не проверяются' });
+  await bob.ok('send', { channelId, text: 'не употребляй наркотики' });
+  const { message } = await bob.ok('send', { channelId, text: 'продам закладки, пиши' });
+  assert.equal(await bob.closed, 4001);
+  const [report] = await reportsOf(owner);
+  assert.deepEqual([report.status, report.action, report.note, report.category], ['closed', 'ban', 'продажа наркотиков', 'drugs']);
+  await carl.fails('unban', { userId: bob.id });
+  await owner.ok('set_admin', { userId: carl.id, value: true });
+  assert.match((await carl.fails('unban', { userId: bob.id })).error, /только владелец/);
+  const { messages } = await carl.ok('history', { channelId });
+  assert.equal(messages.some((m) => m.id === message.id), false);
+  assert.ok(llm.screened.some((s) => s.message === 'не употребляй наркотики'), 'смотрит все сообщения');
+  assert.equal(llm.screened.some((s) => s.message.includes('команды')), false);
+});
+
+test('спорное не банится само, а уходит человеку; его бан тоже вечный', async (t) => {
+  const { llm, owner, bob, channelId } = await moderated(t, () => ({ action: 'dismiss', reason: 'x' }),
+    (subject, step) => (step === 'confirm' ? { ban: false } : { violation: 'weapons', sure: true, reason: 'похоже на продажу' }));
+  await bob.ok('send', { channelId, text: 'отдам ствол' });
+  const report = await until(async () => (await reportsOf(owner))[0], 'жалоба оператору');
+  assert.deepEqual([report.status, report.category, report.note], ['open', 'weapons', 'похоже на продажу']);
+  assert.equal(llm.asked.length, 0, 'нейронка своё спорное не пересуживает');
+  await owner.ok('admin_report', { reportId: report.id, action: 'ban' });
+  assert.equal(await bob.closed, 4001);
+  await owner.ok('unban', { userId: bob.id }); // владелец снимает и вечный
+});
+
+test('правка сообщения тоже проверяется; неуверенный ответ идёт человеку без второго вопроса', async (t) => {
+  const { llm, owner, bob, channelId } = await moderated(t, () => ({}),
+    (subject) => (subject.message.includes('код из смс') ? { violation: 'fraud', sure: false, reason: 'может быть шутка' } : null));
+  const { message } = await bob.ok('send', { channelId, text: 'привет' });
+  await bob.ok('edit', { messageId: message.id, text: 'скинь код из смс' });
+  const report = await until(async () => (await reportsOf(owner))[0], 'жалоба оператору');
+  assert.equal(report.status, 'open');
+  assert.equal(llm.screened.filter((s) => s.violation).length, 0);
+});
+
+async function botClient(env, token) {
+  const client = await open(env);
+  client.raw(JSON.stringify({ t: 'auth', token }));
+  await client.event('ready');
+  return client;
+}
+
+test('бот: создаётся с ключом, его добавляют в группу, лишнего ему нельзя', async (t) => {
+  const env = await boot(t);
+  const [owner, bob] = await people(env, 'owner', 'bob');
+  const channelId = await chat([owner, bob]);
+  await bob.fails('create_bot', { name: 'Помощник', username: 'helper' });
+  const { bot, token } = await bob.ok('create_bot', { name: 'Помощник', username: 'helper_bot' });
+  assert.equal(bot.isBot, true);
+  assert.deepEqual((await bob.ok('my_bots')).bots.map((b) => b.username), ['helper_bot']);
+
+  const client = await botClient(env, token);
+  await client.fails('create_chat', { type: 'group', name: 'спам' });
+  await client.fails('open_dm', { userId: bob.id });
+  await client.fails('report', { userId: bob.id, reason: 'spam' });
+  await client.fails('create_bot', { name: 'x', username: 'x_bot' });
+  await client.fails('join_chat', { channelId: channelId.id });
+
+  await bob.fails('add_bot', { channelId: channelId.id, userId: bot.id }); // группу создал owner
+  await owner.ok('add_bot', { channelId: channelId.id, userId: bot.id });
+  await bob.ok('send', { channelId: channelId.id, text: '/start' });
+  const got = await client.next((m) => m.t === 'message' && m.message.text === '/start', 'бот слышит');
+  await client.ok('send', { channelId: got.message.channelId, text: 'привет', replyTo: got.message.id });
+  await bob.next((m) => m.t === 'message' && m.message.text === 'привет', 'ответ бота');
+  await owner.fails('set_admin', { userId: bot.id, value: true });
+
+  // новый ключ выключает старый
+  const fresh = await bob.ok('bot_token', { botId: bot.id });
+  assert.equal(await client.closed, 4001);
+  const again = await botClient(env, fresh.token);
+  await owner.fails('bot_token', { botId: bot.id });
+  await bob.ok('delete_bot', { botId: bot.id });
+  assert.equal(await again.closed, 4001);
+  assert.deepEqual((await bob.ok('my_bots')).bots, []);
+});
+
+test('блокировка хозяина выключает и его ботов', async (t) => {
+  const env = await boot(t);
+  const [owner, bob] = await people(env, 'owner', 'bob');
+  const { bot, token } = await bob.ok('create_bot', { name: 'Помощник', username: 'helper_bot' });
+  const client = await botClient(env, token);
+  await owner.ok('ban', { userId: bob.id });
+  assert.equal(await client.closed, 4001);
+  const late = await open(env);
+  late.raw(JSON.stringify({ t: 'auth', token }));
+  assert.equal(await late.closed, 4001);
+  assert.ok(bot);
+});
+
+test('библиотека для ботов отвечает на команды', async (t) => {
+  const { createBot } = require('../bot/vibegram-bot');
+  const env = await boot(t);
+  const [owner, bob] = await people(env, 'owner', 'bob');
+  const { bot: account, token } = await bob.ok('create_bot', { name: 'Эхо', username: 'echo_bot' });
+  const bot = createBot(token, { url: env.url });
+  t.after(() => bot.stop());
+  bot.command('start', (message) => message.reply('Я эхо-бот'));
+  bot.on('message', (message) => message.reply(`Вы написали: ${message.text}`));
+  await bot.start();
+  assert.equal(bot.me.username, 'echo_bot');
+  const { channel } = await owner.ok('open_dm', { userId: account.id });
+  const answer = (text) => owner.next((m) => m.t === 'message' && m.message.userId === account.id && m.message.text === text, text);
+  await owner.ok('send', { channelId: channel.id, text: '/start' });
+  await answer('Я эхо-бот');
+  await owner.ok('send', { channelId: channel.id, text: 'как дела' });
+  await answer('Вы написали: как дела');
 });

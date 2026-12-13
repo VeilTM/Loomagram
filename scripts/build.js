@@ -19,12 +19,12 @@ function writeConfig(name, value) {
 
 const { buildPtt } = require('./ptt');
 
-function config({ appId, productName, win, extraResources, publish = null, ...rest }) {
+function config({ appId, productName, win, extraResources, publish = null, folder = '', ...rest }) {
   return {
     publish, // откуда программа берёт обновления; null — не обновляется
     appId,
     productName,
-    directories: { output: process.env.VIBEGRAM_OUT || 'dist', buildResources: 'build' }, // своя папка — если программы из dist сейчас запущены
+    directories: { output: path.join(process.env.VIBEGRAM_OUT || 'dist', folder), buildResources: 'build' }, // своя папка — если программы из dist сейчас запущены
     files: ['src/**/*', 'package.json'],
     extraResources: [...extraResources, { from: 'build/ptt.exe', to: 'ptt.exe' }],
     win: { target: win, icon: 'build/icon.png', signExecutable: false },
@@ -50,6 +50,10 @@ async function main() {
       // своё имя, иначе установщик встанет в папку обычной программы
       extraMetadata: { name: 'vibegram-server' },
       win: ['portable', 'nsis'],
+      // своя папка: у сервера свой latest.yml, и клиентский не должен его затирать
+      folder: 'server',
+      // приватный репозиторий: ключ владелец вводит уже в программе
+      publish: [{ provider: 'github', owner: 'VeilTM', repo: 'vibegram-server', private: true }],
       extraResources: [
         { from: serverFile, to: 'vibegram.json' },
         { from: 'bin/cloudflared.exe', to: 'cloudflared.exe' },

@@ -537,6 +537,7 @@
       ['users', 'Информация', () => VG.app.togglePanel('members')],
       ...VG.sidebar.prefEntries(channel),
       channel.kind !== 'dm' && store.canManage(channel) && ['users', 'Пригласить', () => VG.extras.invite(channel)],
+      channel.kind !== 'dm' && store.canManage(channel) && ['plus', 'Добавить бота', () => VG.dialogs.addBot(channel)],
       store.owns(channel) && ['server', channel.private ? 'Сделать открытой' : 'Сделать закрытой', () => net.request('set_private', { channelId: channel.id, value: !channel.private }).catch((e) => VG.toast(e.message, 'error'))],
       ...VG.dialogs.exits(channel),
     ])));

@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { isInstalled, createAutostart, createUpdater, startHidden, markHidden } = require('../src/main/updater');
+const { createUpdateKey } = require('../src/main/update-key');
 
 const folder = (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vibegram-updater-'));
@@ -109,4 +110,57 @@ test('после тихого обновления программа запус
   assert.equal(startHidden(['app.exe'], dir), false);
   markHidden(dir, Date.now() - 60 * 60 * 1000); // обновление не удалось: давнюю отметку не слушаем
   assert.equal(startHidden(['app.exe'], dir), false);
+});
+
+test('сервер: перед установкой сначала останавливается, установленность — по своему деинсталлятору', async (t) => {
+  const dir = folder(t);
+  fs.writeFileSync(path.join(dir, 'Uninstall Vibegram Server.exe'), '');
+  assert.equal(isInstalled(path.join(dir, 'x.exe'), 'Vibegram Server'), true);
+  assert.equal(isInstalled(path.join(dir, 'x.exe')), false);
+
+  const autoUpdater = fakeUpdater();
+  const order = [];
+  autoUpdater.quitAndInstall = () => order.push('install');
+  const updater = createUpdater({
+    autoUpdater, isHidden: () => true, isBusy: async () => false,
+    beforeInstall: async () => { await settle(); order.push('stop'); },
+  });
+  t.after(() => updater.stop());
+  updater.start();
+  updater.start(); // повторный вызов не подписывается второй раз
+  assert.equal(autoUpdater.listenerCount('update-downloaded'), 1);
+  autoUpdater.emit('update-downloaded', { version: '2.0.0' });
+  await settle();
+  await settle();
+  await settle();
+  assert.deepEqual(order, ['stop', 'install']);
+});
+
+test('ключ обновлений: проверяется на GitHub и хранится только зашифрованным', async (t) => {
+  const file = path.join(folder(t), 'update.json');
+  let status = 200;
+  const seen = [];
+  const store = createUpdateKey({
+    file,
+    encrypt: (text) => Buffer.from([...text].reverse().join('')),
+    decrypt: (data) => [...data.toString()].reverse().join(''),
+    fetch: async (url, options) => { seen.push([url, options.headers.Authorization]); return { status, ok: status === 200 }; },
+  });
+  const key = 'github_pat_' + 'A1'.repeat(20);
+
+  assert.equal(store.read(), null);
+  await assert.rejects(store.save('пароль'), /не похоже на ключ/);
+  assert.equal(seen.length, 0);
+  status = 401;
+  await assert.rejects(store.save(key), /не принял/);
+  status = 404;
+  await assert.rejects(store.save(key), /vibegram-server/);
+  assert.equal(store.read(), null);
+  status = 200;
+  await store.save(`  ${key}\n`);
+  assert.equal(store.read(), key);
+  assert.ok(!fs.readFileSync(file, 'utf8').includes(key));
+  assert.deepEqual(seen.at(-1), ['https://api.github.com/repos/VeilTM/vibegram-server/releases/latest', `Bearer ${key}`]);
+  store.remove();
+  assert.equal(store.read(), null);
 });

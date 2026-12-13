@@ -42,7 +42,7 @@ function staffHandlers(ctx) {
   const publicReport = (r) => ({
     id: r.id, reporterId: r.reporter_id, targetId: r.target_id, messageId: r.message_id,
     text: r.text, fileName: r.file_name, reason: r.reason, comment: r.comment,
-    status: r.status, action: r.action, resolvedBy: r.resolved_by, createdAt: r.created_at, note: r.note,
+    status: r.status, action: r.action, resolvedBy: r.resolved_by, createdAt: r.created_at, note: r.note, category: r.category,
   });
 
   // staff: ответ команды. Кто именно из команды ответил, человеку не сообщаем.
@@ -70,8 +70,10 @@ function staffHandlers(ctx) {
 
   // note — объяснение нейронки; у решений, принятых человеком, его нет.
   function resolveReport(staff, report, action, note = '') {
-    if (action === 'ban') ctx.ban(staff, requireUser(report.target_id), false);
-    if (action === 'delete_message') {
+    // у жалобы с категорией (проверка сообщений) бан вечный, а само сообщение удаляется
+    const forever = action === 'ban' && Boolean(report.category);
+    if (action === 'ban') ctx.ban(staff, requireUser(report.target_id), false, forever);
+    if (action === 'delete_message' || forever) {
       const message = report.message_id ? model.messageRow(report.message_id) : undefined;
       if (message) {
         db.run('DELETE FROM messages WHERE id = ?', message.id);
@@ -196,6 +198,7 @@ function staffHandlers(ctx) {
       check(model.userRow(conn.userId).is_owner === 1, 'Это может только владелец сервера', 403);
       const user = requireUser(userId);
       check(user.is_owner !== 1, 'Владелец и так главный');
+      check(user.bot_owner === null, 'Бота нельзя сделать администратором');
       db.run('UPDATE users SET is_admin = ? WHERE id = ?', value === true ? 1 : 0, user.id);
       hub.broadcast({ t: 'user', user: model.publicUser(model.userRow(user.id)) });
       changed();

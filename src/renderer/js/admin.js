@@ -117,7 +117,8 @@
   function reportCard(r) {
     const open = r.status === 'open';
     const act = (action, text, kind, question) => button(text, kind, async () => {
-      if (question && !(await VG.confirmDialog(question, 'Отменить это действие будет нельзя.', text))) return;
+      const warning = action === 'ban' && r.category ? 'Снять такой бан сможет только владелец. Сообщение удалится.' : 'Отменить это действие будет нельзя.';
+      if (question && !(await VG.confirmDialog(question, warning, text))) return;
       await request('admin_report', { reportId: r.id, action }).catch(() => {});
     });
     return el('article', { class: 'admin-card' + (open ? '' : ' done') },
@@ -130,10 +131,11 @@
         ? el('footer', {},
           act('dismiss', 'Отклонить', 'btn-ghost'),
           r.messageId ? act('delete_message', 'Удалить сообщение', '') : null,
-          act('ban', 'Заблокировать', 'btn-danger', `Заблокировать ${store.user(r.targetId).displayName}?`))
+          act('ban', r.category ? 'Бан навсегда' : 'Заблокировать', 'btn-danger',
+            `Заблокировать ${store.user(r.targetId).displayName}${r.category ? ' навсегда' : ''}?`))
         : el('p', { class: 'hint', text: `Решено: ${ACTIONS[r.action] || r.action}, ${r.note ? 'нейронкой' : store.user(r.resolvedBy).displayName}` }),
       r.note ? el('p', { class: 'admin-note', text: r.note }) : null,
-      !open && r.action === 'ban' && store.user(r.targetId).banned
+      !open && r.action === 'ban' && store.user(r.targetId).banned && (store.me.isOwner || !store.user(r.targetId).bannedForever)
         ? el('footer', {}, button('Снять бан', '', () => request('unban', { userId: r.targetId }).then(refresh).catch(() => {})))
         : null);
   }
@@ -144,14 +146,14 @@
     const box = el('input', { type: 'checkbox', checked: state.enabled, disabled: !store.me.isOwner });
     box.addEventListener('change', () => request('set_assistant', { value: box.checked }).then(refresh).catch(() => { box.checked = state.enabled; }));
     return el('div', { class: 'admin-ai' },
-      el('label', { class: 'check' }, box, 'Нейронка сама решает жалобы и отвечает в поддержку'),
+      el('label', { class: 'check' }, box, 'Нейронка проверяет все сообщения, решает жалобы и отвечает в поддержку'),
       state.enabled && state.error ? el('p', { class: 'form-error', text: state.error }) : null);
   }
 
   function peopleRow(user) {
     const self = user.id === store.me.id;
     const protectedUser = user.isOwner || self || (user.isAdmin && !store.me.isOwner);
-    const role = user.isOwner ? 'владелец' : user.isAdmin ? 'администратор' : user.banned ? 'заблокирован' : '';
+    const role = user.isOwner ? 'владелец' : user.isAdmin ? 'администратор' : user.bannedForever ? 'заблокирован навсегда' : user.banned ? 'заблокирован' : '';
     const run = (t, params) => request(t, params).then(refresh).catch(() => {});
     return el('div', { class: 'admin-row' }, person(user.id),
       el('span', { class: 'admin-tag', text: role, hidden: !role }),
@@ -159,7 +161,7 @@
         ? button(user.isAdmin ? 'Снять права' : 'Сделать администратором', 'btn-ghost',
           () => run('set_admin', { userId: user.id, value: !user.isAdmin }))
         : null,
-      protectedUser ? null
+      protectedUser || (user.bannedForever && !store.me.isOwner) ? null
         : button(user.banned ? 'Разблокировать' : 'Заблокировать', user.banned ? '' : 'btn-danger', async () => {
           if (!user.banned && !(await VG.confirmDialog(`Заблокировать ${user.displayName}?`,
             'Вход с этого аккаунта и его адреса будет закрыт, сообщения останутся.', 'Заблокировать'))) return;

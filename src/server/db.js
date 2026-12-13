@@ -285,6 +285,22 @@ function openDb(dataDir) {
         `);
       });
     }
+    // Версия 11: проверка всех сообщений нейронкой, вечный бан и боты.
+    if (db.get('PRAGMA user_version').user_version === 10) {
+      db.tx(() => {
+        raw.exec(`
+          ALTER TABLE users ADD COLUMN banned_forever INTEGER NOT NULL DEFAULT 0;
+          ALTER TABLE users ADD COLUMN bot_owner INTEGER;
+          ALTER TABLE reports ADD COLUMN category TEXT;
+          CREATE TABLE screen_queue (message_id INTEGER PRIMARY KEY);
+          CREATE TRIGGER IF NOT EXISTS screen_new AFTER INSERT ON messages
+            BEGIN INSERT OR IGNORE INTO screen_queue (message_id) VALUES (NEW.id); END;
+          CREATE TRIGGER IF NOT EXISTS screen_edit AFTER UPDATE OF text ON messages
+            BEGIN INSERT OR IGNORE INTO screen_queue (message_id) VALUES (NEW.id); END;
+          PRAGMA user_version = 11;
+        `);
+      });
+    }
   } catch (error) {
     raw.close();
     throw error;

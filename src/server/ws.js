@@ -6,6 +6,7 @@ const { messageHandlers } = require('./handlers/messages');
 const { channelHandlers } = require('./handlers/channels');
 const { moderationHandlers } = require('./handlers/moderation');
 const { staffHandlers } = require('./handlers/staff');
+const { botHandlers, BOT_REQUESTS } = require('./handlers/bots');
 
 const MAX_FRAME = 1024 * 1024; // ключевой кадр демонстрации экрана
 const MAX_TEXT = 256 * 1024;
@@ -33,6 +34,7 @@ function attachWs(server, ctx) {
     ...channelHandlers(ctx),
     ...moderationHandlers(ctx),
     ...staffHandlers(ctx),
+    ...botHandlers(ctx),
     voice_join: (conn, { channelId }) => voice.join(conn, channelId),
     voice_leave: (conn) => voice.leave(conn),
     voice_update: (conn, request) => voice.update(conn, request),
@@ -48,8 +50,10 @@ function attachWs(server, ctx) {
     try {
       if (!conn.bucket.take()) throw new ApiError(429, 'Слишком много запросов');
       if (typeof t !== 'string' || !Object.hasOwn(handlers, t)) throw new ApiError(400, 'Неизвестный запрос');
+      if (conn.bot && !BOT_REQUESTS.has(t)) throw new ApiError(403, 'Ботам это недоступно');
       const result = handlers[t](conn, request);
       hub.send(conn, { t: 'ok', rid, ...result });
+      if (t === 'send' || t === 'edit' || t === 'forward') ctx.assistant?.kick(); // новое проверяется сразу
     } catch (error) {
       if (!(error instanceof ApiError)) console.error('[vibegram] ws', t, error);
       hub.send(conn, {
@@ -72,6 +76,7 @@ function attachWs(server, ctx) {
       return false;
     }
     conn.userId = user.id;
+    conn.bot = user.bot_owner !== null;
     conn.media = media === 1;
     conn.camera = conn.media && camera === 1;
     const first = hub.add(conn);

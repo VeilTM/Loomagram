@@ -128,6 +128,7 @@ function createHost({ dataDir, cloudflaredPath, onStatus = () => {}, rendezvous,
       return server.backup(dir);
     },
     isRunning: () => Boolean(server),
+    busy: () => Boolean(server?.busy?.()),
   };
 }
 

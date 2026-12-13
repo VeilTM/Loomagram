@@ -1,0 +1,156 @@
+/* Современная отделка: панели-карточки на тёмной подложке, крупные скругления, поле ввода капсулой.
+   Подключается после остальных стилей и общая для программы, сервера и админки. */
+
+:root {
+  --canvas: #090b0f;
+  --deep: #101319;
+  --side: #161a22;
+  --main: #12151c;
+  --raised: #1f2530;
+  --hover: #29303d;
+  --line: #2b313d;
+  --text: #eef1f6;
+  --soft: #c3c9d5;
+  --muted: #8a93a5;
+  --amber: #f0ad52;
+  --amber-ink: #221503;
+  --mint: #4fd1a0;
+  --radius: 11px;
+  --panel: 18px;
+}
+:root[data-theme="light"] {
+  --canvas: #dfe3ea;
+  --deep: #f1f3f7;
+  --side: #ffffff;
+  --main: #f7f8fb;
+  --raised: #edf0f5;
+  --hover: #e2e7ef;
+  --line: #dbe0e9;
+}
+
+body { background: var(--canvas); -webkit-font-smoothing: antialiased; }
+h1, h2, h3, .brand { letter-spacing: -.01em; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+
+/* ---------- каркас ---------- */
+.app { gap: 8px; padding: 8px 8px 8px 0; background: var(--canvas); }
+.rail { width: 76px; background: transparent; margin-right: -2px; }
+.sidebar, .main, .rightbar { border: 0; border-radius: var(--panel); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .045); }
+.sidebar, .main { overflow: hidden; }
+.main { background: var(--deep); }
+.rail-menu { border-radius: 14px; margin: 0 10px; height: 52px; }
+.rail-menu:hover { background: var(--side); }
+.folder { margin: 2px 8px; padding: 9px 2px; border-radius: 14px; }
+.folder:hover:not(.active) { background: var(--side); }
+.folder.active { background: color-mix(in srgb, var(--amber) 16%, transparent); color: var(--amber); }
+
+/* ---------- список чатов ---------- */
+.side-head { height: 64px; padding: 0 12px; }
+input[type="search"]#chat-filter { height: 40px; padding: 0 16px; border-radius: 20px; background: var(--deep); border: 1px solid transparent; }
+input[type="search"]#chat-filter:focus { border-color: var(--amber); }
+.sidebar > .status { margin: 0 10px 6px; padding: 7px 12px; border-radius: 12px; }
+.side-scroll { padding: 2px 8px 90px; }
+.chat-row { gap: 12px; margin-bottom: 2px; padding: 10px; border-radius: 14px; }
+.chat-row:hover { background: var(--raised); }
+.chat-row.current { background: color-mix(in srgb, var(--amber) 15%, var(--side)); }
+.chat-row.current .avatar .presence { border-color: color-mix(in srgb, var(--amber) 15%, var(--side)); }
+.chat-row .avatar { --size: 46px; }
+.chat-row.has-voice { border-radius: 14px 14px 0 0; }
+.voice-members { border-radius: 0 0 14px 14px; }
+.badge { min-width: 21px; border-radius: 11px; line-height: 21px; }
+.fab { width: 56px; height: 56px; border-radius: 19px; box-shadow: 0 10px 26px color-mix(in srgb, var(--amber) 32%, transparent); }
+.callbar { border-top: 0; margin: 0 8px 8px; border-radius: 16px; }
+.update-bar { margin: 0 10px 8px; border-radius: 12px; }
+
+/* ---------- шапка и лента ---------- */
+.chat-head { height: 64px; padding: 0 12px 0 14px; border-bottom: 1px solid var(--line); }
+.chat-title h1 { font-size: 17px; }
+.title-btn { border-radius: 14px; }
+.icon-btn { width: 38px; height: 38px; border-radius: 12px; }
+.icon-btn.small { width: 28px; height: 28px; border-radius: 9px; }
+.pinbar { border-top: 0; border-bottom: 1px solid var(--line); }
+.feed-inner { padding-bottom: 10px; }
+.history-start, .day span, .new-divider span { padding: 4px 12px; border-radius: 999px; background: var(--raised); }
+.new-divider span { background: color-mix(in srgb, var(--amber) 20%, var(--deep)); color: var(--amber); }
+
+.bubble { padding: 8px 14px 9px; border-radius: 18px; background: var(--raised); }
+.msg.own .bubble { background: color-mix(in srgb, var(--amber) 24%, var(--side)); }
+.msg.tail:not(.own) .bubble { border-bottom-left-radius: 6px; }
+.msg.tail.own .bubble { border-bottom-right-radius: 6px; }
+.msg.own .meta { color: color-mix(in srgb, var(--amber) 55%, var(--soft)); }
+.quote { border-radius: 6px 10px 10px 6px; }
+.file-card { border-radius: 14px; }
+.msg-actions { top: -18px; border-radius: 14px; box-shadow: 0 8px 22px rgba(0, 0, 0, .35); }
+.empty { border-radius: var(--panel); }
+.jump-down { border-radius: 50%; }
+:root[data-theme="light"] .msg.own .bubble { background: #fbe9cb; }
+:root[data-theme="light"] .msg:not(.own) .bubble { box-shadow: 0 1px 2px rgba(20, 30, 50, .08); }
+:root[data-theme="light"] .msg.own .meta { color: #86641f; }
+
+/* ---------- поле ввода ---------- */
+.composer-wrap { padding: 0 16px 14px; }
+.composer { border: 1px solid var(--line); border-radius: 26px; background: var(--side); box-shadow: 0 8px 24px rgba(0, 0, 0, .22); overflow: hidden; }
+.composer:focus-within { border-color: color-mix(in srgb, var(--amber) 55%, var(--line)); }
+.composer-row { padding: 6px 10px; }
+.composer-row textarea { padding: 9px 6px; }
+.send-btn { width: 52px; height: 52px; border-radius: 50%; }
+.send-btn:disabled { background: var(--side); }
+.blocked-bar, .readonly { margin: 0 16px 14px; border-radius: 22px; }
+.drop-veil { border-radius: var(--panel); }
+
+/* ---------- сведения ---------- */
+.rightbar > .panel-head { height: 64px; }
+.info-card { border-bottom: 1px solid var(--line); }
+.member { width: calc(100% - 16px); margin: 0 8px; padding: 8px; border-radius: 12px; }
+.info-exits .menu-item { border-radius: 12px; margin: 0 8px; width: calc(100% - 16px); padding: 10px; }
+
+/* ---------- меню, окна, всплывающее ---------- */
+.drawer { border-radius: 0 var(--panel) var(--panel) 0; }
+.menu-item { width: calc(100% - 16px); margin: 0 8px; padding: 11px 12px; border-radius: 12px; }
+.popover, .popover.menu { border-radius: 16px; box-shadow: 0 18px 46px rgba(0, 0, 0, .42); }
+.popover.menu { padding: 6px; }
+.popover.menu .menu-item { width: 100%; margin: 0; padding: 9px 12px; border-radius: 10px; }
+.modal { border-radius: 22px; box-shadow: 0 34px 90px rgba(0, 0, 0, .55); }
+.modal::backdrop { background: rgba(5, 7, 10, .62); backdrop-filter: blur(5px); }
+.modal-head { padding: 18px 16px 6px 24px; }
+.modal-body { padding: 10px 24px 22px; }
+.modal-actions { padding: 14px 24px; }
+.toast { border-left-width: 3px; border-radius: 14px; }
+.incoming-card { border-radius: 22px; }
+
+/* ---------- кнопки и поля ---------- */
+.btn { padding: 9px 18px; border-color: transparent; }
+.btn-ghost:hover:not(:disabled) { background: var(--hover); }
+.btn-danger { border-color: color-mix(in srgb, var(--danger) 55%, transparent); }
+.small-btn { padding: 5px 12px; border-radius: 9px; }
+input[type="text"], input[type="password"], input[type="email"], input[type="search"], textarea, select { border-radius: 12px; }
+input[type="text"], input[type="password"], input[type="email"] { padding: 10px 14px; }
+input:focus, textarea:focus { box-shadow: 0 0 0 3px color-mix(in srgb, var(--amber) 22%, transparent); }
+.composer textarea:focus, #chat-filter:focus { box-shadow: none; }
+.copy-row code { border-radius: 10px; }
+.switch { width: 38px; height: 22px; border-radius: 11px; }
+.switch::after { width: 18px; height: 18px; }
+[aria-checked="true"] > .switch::after { transform: translateX(16px); }
+
+/* ---------- вход и ожидание ---------- */
+.screen { background: radial-gradient(900px 520px at 50% 0%, color-mix(in srgb, var(--amber) 9%, transparent), transparent 70%), var(--canvas); }
+.panel-form { width: min(420px, 100%); padding: 32px; border-radius: 26px; box-shadow: 0 30px 80px rgba(0, 0, 0, .35); }
+.btn-block { padding: 13px 18px; border-radius: 14px; }
+
+/* ---------- админ-панель ---------- */
+.admin-panel { background: var(--canvas); padding: 8px; gap: 8px; }
+.admin-head { border: 0; border-radius: var(--panel); background: var(--side); padding: 12px 18px; }
+.admin-tabs button { border-radius: 999px; padding: 8px 16px; }
+.admin-tabs button[aria-selected="true"] { background: color-mix(in srgb, var(--amber) 16%, transparent); color: var(--amber); }
+.admin-body { border-radius: var(--panel); background: var(--deep); }
+.admin-card, .admin-row, .admin-stats div { border-radius: 16px; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .045); }
+.admin-ticket { border-radius: 14px; }
+
+.update-settings { display: flex; flex-direction: column; gap: 10px; padding-top: 14px; border-top: 1px solid var(--line); }
+
+@media (max-width: 1199px) {
+  .rightbar { top: 8px; right: 8px; bottom: 8px; }
+}
+@media (max-width: 899px) {
+  .app { gap: 6px; padding: 6px 6px 6px 0; }
+}
