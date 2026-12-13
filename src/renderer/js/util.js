@@ -63,9 +63,10 @@ window.VG = window.VG || {};
     message: 'M4 5h16v11H9l-5 4z',
     warn: 'M12 4l9 16H3zM12 10v4M12 17h.01',
     menu: 'M4 6h16M4 12h16M4 18h16',
-    more: 'M12 5h.01M12 12h.01M12 19h.01',
+    more: 'M12 4.5a1 1 0 100 2 1 1 0 000-2zM12 11a1 1 0 100 2 1 1 0 000-2zM12 17.5a1 1 0 100 2 1 1 0 000-2z',
     down: 'M6 9l6 6 6-6',
     exit: 'M14 4H5v16h9M10 12h11M17 8l4 4-4 4',
+    block: 'M12 3a9 9 0 100 18 9 9 0 000-18zM5.7 5.7l12.6 12.6',
     shrink: 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5',
   };
 

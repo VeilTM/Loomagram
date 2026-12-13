@@ -15,7 +15,7 @@ const MAX_BACKLOG = { video: 1024 * 1024, audio: 2 * 1024 * 1024 };
  * Голосовые комнаты (только в памяти). Участие привязано к соединению,
  * пользователь одновременно находится не больше чем в одной комнате.
  */
-function createVoice({ model, hub, toChannel }) {
+function createVoice({ model, hub, toChannel, revive }) {
   const rooms = new Map(); // channelId -> Map<userId, {conn, muted, deafened, screen}>
 
   const participants = (channelId) =>
@@ -63,6 +63,8 @@ function createVoice({ model, hub, toChannel }) {
   function join(conn, channelId) {
     const channel = model.requireChannel(conn.userId, channelId);
     check(channel.kind === 'dm' || channel.type === 'group', 'Здесь нет голосового чата');
+    model.checkOpen(channel, conn.userId);
+    revive(channel);
     kickOthers(conn);
     if (conn.voiceChannel !== channel.id) {
       leave(conn);
@@ -131,7 +133,13 @@ function createVoice({ model, hub, toChannel }) {
       })
       .map((channelId) => ({ channelId, participants: participants(channelId) }));
 
-  return { join, leave, update, signal, relay, drop, expel, snapshot };
+  /** Звонок прерывается для всех: кто-то из двоих заблокировал другого. */
+  function close(channelId) {
+    for (const entry of rooms.get(channelId)?.values() ?? []) hub.send(entry.conn, { t: 'voice_kicked', reason: 'blocked' });
+    drop(channelId);
+  }
+
+  return { join, leave, update, signal, relay, drop, expel, close, snapshot };
 }
 
 module.exports = { createVoice };

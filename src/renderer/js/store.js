@@ -12,6 +12,8 @@
     cache: new Map(), // channelId -> {list, hasMore, loaded, loading, error}
     drafts: new Map(), // channelId -> {text, replyTo, editing, files}
     outbox: [], // неотправленные сообщения
+    blocked: new Set(), // кого я заблокировал
+    canBlock: false, // старый сервер не умеет блокировать и удалять личку
     typing: new Map(), // channelId -> Map(userId -> timer)
     unreadMarker: null, // id, после которого рисуется черта «Новые»
     panel: null, // 'members' | 'search' | null
@@ -27,6 +29,8 @@
       store.cache.clear();
       store.drafts.clear();
       store.outbox.length = 0;
+      store.blocked.clear();
+      store.canBlock = false;
       for (const map of store.typing.values()) for (const timer of map.values()) clearTimeout(timer);
       store.typing.clear();
     },
@@ -42,6 +46,11 @@
     dmPeer(channel) {
       const other = (channel.members || []).find((id) => id !== store.me.id);
       return store.user(other === undefined ? store.me.id : other);
+    },
+
+    // Личка, в которой я заблокировал собеседника: писать и звонить нельзя.
+    isClosed(channel) {
+      return channel?.kind === 'dm' && !store.isSaved(channel) && store.blocked.has(store.dmPeer(channel).id);
     },
 
     isSaved(channel) {
@@ -70,6 +79,7 @@
 
     // Группы, каналы и личные чаты: в канале пишет только его создатель.
     canPost(channel) {
+      if (store.isClosed(channel)) return false;
       return channel.kind !== 'channel' || channel.createdBy === store.me.id || Boolean(channel.admins?.includes(store.me.id));
     },
 

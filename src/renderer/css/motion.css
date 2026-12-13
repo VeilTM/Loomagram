@@ -21,8 +21,6 @@ input, textarea, .composer { transition: border-color .18s, box-shadow .18s, bac
 .folder:hover .icon { transform: translateY(-2px) scale(1.12); }
 .icon-btn:hover .icon { transform: scale(1.14); }
 .send-btn:not(:disabled):hover .icon { transform: translate(2px, -2px) rotate(8deg); }
-.chat-row .avatar, .welcome-icon { transition: transform .25s var(--spring); }
-.chat-row:hover .avatar { transform: scale(1.06); }
 .welcome-option:hover { transform: translateY(-2px); }
 .welcome-option:hover .welcome-icon { transform: scale(1.12) rotate(-6deg); }
 .emoji { transition: transform .15s var(--spring); }

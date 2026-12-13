@@ -826,7 +826,7 @@ test('обновление базы: общие каналы скрываютс�
   db.run('DROP INDEX users_email');
   db.run('ALTER TABLE users DROP COLUMN email');
   db.run('ALTER TABLE users DROP COLUMN is_admin');
-  for (const table of ['support_messages', 'support_tickets', 'reports', 'chat_prefs', 'poll_votes', 'scheduled']) db.run(`DROP TABLE ${table}`);
+  for (const table of ['support_messages', 'support_tickets', 'reports', 'chat_prefs', 'poll_votes', 'scheduled', 'blocks']) db.run(`DROP TABLE ${table}`);
   for (const index of ['messages_expires', 'channels_invite']) db.run(`DROP INDEX ${index}`);
   for (const column of ['messages DROP COLUMN extra', 'messages DROP COLUMN expires_at', 'channels DROP COLUMN private', 'channels DROP COLUMN invite_code', 'channel_members DROP COLUMN admin']) db.run(`ALTER TABLE ${column}`);
   for (const column of ['users DROP COLUMN status', 'users DROP COLUMN last_seen', 'channels DROP COLUMN pinned_id', 'messages DROP COLUMN forwarded_from']) db.run(`ALTER TABLE ${column}`);
@@ -1080,4 +1080,98 @@ test('администраторы группы и канала: назнача�
   await carl.fails('delete_channel', { channelId });
   await bob.ok('set_chat_admin', { channelId, userId: carl.id, value: false });
   await carl.fails('send', { channelId, text: 'снова нельзя' });
+});
+
+async function dmPair(t) {
+  const env = await boot(t);
+  const [, alice, bob] = await people(env, 'owner', 'alice', 'bob');
+  const { channel } = await alice.ok('open_dm', { userId: bob.id });
+  const first = (await alice.ok('send', { channelId: channel.id, text: 'старое сообщение' })).message;
+  await alice.drain();
+  await bob.drain();
+  return { env, alice, bob, id: channel.id, first };
+}
+
+test('блокировка закрывает личку в обе стороны, разблокировка открывает', async (t) => {
+  const { alice, bob, id, first } = await dmPair(t);
+  const theirs = (await bob.ok('send', { channelId: id, text: 'ответ' })).message;
+  await alice.ok('set_block', { userId: bob.id, value: true });
+  assert.deepEqual((await alice.event('blocks')).users, [bob.id]);
+
+  for (const client of [alice, bob]) {
+    await client.fails('send', { channelId: id, text: 'нет' });
+    await client.fails('voice_join', { channelId: id });
+    await client.fails('forward', { messageId: first.id, channelId: id });
+    await client.fails('react', { messageId: first.id, emoji: '👍' });
+    await client.fails('pin', { channelId: id, messageId: first.id });
+  }
+  await bob.fails('edit', { messageId: theirs.id, text: 'переписал' });
+  await bob.fails('send', { channelId: id, text: 'позже', sendAt: Date.now() + 60_000 });
+  await alice.drain();
+  await bob.ok('typing', { channelId: id });
+  await alice.none('typing');
+
+  await alice.ok('set_block', { userId: bob.id, value: false });
+  await bob.ok('send', { channelId: id, text: 'снова можно' });
+});
+
+test('блокировка обрывает идущий звонок и не трогает общие группы', async (t) => {
+  const { alice, bob, id } = await dmPair(t);
+  const group = await chat([alice, bob]);
+  await alice.ok('voice_join', { channelId: id });
+  await bob.ok('voice_join', { channelId: id });
+  await alice.drain();
+  await bob.drain();
+  await alice.ok('set_block', { userId: bob.id, value: true });
+  await bob.event('voice_kicked');
+  await bob.ok('send', { channelId: group.id, text: 'в группе можно' });
+});
+
+test('заблокировать себя нельзя, список блокировок приходит при входе', async (t) => {
+  const { env, alice, bob } = await dmPair(t);
+  await alice.fails('set_block', { userId: alice.id, value: true });
+  await alice.fails('set_block', { userId: 999, value: true });
+  await alice.ok('set_block', { userId: bob.id, value: true });
+  assert.deepEqual((await connect(env, alice.token)).ready.blocked, [bob.id]);
+});
+
+test('удаление лички у себя: пропадает, возвращается без старой переписки', async (t) => {
+  const { env, alice, bob, id, first } = await dmPair(t);
+  await alice.ok('pin', { channelId: id, messageId: first.id });
+  await alice.drain();
+  await alice.ok('clear_dm', { channelId: id });
+  assert.equal((await alice.event('channel_deleted')).channelId, id);
+  assert.equal((await connect(env, alice.token)).ready.channels.some((c) => c.id === id), false);
+  assert.equal((await bob.ok('history', { channelId: id })).messages.length, 1);
+
+  const next = (await bob.ok('send', { channelId: id, text: 'новое' })).message;
+  const back = (await alice.event('channel')).channel;
+  assert.deepEqual([back.id, back.pinnedMessage], [id, null]);
+  assert.equal((await alice.event('message')).message.id, next.id);
+  assert.deepEqual((await alice.ok('history', { channelId: id })).messages.map((m) => m.text), ['новое']);
+  assert.deepEqual((await alice.ok('search', { query: 'старое' })).messages, []);
+  assert.deepEqual((await alice.ok('search', { query: 'старое', channelId: id })).messages, []);
+
+  await alice.drain();
+  await bob.ok('delete', { messageId: next.id });
+  assert.equal((await alice.event('message_deleted')).last, null);
+});
+
+test('удалить у себя можно только личку с другим человеком', async (t) => {
+  const { alice, bob } = await dmPair(t);
+  const group = await chat([alice, bob]);
+  await alice.fails('clear_dm', { channelId: group.id });
+  const saved = (await alice.ok('open_dm', { userId: alice.id })).channel;
+  await alice.fails('clear_dm', { channelId: saved.id });
+});
+
+test('открыв удалённую личку, видишь её пустой; чужое open_dm её не возвращает', async (t) => {
+  const { env, alice, bob, id } = await dmPair(t);
+  await alice.ok('clear_dm', { channelId: id });
+  await alice.drain();
+  await bob.ok('open_dm', { userId: alice.id });
+  await alice.none('channel');
+  const { channel } = await alice.ok('open_dm', { userId: bob.id });
+  assert.deepEqual([channel.id, channel.last, channel.unread], [id, null, 0]);
+  assert.equal((await connect(env, alice.token)).ready.channels.some((c) => c.id === id), true);
 });

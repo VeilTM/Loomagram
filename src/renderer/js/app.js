@@ -119,6 +119,8 @@
   function onReady(msg) {
     store.me = msg.me;
     store.users = new Map(msg.users.map((u) => [u.id, u]));
+    store.canBlock = Array.isArray(msg.blocked);
+    store.blocked = new Set(msg.blocked || []);
     store.users.set(msg.me.id, { ...store.users.get(msg.me.id), ...msg.me });
     store.channels = new Map(msg.channels.map((c) => [c.id, c]));
     store.voice = new Map(msg.voice.map((room) => [room.channelId, room.participants]));
@@ -316,7 +318,12 @@
     net.on('presence', onPresence);
     net.on('user', (m) => upsertUser(m.user));
     net.on('voice_state', (m) => VG.voice.onState(m));
-    net.on('voice_kicked', () => VG.voice.kicked());
+    net.on('voice_kicked', ({ reason }) => VG.voice.kicked(reason));
+    net.on('blocks', ({ users }) => {
+      store.blocked = new Set(users);
+      VG.composer.paint();
+      VG.render();
+    });
     net.on('media', (packet) => VG.voice.onMedia(packet));
 
     window.vibegram.onHostStatus((status) => VG.dialogs.onHostStatus(status));
@@ -336,6 +343,9 @@
       } else if ((e.ctrlKey || e.metaKey) && e.code === 'KeyF') {
         e.preventDefault();
         VG.search.toggle(true);
+      } else if ((e.ctrlKey || e.metaKey) && e.code === 'KeyK') {
+        e.preventDefault();
+        VG.switcher.open();
       }
     });
 

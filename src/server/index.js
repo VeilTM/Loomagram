@@ -26,6 +26,16 @@ function createContext({ db, dataDir, accessToken, signChallenge, sendCode }) {
     }
   };
 
+  // Удалённая у себя личка возвращается, когда в ней снова пишут или звонят.
+  ctx.revive = (channel) => {
+    if (channel.kind !== 'dm') return;
+    for (const userId of model.memberIds(channel.id)) {
+      if (!model.isHidden(channel.id, userId)) continue;
+      db.run('UPDATE chat_prefs SET hidden = 0 WHERE user_id = ? AND channel_id = ?', userId, channel.id);
+      hub.sendUser(userId, { t: 'channel', channel: model.publicChannel(channel, userId) });
+    }
+  };
+
   ctx.auth = createAuth(ctx);
   ctx.files = createFiles(ctx);
   ctx.voice = createVoice(ctx);

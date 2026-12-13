@@ -261,6 +261,21 @@ function openDb(dataDir) {
         `);
       });
     }
+    if (db.get('PRAGMA user_version').user_version === 8) {
+      db.tx(() => {
+        raw.exec(`
+          CREATE TABLE blocks (
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            blocked_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            PRIMARY KEY (user_id, blocked_id)
+          );
+          -- «удалить чат у себя»: чат скрыт до нового сообщения, старая переписка не возвращается
+          ALTER TABLE chat_prefs ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
+          ALTER TABLE chat_prefs ADD COLUMN cleared_id INTEGER NOT NULL DEFAULT 0;
+          PRAGMA user_version = 9;
+        `);
+      });
+    }
   } catch (error) {
     raw.close();
     throw error;

@@ -47,14 +47,19 @@ async function main() {
     config: config({
       appId: 'app.vibegram.server',
       productName: 'Vibegram Server',
-      win: ['portable'],
+      // своё имя, иначе установщик встанет в папку обычной программы
+      extraMetadata: { name: 'vibegram-server' },
+      win: ['portable', 'nsis'],
       extraResources: [
         { from: serverFile, to: 'vibegram.json' },
         { from: 'bin/cloudflared.exe', to: 'cloudflared.exe' },
       ],
       portable: { artifactName: 'Vibegram-Server.exe', unpackDirName: 'VibegramServer' },
+      nsis: { artifactName: 'Vibegram-Server-Setup.exe', oneClick: true, perMachine: false, include: 'build/installer-server.nsh' },
     }),
   });
+
+  if (process.env.VIBEGRAM_ONLY === 'server') return;
 
   await builder.build({
     publish: 'never',

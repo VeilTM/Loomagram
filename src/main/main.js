@@ -89,7 +89,7 @@ function createWindow({ show = true } = {}) {
     height: 780,
     minWidth: 800,
     minHeight: 560,
-    backgroundColor: '#11131a',
+    backgroundColor: '#121213',
     title: 'Vibegram',
     icon: iconFile,
     autoHideMenuBar: true,

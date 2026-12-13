@@ -2,7 +2,6 @@
 .screen {
   height: 100%; overflow-y: auto; display: flex; padding: 32px 24px;
   background:
-    repeating-linear-gradient(90deg, transparent 0 46px, rgba(134, 165, 169, .05) 46px 48px),
     var(--deep);
 }
 .screen > * { margin: auto; }

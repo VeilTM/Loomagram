@@ -1,22 +1,22 @@
-/* Палитра «вечерний эфир»: морская глубина, тёплый янтарь сигнала, мята для «в сети». */
+/* Палитра: нейтральный графит; янтарь знака — только там, где нужно действие; зелёный значит «в сети». */
 :root {
-  --deep: #0e1b20;
-  --side: #122329;
-  --main: #172d34;
-  --raised: #1f3a42;
-  --hover: #24434c;
-  --line: #2b4b54;
-  --text: #e9f2ef;
-  --soft: #bdd2d2;
-  --muted: #86a5a9;
-  --amber: #f2b14c;
-  --amber-ink: #231804;
-  --mint: #5fd3a6;
-  --danger: #f27a70;
-  --danger-ink: #2a0b08;
+  --deep: #121213;
+  --side: #19191b;
+  --main: #202023;
+  --raised: #26262a;
+  --hover: #2f2f34;
+  --line: #36363c;
+  --text: #ececee;
+  --soft: #c2c2c8;
+  --muted: #8e8e97;
+  --amber: #dea253;
+  --amber-ink: #1d1406;
+  --mint: #62bd8c;
+  --danger: #e8685f;
+  --danger-ink: #260a08;
   --display: Bahnschrift, "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
   --body: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-  --radius: 10px;
+  --radius: 6px;
   color-scheme: dark;
 }
 
@@ -41,7 +41,7 @@ button:disabled { cursor: default; opacity: .45; }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: var(--line); border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
 ::-webkit-scrollbar-track { background: transparent; }
-::selection { background: rgba(242, 177, 76, .35); }
+::selection { background: rgba(222, 162, 83, .35); }
 
 .icon { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 
@@ -66,7 +66,7 @@ button:disabled { cursor: default; opacity: .45; }
 
 .icon-btn {
   display: inline-grid; place-items: center; flex: none; width: 34px; height: 34px;
-  padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--muted);
+  padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--soft);
 }
 .icon-btn:hover:not(:disabled) { background: var(--hover); color: var(--text); }
 .icon-btn.active { color: var(--amber); }
@@ -130,19 +130,19 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--amber); }
 
 .modal {
   width: min(440px, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 0;
-  border: 1px solid var(--line); border-radius: 14px; background: var(--side); color: var(--text);
+  border: 1px solid var(--line); border-radius: 8px; background: var(--side); color: var(--text);
   box-shadow: 0 24px 70px rgba(0, 0, 0, .5);
 }
 .modal[open] { display: flex; flex-direction: column; }
 .modal.wide { width: min(760px, calc(100vw - 32px)); }
-.modal::backdrop { background: rgba(5, 14, 17, .72); }
+.modal::backdrop { background: rgba(0, 0, 0, .68); }
 .modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 14px 6px 20px; }
 .modal-head h2 { overflow-wrap: anywhere; }
 .modal-body { display: flex; flex-direction: column; gap: 12px; padding: 8px 20px 18px; overflow-y: auto; }
 .modal-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--line); }
 
 .popover {
-  position: fixed; z-index: 30; padding: 10px; border: 1px solid var(--line); border-radius: 12px;
+  position: fixed; z-index: 30; padding: 10px; border: 1px solid var(--line); border-radius: 8px;
   background: var(--side); box-shadow: 0 14px 40px rgba(0, 0, 0, .45);
 }
 .emoji-grid { display: grid; grid-template-columns: repeat(8, 34px); gap: 2px; }
@@ -163,9 +163,6 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--amber); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; scroll-behavior: auto !important; }
 }
-
-/* буквенные аватарки с лёгким переливом */
-.avatar:not(.avatar-icon) { background: linear-gradient(165deg, color-mix(in srgb, var(--c, #5c7a80) 76%, #fff), var(--c, #5c7a80) 55%, color-mix(in srgb, var(--c, #5c7a80) 80%, #000)); }
 
 input[type="color"] { width: 30px; height: 30px; flex: none; padding: 4px; border: 0; border-radius: 50%; cursor: pointer; background: conic-gradient(#ef7d5b, #f2b14c, #8fca6b, #5cb8e0, #c58be8, #ef7d5b); }
 input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }

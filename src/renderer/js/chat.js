@@ -403,8 +403,10 @@
     const channel = store.channel();
     const inner = $('feed-inner');
     const writable = Boolean(channel) && store.canPost(channel);
+    const closed = store.isClosed(channel);
     $('composer-wrap').hidden = !writable;
-    $('readonly').hidden = !channel || writable;
+    $('blocked-bar').hidden = !closed;
+    $('readonly').hidden = !channel || writable || closed;
     inner.classList.toggle('dm', channel?.kind === 'dm' || channel?.kind === 'channel');
     if (!channel) {
       inner.classList.add('center');
@@ -528,18 +530,15 @@
 
     const inThisCall = VG.voice.channelId === channel.id;
     actionsBox.append(iconButton('search', 'Поиск (Ctrl+F)', () => VG.search.toggle(), store.panel === 'search' ? 'active' : ''));
-    if ((channel.kind === 'group' || (channel.kind === 'dm' && !saved)) && !inThisCall) {
+    if ((channel.kind === 'group' || (channel.kind === 'dm' && !saved)) && !inThisCall && !store.isClosed(channel)) {
       actionsBox.append(iconButton('phone', channel.kind === 'group' ? 'Голосовой чат' : 'Позвонить', () => VG.voice.join(channel.id)));
     }
-    const room = channel.kind === 'channel';
-    const joined = channel.kind !== 'dm' && channel.createdBy !== store.me.id;
     actionsBox.append(iconButton('more', 'Ещё', (e) => VG.sidebar.menu(e.currentTarget, [
       ['users', 'Информация', () => VG.app.togglePanel('members')],
       ...VG.sidebar.prefEntries(channel),
       channel.kind !== 'dm' && store.canManage(channel) && ['users', 'Пригласить', () => VG.extras.invite(channel)],
       store.owns(channel) && ['server', channel.private ? 'Сделать открытой' : 'Сделать закрытой', () => net.request('set_private', { channelId: channel.id, value: !channel.private }).catch((e) => VG.toast(e.message, 'error'))],
-      joined && ['exit', room ? 'Отписаться' : 'Выйти из группы', () => VG.dialogs.leaveChat(channel), true],
-      store.owns(channel) && ['trash', room ? 'Удалить канал' : 'Удалить группу', () => VG.dialogs.deleteChannel(channel), true],
+      ...VG.dialogs.exits(channel),
     ])));
   }
 
@@ -551,8 +550,8 @@
     if (!message) return;
     bar.append(el('button', { type: 'button', class: 'pin-text', onclick: () => jumpTo(channel.id, message.id) },
       el('b', { text: 'Закреплённое сообщение' }),
-      el('span', { text: message.text ? VG.plain(message.text) : message.fileName || 'Вложение' })),
-    canPin(channel) ? iconButton('close', 'Открепить', () => pin(channel.id, null), 'small') : null);
+      el('span', { text: message.text ? VG.plain(message.text) : message.fileName || 'Вложение' })));
+    if (canPin(channel)) bar.append(iconButton('close', 'Открепить', () => pin(channel.id, null), 'small'));
   }
 
   function renderTyping() {
@@ -566,6 +565,7 @@
   }
 
   function init() {
+    $('btn-unblock').addEventListener('click', () => VG.dialogs.setBlock(store.dmPeer(store.channel()).id, false));
     feed().addEventListener('scroll', () => {
       stick = nearBottom();
       $('jump-down').hidden = feed().scrollHeight - feed().scrollTop - feed().clientHeight < 400;

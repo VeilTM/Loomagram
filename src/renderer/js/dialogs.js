@@ -17,6 +17,19 @@
 
   const button = (text, kind, onclick) => el('button', { type: 'button', class: 'btn ' + kind, text, onclick });
 
+  // Заблокированные с кнопкой разблокировки; пока их нет, раздела не видно.
+  function blockedList() {
+    if (!store.blocked.size) return null;
+    const rows = [...store.blocked].map((id) => {
+      const user = store.user(id);
+      const row = el('div', { class: 'blocked-row' }, avatar(user, { size: 28 }),
+        el('span', { class: 'nav-name', text: user.displayName }),
+        button('Разблокировать', 'small-btn', () => { row.remove(); setBlock(id, false); }));
+      return row;
+    });
+    return el('div', { class: 'field' }, 'Заблокированные', ...rows);
+  }
+
   function profile() {
     let avatarFileId = store.me.avatarFileId;
     let color = store.me.color || COLORS[0];
@@ -110,6 +123,7 @@
         el('label', { class: 'field' }, 'Юзернейм', el('span', { class: 'handle' }, el('b', { text: '@' }), handle)),
         el('label', { class: 'field' }, 'Статус', status),
         el('div', { class: 'field' }, 'Цвет имени', swatches),
+        blockedList(),
         el('p', { class: 'hint', text: store.me.email ? `Для входа используется почта ${store.me.email}.`
           : 'Почта ещё не привязана: при следующем входе укажите её, а затем прежние имя и пароль.' }),
         error,
@@ -419,6 +433,42 @@
     if (ok) net.request('leave_chat', { channelId: channel.id }).catch((e) => VG.toast(e.message, 'error'));
   }
 
+  async function setBlock(userId, value) {
+    const name = store.user(userId).displayName;
+    if (value && !(await VG.confirmDialog(`Заблокировать ${name}?`,
+      'Этот человек не сможет писать вам в личку и звонить. В общих группах всё останется как есть.', 'Заблокировать'))) return;
+    try {
+      await net.request('set_block', { userId, value });
+      VG.toast(value ? `${name}: сообщения и звонки закрыты` : `${name} снова может вам писать`);
+    } catch (e) {
+      VG.toast(e.message, 'error');
+    }
+  }
+
+  async function clearDm(channel) {
+    const ok = await VG.confirmDialog(`Удалить чат с ${store.title(channel)}?`,
+      'Переписка пропадёт только у вас, у собеседника она останется. Вернуть её нельзя.', 'Удалить чат');
+    if (ok) net.request('clear_dm', { channelId: channel.id }).catch((e) => VG.toast(e.message, 'error'));
+  }
+
+  // Выйти, заблокировать, удалить: одни и те же пункты в шапке, по правой кнопке и в «Информации».
+  function exits(channel) {
+    if (channel.kind === 'dm') {
+      if (store.isSaved(channel) || !store.canBlock) return [];
+      const peer = store.dmPeer(channel).id;
+      const blocked = store.blocked.has(peer);
+      return [
+        ['block', blocked ? 'Разблокировать' : 'Заблокировать', () => setBlock(peer, !blocked), !blocked],
+        ['trash', 'Удалить чат', () => clearDm(channel), true],
+      ];
+    }
+    const room = channel.kind === 'channel';
+    return [
+      channel.createdBy !== store.me.id && ['exit', room ? 'Отписаться' : 'Выйти из группы', () => leaveChat(channel), true],
+      store.owns(channel) && ['trash', room ? 'Удалить канал' : 'Удалить группу', () => deleteChannel(channel), true],
+    ].filter(Boolean);
+  }
+
   async function deleteChannel(channel) {
     const room = channel.kind === 'channel';
     const ok = await VG.confirmDialog(`Удалить «${channel.name}»?`,
@@ -454,6 +504,6 @@
   }
 
   VG.dialogs = { backup, forward, folder,
-    profile, mailSetup, serverPanel, onHostStatus, createChat, findChats, leaveChat, deleteChannel, newDm, pickScreen,
+    profile, mailSetup, serverPanel, onHostStatus, createChat, findChats, exits, setBlock, newDm, pickScreen,
   };
 })(window.VG);

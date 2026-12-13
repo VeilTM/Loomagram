@@ -149,12 +149,47 @@ function channelHandlers({ db, model, hub, files, voice }) {
         });
         row = db.get('SELECT * FROM channels WHERE dm_key = ?', key);
       }
-      announce(row, members);
+      db.run('UPDATE chat_prefs SET hidden = 0 WHERE user_id = ? AND channel_id = ?', conn.userId, row.id);
+      // Заблокированный не должен подсовывать пустой чат, а удаливший переписку — получать её обратно без сообщений.
+      announce(row, members.filter((id) => id === conn.userId
+        || (!model.hasBlocked(id, conn.userId) && !model.isHidden(row.id, id))));
       return { channel: model.publicChannel(row, conn.userId) };
+    },
+
+    // Убрать личку из своего списка вместе со своей копией переписки. У собеседника всё остаётся.
+    clear_dm(conn, { channelId }) {
+      const row = model.requireChannel(conn.userId, channelId);
+      check(row.kind === 'dm' && model.memberIds(row.id).length === 2, 'Удалить у себя можно только личный чат', 403);
+      const last = db.get('SELECT IFNULL(MAX(id), 0) AS id FROM messages WHERE channel_id = ?', row.id).id;
+      voice.expel(conn.userId, [row.id]);
+      db.tx(() => {
+        db.run(`INSERT INTO chat_prefs (user_id, channel_id, hidden, cleared_id) VALUES (?, ?, 1, ?)
+                ON CONFLICT (user_id, channel_id) DO UPDATE SET hidden = 1, cleared_id = excluded.cleared_id, pinned = 0`,
+          conn.userId, row.id, last);
+        db.run(`INSERT INTO reads (user_id, channel_id, message_id) SELECT ?, ?, ? WHERE ? > 0
+                ON CONFLICT (user_id, channel_id) DO UPDATE SET message_id = MAX(message_id, excluded.message_id)`,
+          conn.userId, row.id, last, last);
+        db.run('DELETE FROM scheduled WHERE user_id = ? AND channel_id = ?', conn.userId, row.id);
+      });
+      hub.sendUser(conn.userId, { t: 'channel_deleted', channelId: row.id });
+    },
+
+    set_block(conn, { userId, value }) {
+      check(isId(userId) && userId !== conn.userId && model.userRow(userId), 'Пользователь не найден', 404);
+      if (value === true) {
+        db.run('INSERT OR IGNORE INTO blocks (user_id, blocked_id) VALUES (?, ?)', conn.userId, userId);
+        const key = [conn.userId, userId].sort((a, b) => a - b).join(':');
+        const dm = db.get('SELECT id FROM channels WHERE dm_key = ?', key);
+        if (dm) voice.close(dm.id);
+      } else {
+        db.run('DELETE FROM blocks WHERE user_id = ? AND blocked_id = ?', conn.userId, userId);
+      }
+      hub.sendUser(conn.userId, { t: 'blocks', users: model.blockedBy(conn.userId) });
     },
 
     pin(conn, { channelId, messageId }) {
       const row = model.requireChannel(conn.userId, channelId);
+      model.checkOpen(row, conn.userId);
       check(row.kind === 'dm' || model.canManage(row, conn.userId), 'Закреплять могут только администраторы', 403);
       let pinned = null;
       if (messageId !== null) {

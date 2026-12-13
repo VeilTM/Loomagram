@@ -79,7 +79,8 @@
   function chatMenu(event, channel) {
     event.preventDefault();
     const { clientX: x, clientY: y } = event;
-    menu({ getBoundingClientRect: () => ({ top: y, bottom: y, left: x, right: x + 220 }), contains: () => false }, prefEntries(channel));
+    menu({ getBoundingClientRect: () => ({ top: y, bottom: y, left: x, right: x + 220 }), contains: () => false },
+      [...prefEntries(channel), ...VG.dialogs.exits(channel)]);
   }
 
   function preview(channel) {
@@ -325,6 +326,7 @@
       : channel.kind === 'dm' ? '' : channel.kind === 'channel' ? `подписчиков: ${channel.count}` : `участников: ${channel.count}`;
     // Подписчиков канала видит только тот, кто им управляет.
     const listed = channel.kind === 'group' || (channel.kind === 'channel' && store.canManage(channel));
+    const exits = VG.dialogs.exits(channel);
     reconcile(container, [
       {
         key: 'head',
@@ -342,6 +344,15 @@
           peer ? el('span', { text: `@${peer.username}` }) : null),
       },
       ...(listed ? users.map((u) => userRow(u)) : []),
+      ...(exits.length ? [{
+        key: 'exits',
+        sig: JSON.stringify([channel.id, exits.map(([, text]) => text)]),
+        make: () => el('div', { class: 'info-exits' }, exits.map(([iconName, text, run, danger]) => el('button', {
+          type: 'button',
+          class: 'menu-item' + (danger ? ' danger' : ''),
+          onclick: run,
+        }, icon(iconName, 18), el('span', { text })))),
+      }] : []),
     ]);
   }
 
@@ -408,11 +419,11 @@
         ? el('button', {
           type: 'button',
           class: 'btn btn-danger',
-          text: user.banned ? 'Разблокировать' : 'Заблокировать',
+          text: user.banned ? 'Снять бан' : 'Забанить на сервере',
           onclick: async () => {
             VG.closePopover();
-            if (!user.banned && !(await VG.confirmDialog(`Заблокировать ${user.displayName}?`,
-              'Все сообщения этого пользователя будут удалены, а вход с его адреса закрыт.', 'Заблокировать'))) return;
+            if (!user.banned && !(await VG.confirmDialog(`Забанить ${user.displayName}?`,
+              'Все сообщения этого пользователя будут удалены, а вход с его адреса закрыт.', 'Забанить'))) return;
             try {
               await net.request(user.banned ? 'unban' : 'ban', { userId: user.id, purge: true });
             } catch (error) {
@@ -423,6 +434,12 @@
         : null,
       self ? null : volumeSlider(user),
       chatAdminButton(user),
+      self || !store.canBlock ? null : el('button', {
+        type: 'button',
+        class: 'btn',
+        text: store.blocked.has(userId) ? 'Разблокировать' : 'Заблокировать',
+        onclick: () => { VG.closePopover(); VG.dialogs.setBlock(userId, !store.blocked.has(userId)); },
+      }),
       self ? null : el('button', {
         type: 'button',
         class: 'btn btn-ghost',
@@ -436,7 +453,7 @@
           text: self ? 'Открыть Избранное' : 'Написать',
           onclick: () => { VG.closePopover(); openDm(userId); },
         }),
-        self ? null : el('button', {
+        self || store.blocked.has(userId) ? null : el('button', {
           type: 'button',
           class: 'btn',
           text: 'Позвонить',

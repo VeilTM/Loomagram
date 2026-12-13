@@ -16,7 +16,7 @@
 /* ---------- список чатов ---------- */
 .sidebar { width: 310px; flex: none; display: flex; flex-direction: column; min-height: 0; background: var(--side); border-right: 1px solid var(--deep); }
 .side-head { display: flex; align-items: center; height: 56px; flex: none; padding: 0 10px; }
-input[type="search"]#chat-filter { height: 36px; padding: 0 16px; border-radius: 18px; border-color: transparent; background: var(--raised); }
+input[type="search"]#chat-filter { height: 34px; padding: 0 12px; border-radius: 6px; border-color: transparent; background: var(--raised); }
 input[type="search"]#chat-filter:focus { border-color: var(--amber); background: var(--deep); }
 .sidebar > .status { flex: none; gap: 8px; padding: 6px 16px; background: var(--deep); font-size: 12px; }
 .side-body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -25,17 +25,15 @@ input[type="search"]#chat-filter:focus { border-color: var(--amber); background:
 
 .chat-row { display: flex; align-items: center; gap: 12px; flex: none; width: 100%; padding: 8px 12px; border: 0; background: none; text-align: left; }
 .chat-row:hover { background: var(--raised); }
-.chat-row.current { background: var(--amber); color: var(--amber-ink); }
+.chat-row.current { background: var(--hover); }
 .chat-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .chat-row-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .chat-row-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: 14.5px; }
 .chat-row-time { flex: none; font-size: 12px; color: var(--muted); }
 .chat-row-sub { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 13px; line-height: 20px; }
 .chat-row-sub.live, .chat-row.joined .chat-row-sub { color: var(--mint); }
-.chat-row.current .chat-row-time, .chat-row.current .chat-row-sub { color: #573f0c; }
-.chat-row.current .badge { background: var(--amber-ink); color: var(--amber); }
-.chat-row.current .avatar .presence { border-color: var(--amber); }
-.chat-row.current .avatar-icon { background: var(--amber-ink); color: var(--amber); }
+.chat-row.current .chat-row-time, .chat-row.current .chat-row-sub { color: var(--soft); }
+.chat-row.current .avatar .presence { border-color: var(--hover); }
 .avatar-icon.room-face { background: var(--hover); color: var(--text); }
 
 .badge { flex: none; min-width: 20px; padding: 0 6px; border-radius: 10px; background: var(--amber); color: var(--amber-ink); font: 700 12px/20px var(--body); text-align: center; }
@@ -47,7 +45,7 @@ input[type="search"]#chat-filter:focus { border-color: var(--amber); background:
 .voice-member:hover { background: var(--raised); }
 .voice-member.speaking .avatar, .tile.speaking .avatar { box-shadow: 0 0 0 2px var(--side), 0 0 0 4px var(--mint); }
 
-.fab { position: absolute; right: 16px; bottom: 16px; width: 52px; height: 52px; display: grid; place-items: center; border: 0; border-radius: 50%; background: var(--amber); color: var(--amber-ink); box-shadow: 0 8px 22px rgba(0, 0, 0, .4); }
+.fab { position: absolute; right: 16px; bottom: 16px; width: 52px; height: 52px; display: grid; place-items: center; border: 0; border-radius: 10px; background: var(--amber); color: var(--amber-ink); box-shadow: 0 4px 12px rgba(0, 0, 0, .3); }
 .fab:hover { filter: brightness(1.08); }
 
 .callbar { flex: none; padding: 8px 10px 10px; background: var(--deep); border-top: 1px solid var(--line); }
@@ -62,7 +60,7 @@ input[type="search"]#chat-filter:focus { border-color: var(--amber); background:
 .icon-btn.ctl.hang, .icon-btn.ctl.hang:hover:not(:disabled) { background: var(--danger); color: var(--danger-ink); }
 
 /* ---------- выезжающее меню ---------- */
-.drawer-veil { position: absolute; inset: 0; z-index: 25; background: rgba(5, 14, 17, .62); }
+.drawer-veil { position: absolute; inset: 0; z-index: 25; background: rgba(0, 0, 0, .55); }
 .drawer { width: 290px; height: 100%; overflow-y: auto; display: flex; flex-direction: column; background: var(--side); box-shadow: 14px 0 40px rgba(0, 0, 0, .4); animation: slide .16s ease-out; }
 @keyframes slide { from { transform: translateX(-24px); opacity: .4; } }
 .drawer-top { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; flex: none; padding: 22px 20px 16px; margin-bottom: 6px; background: var(--deep); }
@@ -90,7 +88,7 @@ input[type="search"]#chat-filter:focus { border-color: var(--amber); background:
 .rightbar { width: 300px; flex: none; display: flex; flex-direction: column; min-height: 0; overflow-y: auto; background: var(--side); border-left: 1px solid var(--deep); }
 .rightbar > .panel-head { flex: none; height: 56px; padding: 0 8px 0 18px; }
 .rightbar > .panel-head h2 { font-size: 17px; }
-.info-card { display: flex; flex-direction: column; align-items: center; gap: 4px; flex: none; padding: 12px 16px 18px; margin-bottom: 6px; border-bottom: 8px solid var(--deep); text-align: center; }
+.info-card { display: flex; flex-direction: column; align-items: center; gap: 4px; flex: none; padding: 12px 16px 18px; border-bottom: 1px solid var(--line); text-align: center; }
 .info-card strong { margin-top: 10px; font: 600 19px var(--display); overflow-wrap: anywhere; }
 .info-card > span:not(.avatar) { font-size: 13px; color: var(--muted); }
 .panel-head { display: flex; align-items: center; justify-content: space-between; }
@@ -171,23 +169,22 @@ mark { background: var(--amber); color: var(--amber-ink); border-radius: 3px; }
 }
 
 /* ---------- отделка ---------- */
-.folder { margin: 1px 6px; padding: 8px 2px; border-radius: 12px; }
+.folder { margin: 1px 6px; padding: 8px 2px; border-radius: 6px; }
 .folder.active { background: var(--raised); }
 .folder:hover:not(.active) { background: var(--side); }
 .folder .badge { top: 2px; right: 4px; }
 
 .side-scroll { padding: 2px 6px 84px; }
-.chat-row { margin-bottom: 2px; padding: 8px 10px; border-radius: 12px; }
-.chat-row.current { background: linear-gradient(135deg, #f7c062, #eda43c); }
+.chat-row { margin-bottom: 1px; padding: 8px 10px; border-radius: 6px; }
 .chat-row-name { display: flex; align-items: center; gap: 5px; }
 .chat-row-name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-row-name .icon, .kinded .icon { opacity: .6; }
 .kinded .icon { display: inline-block; margin-right: 5px; vertical-align: -2px; }
 
 /* участники голосового чата — одна карточка с группой */
-.chat-row.has-voice { margin-bottom: 0; border-radius: 12px 12px 0 0; }
+.chat-row.has-voice { margin-bottom: 0; border-radius: 6px 6px 0 0; }
 .voice-members { gap: 1px; margin: 0 0 4px; padding: 4px; border-radius: 0 0 12px 12px; background: rgba(95, 211, 166, .09); }
-.chat-row.current + .voice-members { background: rgba(242, 177, 76, .14); }
+.chat-row.current + .voice-members { background: var(--raised); }
 .voice-member { gap: 10px; min-height: 34px; padding: 4px 10px 4px 16px; color: var(--text); }
 .voice-member:hover { background: rgba(255, 255, 255, .06); }
 
@@ -199,9 +196,24 @@ mark { background: var(--amber); color: var(--amber-ink); border-radius: 3px; }
 @media (max-width: 899px) { .sidebar { width: 262px; } }
 
 /* ---------- обновление и автозапуск ---------- */
-.update-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex: none; margin: 0 6px 6px; padding: 9px 12px; border: 0; border-radius: 12px; background: var(--mint); color: #05231a; text-align: left; font-size: 13px; }
+.update-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex: none; margin: 0 6px 6px; padding: 9px 12px; border: 0; border-radius: 6px; background: var(--mint); color: #05231a; text-align: left; font-size: 13px; }
 .update-bar span { flex: none; padding: 3px 10px; border-radius: 8px; background: #05231a; color: var(--mint); font-weight: 600; font-size: 12px; }
 .switch { position: relative; flex: none; width: 32px; height: 18px; margin-left: auto; border-radius: 9px; background: var(--line); }
 .switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--text); transition: transform .15s; }
 [aria-checked="true"] > .switch { background: var(--amber); }
 [aria-checked="true"] > .switch::after { transform: translateX(14px); }
+
+/* ---------- выход, блокировка, удаление ---------- */
+.info-exits { display: flex; flex-direction: column; flex: none; padding: 6px 0; }
+.info-card + .info-exits { padding-top: 8px; }
+.member + .info-exits { margin-top: 6px; border-top: 1px solid var(--line); }
+.info-exits .menu-item { padding: 10px 18px; font-weight: 500; }
+.blocked-bar { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 12px; flex: none; padding: 14px 16px; background: var(--side); color: var(--soft); }
+.blocked-row { display: flex; align-items: center; gap: 10px; font-weight: 400; color: var(--text); }
+.chat-actions .icon-btn .icon { width: 20px; height: 20px; }
+
+/* ---------- быстрый переход (Ctrl+K) ---------- */
+.switch-list { display: flex; flex-direction: column; gap: 1px; }
+.switch-row { display: flex; align-items: center; gap: 12px; flex: none; width: 100%; padding: 7px 10px; border: 0; border-radius: 6px; background: none; text-align: left; font-weight: 600; }
+.switch-row:hover { background: var(--raised); }
+.switch-row.picked { background: var(--hover); }

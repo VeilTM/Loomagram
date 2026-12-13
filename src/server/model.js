@@ -47,13 +47,42 @@ function createModel(db, hub) {
   const canAccess = (channel, userId) =>
     (channel.kind === 'dm' || channel.type !== null) && isMember(channel.id, userId);
 
+  /** Кого этот человек заблокировал. */
+  const blockedBy = (userId) =>
+    db.all('SELECT blocked_id FROM blocks WHERE user_id = ? ORDER BY blocked_id', userId).map((r) => r.blocked_id);
+
+  const hasBlocked = (userId, otherId) =>
+    db.get('SELECT 1 AS x FROM blocks WHERE user_id = ? AND blocked_id = ?', userId, otherId) !== undefined;
+
+  /** Личка с блокировкой: 'me' — заблокировал сам, 'them' — заблокировали его. */
+  function blockState(channel, userId) {
+    if (channel.kind !== 'dm') return null;
+    const peer = memberIds(channel.id).find((id) => id !== userId);
+    if (peer === undefined) return null;
+    if (hasBlocked(userId, peer)) return 'me';
+    return hasBlocked(peer, userId) ? 'them' : null;
+  }
+
+  function checkOpen(channel, userId) {
+    const state = blockState(channel, userId);
+    check(state !== 'me', 'Вы заблокировали этого человека. Чтобы писать и звонить, разблокируйте его', 403);
+    check(state !== 'them', 'Этот человек ограничил вам сообщения и звонки', 403);
+  }
+
+  /** До какого сообщения человек удалил переписку у себя. */
+  const clearedId = (channelId, userId) =>
+    db.get('SELECT cleared_id FROM chat_prefs WHERE user_id = ? AND channel_id = ?', userId, channelId)?.cleared_id ?? 0;
+
+  const isHidden = (channelId, userId) =>
+    db.get('SELECT 1 AS x FROM chat_prefs WHERE user_id = ? AND channel_id = ? AND hidden = 1', userId, channelId) !== undefined;
+
   /** Последнее сообщение для списка чатов. */
-  function lastMessage(channelId) {
+  function lastMessage(channelId, after = 0) {
     const row = db.get(
       `SELECT m.id, m.user_id, m.text, m.created_at, m.extra, f.name AS file_name
        FROM messages m LEFT JOIN files f ON f.id = m.file_id
-       WHERE m.channel_id = ? ORDER BY m.id DESC LIMIT 1`,
-      channelId,
+       WHERE m.channel_id = ? AND m.id > ? ORDER BY m.id DESC LIMIT 1`,
+      channelId, after,
     );
     if (!row) return null;
     return {
@@ -107,12 +136,13 @@ function createModel(db, hub) {
   }
 
   function publicChannel(row, userId) {
-    const last = lastMessage(row.id);
+    const cleared = clearedId(row.id, userId);
+    const last = lastMessage(row.id, cleared);
     const read = db.get('SELECT message_id FROM reads WHERE user_id = ? AND channel_id = ?', userId, row.id);
     const lastReadId = read ? read.message_id : null;
     const unread = db.get(
       'SELECT COUNT(*) AS n FROM messages WHERE channel_id = ? AND id > ? AND user_id != ?',
-      row.id, lastReadId ?? 0, userId,
+      row.id, Math.max(lastReadId ?? 0, cleared), userId,
     ).n;
     const kind = row.kind === 'dm' ? 'dm' : row.type;
     const members = memberIds(row.id);
@@ -122,11 +152,11 @@ function createModel(db, hub) {
     const prefs = db.get('SELECT * FROM chat_prefs WHERE user_id = ? AND channel_id = ?', userId, row.id);
     return {
       peerReadId: peerReadId ?? null,
-      pinnedMessage: pinnedMessage(row),
+      pinnedMessage: row.pinned_id > cleared ? pinnedMessage(row) : null,
       muted: prefs?.muted === 1,
       pinned: prefs?.pinned === 1,
       folder: prefs?.folder ?? '',
-      mentions: mentionCount(row.id, userId, lastReadId ?? 0),
+      mentions: mentionCount(row.id, userId, Math.max(lastReadId ?? 0, cleared)),
       private: row.private === 1,
       admins: db.all('SELECT user_id FROM channel_members WHERE channel_id = ? AND admin = 1 ORDER BY user_id', row.id).map((r) => r.user_id),
       id: row.id,
@@ -145,7 +175,8 @@ function createModel(db, hub) {
   const listChannels = (userId) =>
     db.all(
       `SELECT c.* FROM channels c JOIN channel_members m ON m.channel_id = c.id AND m.user_id = ?
-       WHERE c.kind = 'dm' OR c.type IS NOT NULL ORDER BY c.id`,
+       LEFT JOIN chat_prefs p ON p.channel_id = c.id AND p.user_id = m.user_id
+       WHERE (c.kind = 'dm' OR c.type IS NOT NULL) AND IFNULL(p.hidden, 0) = 0 ORDER BY c.id`,
       userId,
     ).map((row) => publicChannel(row, userId));
 
@@ -210,6 +241,12 @@ function createModel(db, hub) {
   }
 
   return {
+    blockedBy,
+    hasBlocked,
+    blockState,
+    checkOpen,
+    clearedId,
+    isHidden,
     userRow,
     publicUser,
     isStaff,

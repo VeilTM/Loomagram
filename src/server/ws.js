@@ -81,6 +81,7 @@ function attachWs(server, ctx) {
       users: model.listUsers(),
       channels: model.listChannels(user.id),
       voice: voice.snapshot(user.id),
+      blocked: model.blockedBy(user.id),
       media: 1, // сервер умеет пересылать звук и экран
       camera: 1,
     });
