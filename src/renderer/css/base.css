@@ -73,7 +73,7 @@ button:disabled { cursor: default; opacity: .45; }
 .icon-btn.small { width: 26px; height: 26px; border-radius: 6px; }
 .icon-btn.small .icon { width: 15px; height: 15px; }
 
-input[type="text"], input[type="password"], input[type="search"], textarea {
+input[type="text"], input[type="password"], input[type="email"], input[type="search"], textarea {
   width: 100%; padding: 9px 12px; border: 1px solid var(--line); border-radius: var(--radius);
   background: var(--deep); outline: none;
 }
@@ -174,3 +174,8 @@ input[type="color"]::-webkit-color-swatch { border: 2px solid var(--side); borde
 .modal:focus { outline: none; }
 .popover, .modal[open] { animation: pop .13s ease-out; }
 @keyframes pop { from { opacity: 0; transform: translateY(4px) scale(.98); } }
+
+/* юзернейм: собачка внутри поля */
+.handle { position: relative; display: block; }
+.handle b { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
+.handle input { width: 100%; padding-left: 30px; }

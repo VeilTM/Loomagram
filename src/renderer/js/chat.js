@@ -34,6 +34,10 @@
       VG.storage.set('channel', channelId);
       VG.clear($('feed-inner'));
       stick = true;
+      const inner = $('feed-inner');
+      inner.classList.remove('swap');
+      void inner.offsetWidth; // перезапустить появление
+      inner.classList.add('swap');
     }
     VG.render('rail', 'sidebar', 'header', 'feed', 'typing', 'stage', 'right');
     VG.flush();
@@ -365,6 +369,10 @@
       option('edit', 'Написать сообщение', 'Лично одному человеку', () => VG.dialogs.newDm()));
   }
 
+  // Самое свежее из уже показанного в каждом чате: всплывают только пришедшие после этого.
+  const shown = new Map();
+  const forget = () => shown.clear();
+
   function renderFeed() {
     const channel = store.channel();
     const inner = $('feed-inner');
@@ -415,6 +423,7 @@
         return { message, newDay, isNew, first };
       });
 
+      const latest = shown.get(channel.id);
       rows.forEach(({ message, newDay, isNew, first }, index) => {
         if (newDay) {
           const label = VG.day(message.createdAt);
@@ -428,14 +437,25 @@
           sig: JSON.stringify([message.text, message.editedAt, message.reactions, message.replyTo, message.file?.id, shape,
             author.displayName, author.color, author.avatarFileId, store.canDeleteMessage(message), net.endpoint?.url,
             message.replyTo ? store.user(message.replyTo.userId).displayName : '']),
-          make: () => messageNode(message, shape),
+          make: () => {
+            const node = messageNode(message, shape);
+            // своё уже всплыло, пока отправлялось
+            if (latest !== undefined && message.id > latest && message.userId !== store.me.id) node.classList.add('enter');
+            return node;
+          },
         });
       });
+      shown.set(channel.id, Math.max(latest || 0, entry.list.at(-1)?.id || 0));
     }
 
     for (const item of store.outbox) {
       if (item.channelId !== channel.id) continue;
-      items.push({ key: 'o' + item.nonce, sig: JSON.stringify([item.status, item.error, net.status === 'online']), make: () => outboxNode(item) });
+      items.push({ key: 'o' + item.nonce, sig: JSON.stringify([item.status, item.error, net.status === 'online']), make: () => {
+        const node = outboxNode(item);
+        if (!item.shown) node.classList.add('enter');
+        item.shown = true;
+        return node;
+      } });
     }
 
     if (entry.loaded && !entry.list.length && !store.outbox.some((i) => i.channelId === channel.id)) {
@@ -522,5 +542,5 @@
   VG.onRender('feed', renderFeed);
   VG.onRender('header', renderHeader);
   VG.onRender('typing', renderTyping);
-  VG.chat = { init, open, loadHistory, catchUp, jumpTo, markRead, isWatching, toBottom };
+  VG.chat = { init, open, loadHistory, catchUp, jumpTo, markRead, isWatching, toBottom, forget };
 })(window.VG);

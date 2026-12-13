@@ -23,6 +23,8 @@ contextBridge.exposeInMainWorld('vibegram', {
   selectScreenSource: (id, audio) => call('screen:select', id, audio),
   setBadge: (count) => call('badge:set', count),
   showWindow: () => call('window:show'),
+  getMail: () => call('mail:status'),
+  saveMail: (settings) => call('mail:save', settings),
   getAutostart: () => call('autostart:get'),
   setAutostart: (enabled) => call('autostart:set', enabled),
   getUpdateVersion: () => call('update:version'),

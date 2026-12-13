@@ -1,6 +1,6 @@
 'use strict';
 
-const { check, isId, cleanName } = require('../util');
+const { check, isId, cleanName, checkUsername } = require('../util');
 
 const MAX_OWN_CHATS = 20;
 const MAX_CHATS = 500;
@@ -114,8 +114,11 @@ function channelHandlers({ db, model, hub, files, voice }) {
       return { channel: model.publicChannel(row, conn.userId) };
     },
 
-    set_profile(conn, { displayName, avatarFileId, color }) {
+    set_profile(conn, { displayName, avatarFileId, color, username }) {
       const user = model.userRow(conn.userId);
+      const handle = username === undefined ? user.username : checkUsername(username);
+      const taken = db.get('SELECT 1 AS x FROM users WHERE username_lower = ? AND id != ?', handle.toLowerCase(), user.id);
+      check(!taken, 'Этот юзернейм уже занят');
       const name = displayName === undefined
         ? user.display_name
         : cleanName(displayName, 32, 'Имя: от 1 до 32 символов');
@@ -125,8 +128,8 @@ function channelHandlers({ db, model, hub, files, voice }) {
         avatar = avatarFileId;
       }
       check(color === undefined || (typeof color === 'string' && /^#[0-9a-fA-F]{6}$/.test(color)), 'Неверный цвет');
-      db.run('UPDATE users SET display_name = ?, avatar_file_id = ?, color = ? WHERE id = ?',
-        name, avatar, color ?? user.color, user.id);
+      db.run('UPDATE users SET display_name = ?, avatar_file_id = ?, color = ?, username = ?, username_lower = ? WHERE id = ?',
+        name, avatar, color ?? user.color, handle, handle.toLowerCase(), user.id);
       if (user.avatar_file_id !== avatar) files.removeUnused([user.avatar_file_id]);
       const result = model.publicUser(model.userRow(user.id));
       hub.broadcast({ t: 'user', user: result });

@@ -35,6 +35,15 @@ function cleanName(value, max, message) {
   return name;
 }
 
+const USERNAME = /^[a-zA-Zа-яА-ЯёЁ0-9_.-]{3,24}$/;
+
+/** Юзернейм: по нему находят человека, поэтому без пробелов. */
+function checkUsername(value) {
+  const username = typeof value === 'string' ? value.normalize('NFC') : '';
+  check(USERNAME.test(username), 'Юзернейм: 3–24 символа, буквы, цифры и _ . -');
+  return username;
+}
+
 const sha256 = (value) => crypto.createHash('sha256').update(value).digest();
 
 const safeEqual = (a, b) => crypto.timingSafeEqual(sha256(a), sha256(b));
@@ -125,6 +134,7 @@ module.exports = {
   isId,
   cleanText,
   cleanName,
+  checkUsername,
   sha256,
   safeEqual,
   randomHex,

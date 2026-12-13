@@ -9,26 +9,53 @@
   <link rel="stylesheet" href="css/screens.css">
   <link rel="stylesheet" href="css/app.css">
   <link rel="stylesheet" href="css/chat.css">
+  <link rel="stylesheet" href="css/motion.css">
 </head>
 <body>
 
   <section id="screen-auth" class="screen" hidden>
     <form class="panel-form" id="auth-form" novalidate>
       <div class="brand brand-lg"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Vibegram</div>
-      <div class="tabs" role="tablist">
-        <button type="button" role="tab" id="tab-login">Вход</button>
-        <button type="button" role="tab" id="tab-register">Новый аккаунт</button>
-      </div>
       <p class="hint" id="auth-server"></p>
-      <label class="field">Имя пользователя
-        <input id="auth-username" type="text" maxlength="24" autocomplete="username" spellcheck="false">
-      </label>
-      <label class="field">Пароль
-        <input id="auth-password" type="password" maxlength="128" autocomplete="current-password">
-      </label>
-      <p class="hint" id="auth-rules">Имя: 3–24 символа (буквы, цифры, точка, дефис, подчёркивание). Пароль: от 6 символов.</p>
+      <div class="auth-step" data-step="email">
+        <label class="field">Почта
+          <input id="auth-email" type="email" maxlength="254" autocomplete="email" spellcheck="false" placeholder="name@mail.ru">
+        </label>
+        <p class="hint">Пришлём на неё код для входа. Пароль не нужен.</p>
+      </div>
+      <div class="auth-step" data-step="code">
+        <label class="field"><span id="auth-sent">Код из письма</span>
+          <input id="auth-code" class="code-input" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="••••••">
+        </label>
+        <p class="hint">Письмо может попасть в «Спам».</p>
+        <div class="auth-links">
+          <button type="button" class="link-btn" id="auth-resend">Отправить ещё раз</button>
+          <button type="button" class="link-btn" id="auth-back">Другая почта</button>
+        </div>
+      </div>
+      <div class="auth-step" data-step="name">
+        <label class="field">Имя
+          <input id="auth-display" type="text" maxlength="32" autocomplete="name">
+        </label>
+        <label class="field">Юзернейм
+          <span class="handle"><b aria-hidden="true">@</b><input id="auth-username" type="text" maxlength="24" autocomplete="username" spellcheck="false"></span>
+        </label>
+        <p class="hint">По юзернейму вас будут находить: 3–24 символа, буквы, цифры, точка, дефис, подчёркивание.</p>
+        <div class="auth-links"><button type="button" class="link-btn" id="auth-have">У меня уже был аккаунт с паролем</button></div>
+      </div>
+      <div class="auth-step" data-step="old">
+        <label class="field">Прежнее имя пользователя
+          <input id="auth-old-username" type="text" maxlength="24" spellcheck="false">
+        </label>
+        <label class="field">Прежний пароль
+          <input id="auth-old-password" type="password" maxlength="128">
+        </label>
+        <p class="hint">Нужно один раз: переписка останется за вами, дальше вход только по почте.</p>
+        <div class="auth-links"><button type="button" class="link-btn" id="auth-fresh">Создать новый аккаунт</button></div>
+      </div>
       <p class="form-error" id="auth-error" role="alert"></p>
-      <button type="submit" class="btn btn-primary btn-block" id="auth-submit">Войти</button>
+      <button type="submit" class="btn btn-primary btn-block" id="auth-submit">Получить код</button>
+      <button type="button" class="link-btn" id="auth-mail" hidden>Почта, с которой уходят коды</button>
     </form>
   </section>
 
@@ -51,7 +78,7 @@
 
     <aside class="sidebar">
       <header class="side-head">
-        <input type="search" id="chat-filter" placeholder="Поиск" aria-label="Поиск по чатам" maxlength="60" autocomplete="off">
+        <input type="search" id="chat-filter" placeholder="Поиск или @юзернейм" aria-label="Поиск по чатам и людям" maxlength="60" autocomplete="off">
       </header>
       <div class="status" id="status-plate" role="status" hidden></div>
       <button type="button" class="update-bar" id="update-bar" hidden></button>

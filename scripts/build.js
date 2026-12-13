@@ -22,7 +22,7 @@ function config({ appId, productName, win, extraResources, publish = null, ...re
     publish, // откуда программа берёт обновления; null — не обновляется
     appId,
     productName,
-    directories: { output: 'dist', buildResources: 'build' },
+    directories: { output: process.env.VIBEGRAM_OUT || 'dist', buildResources: 'build' }, // своя папка — если программы из dist сейчас запущены
     files: ['src/**/*', 'package.json'],
     extraResources,
     win: { target: win, icon: 'build/icon.png', signExecutable: false },

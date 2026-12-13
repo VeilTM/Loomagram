@@ -30,6 +30,7 @@ window.VG = window.VG || {};
     user: 'M12 12a4 4 0 100-8 4 4 0 000 8zM4.5 20a7.5 7.5 0 0115 0',
     hash: 'M5 9h15M4 15h15M10 4L8 20M16 4l-2 16',
     power: 'M12 3v9M7 6.5a8 8 0 1010 0',
+    mail: 'M3 6h18v12H3zM3.5 7l8.5 6 8.5-6',
     volume: 'M4 9v6h4l5 4V5L8 9H4zM16 9a4 4 0 010 6M19 6a8 8 0 010 12',
     plus: 'M12 5v14M5 12h14',
     close: 'M6 6l12 12M18 6L6 18',
@@ -82,9 +83,26 @@ window.VG = window.VG || {};
     return el('button', { type: 'button', class: 'icon-btn ' + (extra || ''), title: label, 'aria-label': label, onclick }, icon(name));
   }
 
+  const still = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const EASE = 'cubic-bezier(.2,.8,.2,1)';
+
+  // Строки, сменившие место, доезжают до него, новые — выплывают.
+  function glide(entries, before) {
+    for (const [key, { node }] of entries) {
+      const from = before.get(key);
+      if (from === undefined) {
+        node.animate([{ opacity: 0, transform: 'translateX(-14px)' }, {}], { duration: 240, easing: EASE });
+      } else if (from !== node.offsetTop) {
+        node.animate([{ transform: `translateY(${from - node.offsetTop}px)` }, {}], { duration: 260, easing: EASE });
+      }
+    }
+  }
+
   // Обновляет список детей по ключам: неизменившиеся узлы не пересоздаются.
-  function reconcile(container, items) {
+  function reconcile(container, items, animate) {
     const old = container._nodes || new Map();
+    const before = animate && old.size && !still.matches
+      ? new Map([...old].map(([key, { node }]) => [key, node.offsetTop])) : null;
     const next = new Map();
     items.forEach((item, index) => {
       let entry = old.get(item.key);
@@ -100,6 +118,7 @@ window.VG = window.VG || {};
     });
     while (container.childNodes.length > items.length) container.lastChild.remove();
     container._nodes = next;
+    if (before) glide(next, before);
   }
 
   function clear(container) {

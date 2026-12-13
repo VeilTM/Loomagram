@@ -246,6 +246,7 @@
     $('callbar').hidden = true;
     started = false;
     rightMode = null;
+    VG.chat.forget();
     updateBadge();
   }
 

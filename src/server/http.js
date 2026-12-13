@@ -78,10 +78,11 @@ function createHttpHandler({ auth, files, signChallenge }) {
       const nonce = url.searchParams.get('nonce') ?? '';
       check(/^[0-9a-fA-F]{64}$/.test(nonce), 'Неверный nonce');
       sendJson(res, 200, { app: 'vibegram', version: 1, sig: await signChallenge(nonce) });
-    } else if (method === 'POST' && (pathname === '/api/register' || pathname === '/api/login')) {
+    } else if (method === 'POST' && ['/api/code', '/api/login', '/api/register'].includes(pathname)) {
+      // /api/register зовут только прежние программы: login ответит им «обновите»
       const ip = clientIp(req);
       const body = await readJson(req);
-      const action = pathname === '/api/register' ? auth.register : auth.login;
+      const action = pathname === '/api/code' ? auth.requestCode : auth.login;
       sendJson(res, 200, await action(body, ip, isLocal(req)));
     } else if (method === 'POST' && pathname === '/api/upload') {
       const token = /^Bearer (\S+)$/.exec(req.headers.authorization || '')?.[1];

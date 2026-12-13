@@ -135,6 +135,17 @@
     };
   }
 
+  /** Людей не перечисляем: находятся только по юзернейму, хотя бы по первым трём символам. */
+  function findPeople(query) {
+    const needle = query.trim().replace(/^@/, '').toLocaleLowerCase('ru');
+    if (needle.length < 3) return [];
+    const handle = (user) => user.username.toLocaleLowerCase('ru');
+    return [...store.users.values()]
+      .filter((u) => u.id !== store.me.id && !u.banned && handle(u).startsWith(needle))
+      .sort((a, b) => Number(handle(b) === needle) - Number(handle(a) === needle) || handle(a).localeCompare(handle(b), 'ru'))
+      .slice(0, 20);
+  }
+
   /** По свежести последнего сообщения; пустые — новые выше. */
   function ordered(channels) {
     const stamp = (c) => c.last?.createdAt || 0;
@@ -146,22 +157,20 @@
     const needle = filter.trim().toLocaleLowerCase('ru');
     // Поиск идёт по всем чатам сразу, без него — только по открытой папке.
     const channels = needle
-      ? [...store.channels.values()].filter((c) => store.title(c).toLocaleLowerCase('ru').includes(needle))
+      ? [...store.channels.values()].filter((c) => store.title(c).toLocaleLowerCase('ru').includes(needle)
+        || (c.kind === 'dm' && !store.isSaved(c) && findPeople(needle).includes(store.dmPeer(c))))
       : store.inSpace(store.space).filter((c) => !(c.kind === 'dm' && store.isSaved(c) && !c.last && store.current !== c.id));
     const items = ordered(channels).flatMap((c) => [chatRow(c), c.kind === 'group' ? voiceMembers(c) : null]).filter(Boolean);
 
     if (needle && (store.space === null || store.space === 'dm')) {
-      // Людей, которым ещё не писали, тоже можно найти по имени.
+      // Тех, кому ещё не писали, находим по юзернейму.
       const known = new Set(store.dms().map((c) => store.dmPeer(c).id));
-      for (const user of store.users.values()) {
-        if (user.id === store.me.id || user.banned || known.has(user.id)) continue;
-        if (user.displayName.toLocaleLowerCase('ru').includes(needle)) items.push(userRow(user));
-      }
+      items.push(...findPeople(needle).filter((u) => !known.has(u.id)).map((u) => userRow(u, true)));
     }
     if (!items.length) {
       items.push({ key: 'none', sig: needle, make: () => el('p', { class: 'list-empty', text: needle ? 'Ничего не нашлось' : 'Здесь пока нет чатов' }) });
     }
-    reconcile($('side-list'), items);
+    reconcile($('side-list'), items, true);
     VG.voice.paintSpeaking();
   }
 
@@ -169,11 +178,17 @@
 
   const VIA = { lan: 'через локальную сеть', tailscale: 'через Tailscale', internet: 'через интернет', custom: 'по своему адресу', host: 'ваш сервер' };
 
+  let drawerTimer = null;
+
   function closeDrawer() {
     const drawer = $('drawer');
-    if (drawer.hidden) return false;
-    drawer.hidden = true;
-    drawer.textContent = '';
+    if (drawer.hidden || drawer.classList.contains('closing')) return false;
+    drawer.classList.add('closing'); // уезжает, потом убираем
+    drawerTimer = setTimeout(() => {
+      drawer.hidden = true;
+      drawer.textContent = '';
+      drawer.classList.remove('closing');
+    }, 190);
     return true;
   }
 
@@ -203,6 +218,8 @@
       onclick: () => { closeDrawer(); run(); },
     }, icon(iconName, 20), el('span', { text }));
     const drawer = $('drawer');
+    clearTimeout(drawerTimer);
+    drawer.classList.remove('closing');
     drawer.textContent = '';
     drawer.append(el('div', { class: 'drawer' },
       el('div', { class: 'drawer-top' },
@@ -216,6 +233,7 @@
       item('search', 'Найти группу или канал', () => VG.dialogs.findChats()),
       item('star', 'Избранное', () => openDm(me.id)),
       VG.screens.mode() === 'host' ? item('server', 'Доступ к моему ПК', () => VG.dialogs.serverPanel()) : null,
+      VG.screens.mode() === 'host' ? item('mail', 'Почта для кодов', () => VG.dialogs.mailSetup()) : null,
       autostartToggle(),
       item('exit', 'Выйти из аккаунта', () => VG.screens.logout(), true)));
     drawer.hidden = false;
@@ -246,19 +264,20 @@
 
   /* ---------- участники ---------- */
 
-  function userRow(user) {
+  // found — строка из поиска: под именем юзернейм, щелчок сразу открывает переписку.
+  function userRow(user, found) {
     return {
       key: 'u' + user.id,
-      sig: JSON.stringify([user.displayName, user.color, user.avatarFileId, user.online, user.isOwner, user.banned, net.endpoint?.url]),
+      sig: JSON.stringify([found === true, user.username, user.displayName, user.color, user.avatarFileId, user.online, user.isOwner, user.banned, net.endpoint?.url]),
       make: () => el('button', {
         type: 'button',
         class: 'member' + (user.online ? '' : ' offline'),
-        onclick: (e) => userCard(user.id, e.currentTarget),
+        onclick: (e) => (found === true ? openDm(user.id) : userCard(user.id, e.currentTarget)),
       },
       avatar(user, { size: 40, presence: true }),
       el('span', { class: 'member-text' },
         el('span', { class: 'nav-name', text: user.banned ? `${user.displayName} (заблокирован)` : user.displayName }),
-        el('span', { class: 'member-sub', text: user.online ? 'в сети' : 'не в сети' })),
+        el('span', { class: 'member-sub', text: found === true ? `@${user.username}` : user.online ? 'в сети' : 'не в сети' })),
       user.isOwner ? el('span', { class: 'owner-tag', title: 'Владелец сервера', text: 'админ' }) : null),
     };
   }
@@ -294,7 +313,7 @@
           el('span', { text: sub }),
           peer ? el('span', { text: `@${peer.username}` }) : null),
       },
-      ...(listed ? users.map(userRow) : []),
+      ...(listed ? users.map((u) => userRow(u)) : []),
     ]);
   }
 
@@ -396,5 +415,5 @@
   VG.onRender('rail', renderRail);
   VG.onRender('sidebar', renderSidebar);
   VG.onRender('status', renderStatus);
-  VG.sidebar = { init, renderMembers, openDm, userCard, menu, closeDrawer, showSpace, onHostStatus, VIA };
+  VG.sidebar = { init, findPeople, renderMembers, openDm, userCard, menu, closeDrawer, showSpace, onHostStatus, VIA };
 })(window.VG);

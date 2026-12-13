@@ -11,7 +11,8 @@
   let build = null; // {mode: 'host'|'join', invite} — из сборки приложения
   let session = storage.get('session', null); // {mode, invite, token}
   let pendingEndpoint = null; // куда отправлять вход/регистрацию
-  let authTab = 'login';
+  let step = 'email';
+  let resendTimer = null;
   let flow = 0; // отменяет результаты брошенных попыток
   let retryBoot = null;
 
@@ -72,74 +73,133 @@
     }
   }
 
-  /* ---------- вход и регистрация ---------- */
+  /* ---------- вход по коду из письма ---------- */
 
-  function setTab(tab) {
-    authTab = tab;
-    const login = tab === 'login';
-    $('tab-login').setAttribute('aria-selected', String(login));
-    $('tab-register').setAttribute('aria-selected', String(!login));
-    $('auth-rules').hidden = login;
-    $('auth-password').setAttribute('autocomplete', login ? 'current-password' : 'new-password');
-    $('auth-submit').textContent = login ? 'Войти' : 'Создать аккаунт';
+  const SUBMIT = { email: 'Получить код', code: 'Войти', name: 'Создать аккаунт', old: 'Привязать к почте' };
+  const FOCUS = { email: 'auth-email', code: 'auth-code', name: 'auth-display', old: 'auth-old-username' };
+  const value = (id) => $(id).value.trim();
+
+  function setStep(next) {
+    step = next;
+    for (const node of document.querySelectorAll('.auth-step')) node.hidden = node.dataset.step !== next;
+    $('auth-submit').textContent = SUBMIT[next];
+    $('auth-submit').disabled = false;
     $('auth-error').textContent = '';
+    $(FOCUS[next]).focus();
+  }
+
+  // Повторное письмо — не чаще раза в минуту: сервер всё равно откажет.
+  function countdown(seconds) {
+    clearTimeout(resendTimer);
+    const link = $('auth-resend');
+    link.disabled = seconds > 0;
+    link.textContent = seconds > 0 ? `Отправить ещё раз через ${seconds} с` : 'Отправить ещё раз';
+    if (seconds > 0) resendTimer = setTimeout(() => countdown(seconds - 1), 1000);
   }
 
   function showAuth(endpoint, message) {
     pendingEndpoint = endpoint;
-    $('auth-server').textContent = build.mode === 'host' ? 'Ваш сервер запущен. Войдите или заведите аккаунт.'
+    $('auth-server').textContent = build.mode === 'host' ? 'Ваш сервер запущен.'
       : `Сервер найден ${VG.sidebar.VIA[endpoint.via] || ''}.`;
-    setTab(storage.get('username', '') ? 'login' : 'register');
-    $('auth-username').value = storage.get('username', '');
-    $('auth-password').value = '';
-    $('auth-error').textContent = message || '';
-    $('auth-submit').disabled = false;
+    $('auth-mail').hidden = build.mode !== 'host';
+    $('auth-email').value = storage.get('email', '');
+    for (const id of ['auth-code', 'auth-display', 'auth-username', 'auth-old-username', 'auth-old-password']) $(id).value = '';
+    countdown(0);
     show('auth');
-    ($('auth-username').value ? $('auth-password') : $('auth-username')).focus();
+    setStep('email');
+    $('auth-error').textContent = message || '';
   }
 
-  async function authorize(e) {
-    e.preventDefault();
-    const username = $('auth-username').value.trim();
-    const password = $('auth-password').value;
-    const error = $('auth-error');
-    if (!username || !password) {
-      error.textContent = 'Введите имя пользователя и пароль';
-      return;
-    }
-    if (authTab === 'register') {
-      if (!USERNAME.test(username)) {
-        error.textContent = 'Имя: 3–24 символа — буквы, цифры, точка, дефис, подчёркивание';
-        return;
-      }
-      if (password.length < 6) {
-        error.textContent = 'Пароль должен быть не короче 6 символов';
-        return;
-      }
-    }
-    const mine = ++flow;
-    const path = authTab === 'login' ? '/api/login' : '/api/register';
-    const body = () => ({ username, password, accessToken: pendingEndpoint.accessToken });
-    error.textContent = '';
-    $('auth-submit').disabled = true;
+  async function post(path, data) {
+    const body = () => ({ ...data, accessToken: pendingEndpoint.accessToken });
     try {
-      let reply;
-      try {
-        reply = await net.post(pendingEndpoint, path, body());
-      } catch (failure) {
-        if (failure.code !== 'network') throw failure;
-        // адрес мог смениться, пока заполняли форму
-        pendingEndpoint = await net.resolve(build.mode, build.invite);
-        reply = await net.post(pendingEndpoint, path, body());
-      }
-      if (mine !== flow) return;
-      storage.set('username', username);
-      $('auth-password').value = '';
-      connect({ mode: build.mode, invite: build.invite, token: reply.token });
+      return await net.post(pendingEndpoint, path, body());
     } catch (failure) {
-      if (mine !== flow) return;
-      error.textContent = failure.message;
-      $('auth-submit').disabled = false;
+      if (failure.code !== 'network') throw failure;
+      // адрес мог смениться, пока заполняли форму
+      pendingEndpoint = await net.resolve(build.mode, build.invite);
+      return net.post(pendingEndpoint, path, body());
+    }
+  }
+
+  async function sendCode(email) {
+    // Владельцу сервера сначала нужно настроить почту: иначе письму неоткуда уйти.
+    if (build.mode === 'host' && !(await window.vibegram.getMail()).configured) {
+      VG.dialogs.mailSetup(() => $('auth-form').requestSubmit());
+      return false;
+    }
+    try {
+      await post('/api/code', { email });
+    } catch (failure) {
+      if (failure.message === 'Не найдено') throw new Error('Сервер ещё не обновлён: вход по почте пока не работает');
+      // код уже в пути — просто даём его ввести
+      if (!failure.message.startsWith('Код уже отправлен')) throw failure;
+    }
+    storage.set('email', email);
+    $('auth-sent').textContent = `Код отправлен на ${email}`;
+    countdown(60);
+    return true;
+  }
+
+  async function finish(extra) {
+    const reply = await post('/api/login', { email: value('auth-email'), code: value('auth-code'), ...extra });
+    if (reply.needName) return false;
+    $('auth-old-password').value = '';
+    clearTimeout(resendTimer);
+    connect({ mode: build.mode, invite: build.invite, token: reply.token });
+    return true;
+  }
+
+  const STEPS = {
+    async email() {
+      const email = value('auth-email');
+      if (!/^\S+@\S+\.\S{2,}$/.test(email)) throw new Error('Проверьте адрес почты');
+      if (await sendCode(email)) {
+        $('auth-code').value = '';
+        setStep('code');
+      }
+    },
+    async code() {
+      if (!/^\d{6}$/.test(value('auth-code'))) throw new Error('Введите шесть цифр из письма');
+      if (!(await finish())) setStep('name');
+    },
+    async name() {
+      const username = value('auth-username').replace(/^@/, '');
+      if (!USERNAME.test(username)) throw new Error('Юзернейм: 3–24 символа — буквы, цифры, точка, дефис, подчёркивание');
+      await finish({ username, displayName: value('auth-display') || undefined });
+    },
+    async old() {
+      const oldUsername = value('auth-old-username');
+      const oldPassword = $('auth-old-password').value;
+      if (!oldUsername || !oldPassword) throw new Error('Введите прежние имя и пароль');
+      await finish({ oldUsername, oldPassword });
+    },
+  };
+
+  async function authorize(e) {
+    e?.preventDefault();
+    const button = $('auth-submit');
+    if (button.disabled) return;
+    const mine = flow;
+    const error = $('auth-error');
+    error.textContent = '';
+    button.disabled = true;
+    try {
+      await STEPS[step]();
+    } catch (failure) {
+      if (mine === flow) error.textContent = failure.message;
+    }
+    button.disabled = false;
+  }
+
+  async function resend() {
+    $('auth-resend').disabled = true;
+    try {
+      await sendCode(value('auth-email'));
+      $('auth-error').textContent = '';
+    } catch (failure) {
+      $('auth-error').textContent = failure.message;
+      countdown(0);
     }
   }
 
@@ -174,8 +234,16 @@
 
   function init() {
     $('auth-form').addEventListener('submit', authorize);
-    $('tab-login').addEventListener('click', () => setTab('login'));
-    $('tab-register').addEventListener('click', () => setTab('register'));
+    $('auth-code').addEventListener('input', () => {
+      const code = $('auth-code');
+      code.value = code.value.replace(/\D/g, '').slice(0, 6);
+      if (code.value.length === 6) authorize(); // последняя цифра — сразу входим
+    });
+    $('auth-back').addEventListener('click', () => setStep('email'));
+    $('auth-resend').addEventListener('click', resend);
+    $('auth-have').addEventListener('click', () => setStep('old'));
+    $('auth-fresh').addEventListener('click', () => setStep('name'));
+    $('auth-mail').addEventListener('click', () => VG.dialogs.mailSetup());
     $('boot-retry').addEventListener('click', () => retryBoot?.());
   }
 

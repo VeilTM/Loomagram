@@ -22,6 +22,7 @@
     let color = store.me.color || COLORS[0];
     let uploading = false;
     const name = el('input', { type: 'text', maxlength: '32', value: store.me.displayName });
+    const handle = el('input', { type: 'text', maxlength: '24', spellcheck: 'false', value: store.me.username });
     const error = el('p', { class: 'form-error', role: 'alert' });
     const face = el('div', { class: 'profile-face' });
     const picker = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp', hidden: true });
@@ -75,6 +76,8 @@
         return;
       }
       const change = {};
+      const username = handle.value.trim().replace(/^@/, '');
+      if (username !== store.me.username) change.username = username;
       if (displayName !== store.me.displayName) change.displayName = displayName;
       if (color !== store.me.color) change.color = color;
       if (avatarFileId !== store.me.avatarFileId) change.avatarFileId = avatarFileId;
@@ -86,6 +89,7 @@
       try {
         const { user } = await net.request('set_profile', change);
         VG.app.upsertUser(user);
+        if (change.username && user.username !== change.username) throw new Error('Сервер ещё не обновлён: юзернейм не изменился');
         dialog.close();
         VG.toast('Профиль сохранён');
       } catch (e) {
@@ -101,8 +105,10 @@
         el('div', { class: 'profile-top' }, face,
           el('div', { class: 'column' }, button('Загрузить фото', '', () => picker.click()), removeButton, picker)),
         el('label', { class: 'field' }, 'Отображаемое имя', name),
+        el('label', { class: 'field' }, 'Юзернейм', el('span', { class: 'handle' }, el('b', { text: '@' }), handle)),
         el('div', { class: 'field' }, 'Цвет имени', swatches),
-        el('p', { class: 'hint', text: `Для входа используется имя «${store.me.username}».` }),
+        el('p', { class: 'hint', text: store.me.email ? `Для входа используется почта ${store.me.email}.`
+          : 'Почта ещё не привязана: при следующем входе укажите её, а затем прежние имя и пароль.' }),
         error,
       ],
       actions: [
@@ -181,20 +187,76 @@
     VG.sidebar.onHostStatus(status);
   }
 
-  function newDm() {
-    const others = [...store.users.values()]
-      .filter((u) => u.id !== store.me.id && !u.banned)
-      .sort((a, b) => Number(b.online) - Number(a.online) || a.displayName.localeCompare(b.displayName, 'ru'));
+  // Только у хоста: ящик, с которого уходят письма с кодом. onSaved — продолжить прерванный вход.
+  function mailSetup(onSaved) {
+    const user = el('input', { type: 'email', maxlength: '254', spellcheck: 'false', placeholder: 'name@gmail.com' });
+    const pass = el('input', { type: 'password', maxlength: '64', autocomplete: 'off', placeholder: 'xxxx xxxx xxxx xxxx' });
+    const error = el('p', { class: 'form-error', role: 'alert' });
+    const saveButton = button('Проверить и сохранить', 'btn-primary', submit);
+
+    async function submit() {
+      error.textContent = '';
+      saveButton.disabled = true;
+      saveButton.textContent = 'Проверяю…';
+      try {
+        await window.vibegram.saveMail({ user: user.value, pass: pass.value });
+        dialog.close();
+        VG.toast('Почта настроена');
+        onSaved?.();
+      } catch (e) {
+        error.textContent = e.message;
+        saveButton.disabled = false;
+        saveButton.textContent = 'Проверить и сохранить';
+      }
+    }
+
+    pass.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
     const dialog = modal({
-      title: 'Кому написать?',
-      body: others.length
-        ? el('div', { class: 'picker-list' }, others.map((u) => el('button', {
-          type: 'button',
-          class: 'member',
-          onclick: () => { dialog.close(); VG.sidebar.openDm(u.id); },
-        }, avatar(u, { size: 32, presence: true }), el('span', { class: 'nav-name', text: u.displayName }))))
-        : el('p', { class: 'hint', text: 'Кроме вас здесь пока никого.' }),
+      title: 'Почта для кодов',
+      body: [
+        el('p', { class: 'hint', text: 'С этого ящика Gmail сервер будет слать коды входа. Нужен пароль приложения: обычный пароль от почты не подойдёт.' }),
+        el('p', { class: 'hint' }, 'Включите двухэтапную проверку и создайте пароль на ',
+          el('a', { href: 'https://myaccount.google.com/apppasswords', target: '_blank', rel: 'noopener noreferrer', text: 'странице паролей приложений Google' }), '.'),
+        el('label', { class: 'field' }, 'Адрес Gmail', user),
+        el('label', { class: 'field' }, 'Пароль приложения', pass),
+        error,
+      ],
+      actions: [saveButton],
     });
+    window.vibegram.getMail().then((mail) => {
+      user.value = user.value || mail.user;
+      if (mail.configured) pass.placeholder = 'Пароль сохранён. Введите новый, чтобы заменить';
+    }).catch(() => {});
+  }
+
+  // Собеседника ищут по юзернейму: списка всех людей нет.
+  function newDm() {
+    const input = el('input', { type: 'search', maxlength: '25', spellcheck: 'false', placeholder: '@юзернейм', 'aria-label': 'Юзернейм собеседника' });
+    const note = el('p', { class: 'hint' });
+    const list = el('div', { class: 'picker-list' });
+    const open = (user) => { dialog.close(); VG.sidebar.openDm(user.id); };
+
+    function paint() {
+      const found = VG.sidebar.findPeople(input.value);
+      list.textContent = '';
+      list.append(...found.map((u) => el('button', { type: 'button', class: 'member', onclick: () => open(u) },
+        avatar(u, { size: 36, presence: true }),
+        el('span', { class: 'member-text' },
+          el('span', { class: 'nav-name', text: u.displayName }),
+          el('span', { class: 'member-sub', text: `@${u.username}` })))));
+      note.hidden = found.length > 0;
+      note.textContent = input.value.trim().replace(/^@/, '').length < 3
+        ? 'Введите юзернейм — хотя бы первые три символа.' : 'Такого юзернейма нет.';
+    }
+
+    input.addEventListener('input', paint);
+    input.addEventListener('keydown', (e) => {
+      const [first] = VG.sidebar.findPeople(input.value);
+      if (e.key === 'Enter' && first) open(first);
+    });
+    const dialog = modal({ title: 'Кому написать?', body: [input, note, list] });
+    paint();
+    input.focus();
   }
 
   /* ---------- группы и каналы ---------- */
@@ -331,6 +393,6 @@
   }
 
   VG.dialogs = {
-    profile, serverPanel, onHostStatus, createChat, findChats, leaveChat, deleteChannel, newDm, pickScreen,
+    profile, mailSetup, serverPanel, onHostStatus, createChat, findChats, leaveChat, deleteChannel, newDm, pickScreen,
   };
 })(window.VG);

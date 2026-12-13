@@ -3,9 +3,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const {
-  app, BrowserWindow, Menu, Tray, clipboard, desktopCapturer, ipcMain, nativeImage, session, shell,
+  app, BrowserWindow, Menu, Tray, clipboard, desktopCapturer, ipcMain, nativeImage, safeStorage, session, shell,
 } = require('electron');
 const { createHost } = require('./host');
+const { createMailer } = require('./mailer');
 const { resolveInvite } = require('./resolve');
 const { isInstalled, createAutostart, createUpdater, startHidden, markHidden } = require('./updater');
 
@@ -43,6 +44,7 @@ let screenChoice = null;
 let trayHintShown = false;
 let autostart = null;
 let updater = null;
+let mailer = null;
 
 const send = (channel, value) => {
   if (win && !win.isDestroyed()) win.webContents.send(channel, value);
@@ -158,6 +160,10 @@ function registerIpc() {
   });
   handle('host:stop', () => host.stop());
   handle('host:status', () => host.status());
+  // Почта для писем с кодом — только у сервера; пароль наружу не отдаётся.
+  const onlyHost = () => { if (!isHost) throw new Error('Почта настраивается на компьютере сервера'); };
+  handle('mail:status', () => { onlyHost(); return mailer.status(); });
+  handle('mail:save', (settings) => { onlyHost(); return mailer.save(settings); });
   handle('invite:resolve', (invite) => resolveInvite(invite, { cacheDir: app.getPath('userData') }));
   handle('clipboard:write', (text) => clipboard.writeText(String(text)));
   handle('screen:sources', async () => {
@@ -239,15 +245,23 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', showWindow);
-  app.setAppUserModelId(`app.vibegram.${isHost ? 'server' : 'desktop'}`); // без этого Windows не показывает уведомления
+  // Без этого Windows не показывает уведомления. У запуска из исходников id свой: иначе ярлык electron.exe,
+  // который Windows заводит для уведомлений, подменяет значок настоящей программы на значок Electron.
+  app.setAppUserModelId(`app.vibegram.${isHost ? 'server' : 'desktop'}${app.isPackaged ? '' : '.dev'}`);
   // Отдельный видеослой Windows на части видеокарт меняет цвета демонстрации и оставляет след курсора.
   app.commandLine.appendSwitch('disable-direct-composition-video-overlays');
 
   app.whenReady().then(() => {
+    mailer = createMailer({
+      file: path.join(app.getPath('userData'), 'mail.json'),
+      encrypt: (text) => safeStorage.encryptString(text),
+      decrypt: (data) => safeStorage.decryptString(data),
+    });
     host = createHost({
       dataDir: app.getPath('userData'),
       cloudflaredPath,
       onStatus: (status) => send('host:status-changed', status),
+      sendCode: (email, code) => mailer.send(email, code),
     });
     setupPermissions();
     registerIpc();

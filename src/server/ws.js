@@ -74,7 +74,7 @@ function attachWs(server, ctx) {
     const first = hub.add(conn);
     hub.send(conn, {
       t: 'ready',
-      me: model.publicUser(user),
+      me: { ...model.publicUser(user), email: user.email }, // свою почту видит только сам
       users: model.listUsers(),
       channels: model.listChannels(user.id),
       voice: voice.snapshot(user.id),

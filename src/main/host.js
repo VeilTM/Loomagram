@@ -10,7 +10,7 @@ const PREFERRED_PORT = 47600;
 const REPUBLISH_MS = 10 * 60_000;
 const ADDRESS_CHECK_MS = 20_000;
 
-function createHost({ dataDir, cloudflaredPath, onStatus = () => {}, rendezvous, startServer }) {
+function createHost({ dataDir, cloudflaredPath, onStatus = () => {}, rendezvous, startServer, sendCode }) {
   let server = null;
   let tunnel = null;
   let identity = null;
@@ -73,6 +73,7 @@ function createHost({ dataDir, cloudflaredPath, onStatus = () => {}, rendezvous,
       dataDir: data,
       accessToken: identity.accessToken,
       signChallenge: (nonce) => signHello(identity.secretKey, nonce),
+      sendCode,
     };
     try {
       server = await start({ ...options, port: PREFERRED_PORT });

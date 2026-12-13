@@ -25,7 +25,7 @@ module.exports = { startServer }
 `port` занят → ошибка наружу (выбор другого порта делает вызывающий).
 
 Сервер доступен из интернета через туннель, поэтому: пароли через scrypt, сравнения секретов
-timing-safe, лимит попыток login/register, лимит размера JSON и WS-кадра, параметризованный SQL,
+timing-safe, лимит попыток входа и числа писем, лимит размера JSON и WS-кадра, параметризованный SQL,
 никаких путей из пользовательского ввода, проверка прав на каждый канал (DM видят только участники,
 включая history, search, typing, signal, react), сервер не падает на мусорном вводе.
 IP за туннелем: заголовок `CF-Connecting-IP`, доверять только если сокет с loopback.
@@ -33,8 +33,10 @@ IP за туннелем: заголовок `CF-Connecting-IP`, доверят�
 ### HTTP (CORS `*`, отвечать на OPTIONS)
 
 - `GET /api/hello?nonce=<64 hex>` → `{app:"vibegram", version:1, sig: signChallenge(nonce)}` (без авторизации). Плохой nonce → 400.
-- `POST /api/register` `{username, password, accessToken}` → `{token, user}`
-- `POST /api/login` `{username, password, accessToken}` → `{token, user}`
+- `POST /api/code` `{email, accessToken}` → `{ok}`: письмо с шестизначным кодом (10 минут, 5 попыток, не чаще раза в минуту).
+- `POST /api/login` `{email, code, accessToken}` → `{token, user}`; если аккаунта нет — `{needName: true}`, и запрос
+  повторяется с `username` (и необязательным `displayName`). Юзернейм меняется через `set_profile {username}`. Для аккаунта прошлой версии — с `oldUsername`, `oldPassword` (один раз привязывает почту).
+  Почта видна только владельцу (`ready.me.email`). `/api/register` отвечает «обновите программу».
   - username: 3–24 символа `[a-zA-Zа-яА-ЯёЁ0-9_.-]`, уникален без учёта регистра (и для кириллицы); password: 6–128.
   - Ошибки: `{error: "текст по-русски"}` + 400/401/403/409/429. Неверный accessToken → 403.
   - Токен сессии хранится в БД (хешем) и переживает перезапуск.
@@ -143,7 +145,13 @@ onUpdateReady(cb)             // cb(version)
 published: boolean, addresses: [{url, via}], message: string}`
 
 `url` — базовый `http(s)://host[:port]` без завершающего `/`. WS: тот же хост, `ws(s)://…/ws`.
-`accessToken` передаётся в register/login. Файлы: `url + "/files/" + id` (абсолютные URL не сохранять — адрес меняется).
+`accessToken` передаётся в code/login. Файлы: `url + "/files/" + id` (абсолютные URL не сохранять — адрес меняется).
+
+## Почта (`src/main/mailer.js`)
+
+Коды отправляет сервер через Gmail (`smtp.gmail.com:465`) паролем приложения. Настраивается в программе сервера
+(«Почта для кодов»), хранится в `mail.json` в её папке данных, пароль зашифрован `safeStorage`. Мост:
+`getMail()` → `{user, configured}`, `saveMail({user, pass})` — только у сервера. Без настроенной почты войти нельзя.
 
 ## Обновление и автозапуск (`src/main/updater.js`)
 

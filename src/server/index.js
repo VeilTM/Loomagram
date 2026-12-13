@@ -3,6 +3,7 @@
 const http = require('node:http');
 const path = require('node:path');
 const { openDb } = require('./db');
+const { ApiError } = require('./util');
 const { createModel } = require('./model');
 const { Hub } = require('./hub');
 const { createAuth } = require('./auth');
@@ -12,10 +13,10 @@ const { createHttpHandler } = require('./http');
 const { attachWs } = require('./ws');
 
 /** Собирает зависимости сервера поверх открытой БД. */
-function createContext({ db, dataDir, accessToken, signChallenge }) {
+function createContext({ db, dataDir, accessToken, signChallenge, sendCode }) {
   const hub = new Hub();
   const model = createModel(db, hub);
-  const ctx = { db, dataDir, accessToken, signChallenge, hub, model };
+  const ctx = { db, dataDir, accessToken, signChallenge, sendCode, hub, model };
 
   /** Событие всем, кто видит канал; exceptUserId — кроме этого пользователя. */
   ctx.toChannel = (channel, payload, exceptUserId) => {
@@ -40,7 +41,10 @@ function listen(server, port, host) {
   });
 }
 
-async function startServer({ dataDir, port = 0, host = '0.0.0.0', accessToken, signChallenge } = {}) {
+// Без настроенной почты войти нельзя: коды отправлять нечем.
+const noMail = async () => { throw new ApiError(503, 'На сервере не настроена почта для писем с кодом'); };
+
+async function startServer({ dataDir, port = 0, host = '0.0.0.0', accessToken, signChallenge, sendCode = noMail } = {}) {
   if (typeof dataDir !== 'string' || !dataDir) throw new TypeError('startServer: нужен dataDir');
   if (typeof accessToken !== 'string' || !accessToken) throw new TypeError('startServer: нужен accessToken');
   if (typeof signChallenge !== 'function') throw new TypeError('startServer: нужен signChallenge');
@@ -51,7 +55,7 @@ async function startServer({ dataDir, port = 0, host = '0.0.0.0', accessToken, s
   let sockets;
   const active = new Set(); // незавершённые HTTP-обработчики
   try {
-    const ctx = createContext({ db, dataDir: root, accessToken, signChallenge });
+    const ctx = createContext({ db, dataDir: root, accessToken, signChallenge, sendCode });
     const handle = createHttpHandler(ctx);
     server = http.createServer((req, res) => {
       const task = handle(req, res).catch((error) => console.error('[vibegram] http', error));

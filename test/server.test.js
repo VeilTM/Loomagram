@@ -15,8 +15,14 @@ const signChallenge = (nonce) => `sig:${nonce}`;
 
 async function boot(t, dataDir) {
   const dir = dataDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'vibegram-test-'));
-  const server = await startServer({ dataDir: dir, port: 0, accessToken: ACCESS, signChallenge });
-  const env = { server, dir, port: server.port, url: `http://127.0.0.1:${server.port}`, clients: [] };
+  const inbox = new Map(); // вместо почты: адрес -> последний код
+  const mail = { down: false };
+  const sendCode = async (email, code) => {
+    if (mail.down) throw new Error('почта недоступна');
+    inbox.set(email, code);
+  };
+  const server = await startServer({ dataDir: dir, port: 0, accessToken: ACCESS, signChallenge, sendCode });
+  const env = { server, dir, port: server.port, url: `http://127.0.0.1:${server.port}`, clients: [], inbox, mail };
   t.after(async () => {
     env.clients.forEach((c) => c.ws.terminate());
     await server.close();
@@ -34,10 +40,38 @@ async function post(env, route, body, headers = {}) {
   return { status: res.status, body: await res.json() };
 }
 
+const mailOf = (name) => `${Buffer.from(name.toLowerCase()).toString('hex')}@mail.test`;
+
+const askCode = (env, email, headers) => post(env, '/api/code', { email, accessToken: ACCESS }, headers);
+const login = (env, email, extra, headers) =>
+  post(env, '/api/login', { email, code: env.inbox.get(email), accessToken: ACCESS, ...extra }, headers);
+
+/** Весь вход: письмо с кодом, затем код (и имя, если аккаунта ещё нет). */
+async function enter(env, email, extra, headers) {
+  const sent = await askCode(env, email, headers);
+  return sent.status === 200 ? login(env, email, extra, headers) : sent;
+}
+
 async function register(env, username) {
-  const res = await post(env, '/api/register', { username, password: PASSWORD, accessToken: ACCESS });
+  const res = await enter(env, mailOf(username), { username });
   assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.ok(res.body.token, JSON.stringify(res.body));
   return res.body;
+}
+
+/** Аккаунт прежней версии: имя и пароль, без почты. */
+function oldAccount(env, username, password) {
+  const { openDb } = require('../src/server/db');
+  const db = openDb(env.dir);
+  const salt = require('node:crypto').randomBytes(16);
+  const hash = require('node:crypto').scryptSync(password, salt, 64);
+  const { lastInsertRowid } = db.run(
+    `INSERT INTO users (username, username_lower, display_name, pass_salt, pass_hash, color, is_owner, created_at)
+     VALUES (?, ?, ?, ?, ?, '#65aadd', 0, ?)`,
+    username, username.toLowerCase(), username, salt, hash, Date.now(),
+  );
+  db.close();
+  return Number(lastInsertRowid);
 }
 
 /** WS-клиент с очередью входящих событий. */
@@ -165,29 +199,26 @@ test('hello, CORS, регистрация, вход и отказы', async (t) 
   assert.equal(first.user.isOwner, true);
   assert.equal((await register(env, 'bob')).user.isOwner, false);
 
-  const creds = { username: 'АЛЁНА', password: PASSWORD, accessToken: ACCESS };
-  assert.equal((await post(env, '/api/register', creds)).status, 409);
-  const login = await post(env, '/api/login', creds);
-  assert.equal(login.status, 200);
-  assert.equal(login.body.user.id, first.user.id);
-  assert.notEqual(login.body.token, first.token);
+  // повторный вход той же почтой — тот же аккаунт, имя не спрашивается; регистр адреса не важен
+  const again = await enter(env, mailOf('Алёна'));
+  assert.equal(again.body.user.id, first.user.id);
+  assert.notEqual(again.body.token, first.token);
+  assert.equal((await askCode(env, ` ${mailOf('Алёна').toUpperCase()} `)).status, 200);
 
-  assert.equal((await post(env, '/api/login', { ...creds, accessToken: 'wrong' })).status, 403);
-  assert.equal((await post(env, '/api/register', { ...creds, username: 'eve', accessToken: 1 })).status, 403);
-  assert.equal((await post(env, '/api/login', { ...creds, password: 'не тот пароль' })).status, 401);
-  assert.equal((await post(env, '/api/login', { ...creds, username: 'nobody' })).status, 401);
-  assert.equal((await post(env, '/api/register', { ...creds, username: 'a b' })).status, 400);
-  assert.equal((await post(env, '/api/register', { ...creds, username: 'carl', password: '1' })).status, 400);
+  assert.equal((await post(env, '/api/code', { email: 'a@b.ru', accessToken: 'wrong' })).status, 403);
+  for (const email of ['', 'нет собаки', 'a@b', 'a@b.ru, c@d.ru', 'a@b.ru\r\nBcc: x@y.ru', 5]) {
+    assert.equal((await askCode(env, email)).status, 400, String(email));
+  }
   assert.equal((await post(env, '/api/login', 'не json')).status, 400);
   assert.equal((await post(env, '/api/login', 'null')).status, 400);
   assert.equal((await post(env, '/api/login', { junk: 'x'.repeat(20000) })).status, 413);
 
-  const attacker = { 'CF-Connecting-IP': '203.0.113.7' };
-  const bad = { ...creds, password: 'перебор-1' };
-  const statuses = [];
-  for (let i = 0; i < 12; i++) statuses.push((await post(env, '/api/login', bad, attacker)).status);
-  assert.deepEqual([statuses[0], statuses[9], statuses[10], statuses[11]], [401, 401, 429, 429]);
-  assert.equal((await post(env, '/api/login', creds)).status, 200, 'лимит только для атакующего IP');
+  // прежние программы присылают имя и пароль — им говорим обновиться
+  for (const route of ['/api/login', '/api/register']) {
+    const reply = await post(env, route, { username: 'bob', password: PASSWORD, accessToken: ACCESS });
+    assert.equal(reply.status, 400);
+    assert.match(reply.body.error, /Обновите/);
+  }
 
   await assert.rejects(
     startServer({ dataDir: env.dir, port: env.port, accessToken: ACCESS, signChallenge }),
@@ -223,6 +254,28 @@ test('соединение без auth закрывается через 10 с',
   await silent.closed;
   assert.ok(Date.now() - started > 9000);
   assert.deepEqual(silent.queue, []);
+});
+
+test('юзернейм: задаётся при регистрации отдельно от имени, меняется, повторов нет', async (t) => {
+  const env = await boot(t);
+  const made = await enter(env, 'vasya@mail.test', { username: 'vasya_01', displayName: '  Вася   Пупкин ' });
+  assert.deepEqual([made.body.user.username, made.body.user.displayName], ['vasya_01', 'Вася Пупкин']);
+  assert.equal((await enter(env, 'long@mail.test', { username: 'long_name', displayName: 'я'.repeat(33) })).status, 400);
+  const other = await register(env, 'petya');
+  assert.equal(other.user.displayName, 'petya', 'без имени показываем юзернейм');
+
+  const me = await connect(env, made.body.token);
+  const watcher = await connect(env, other.token);
+  const { user } = await me.ok('set_profile', { username: 'Vasiliy' });
+  assert.deepEqual([user.username, user.displayName], ['Vasiliy', 'Вася Пупкин']);
+  assert.equal((await watcher.event('user')).user.username, 'Vasiliy');
+  await me.ok('set_profile', { username: 'vasiliy' }); // свой же в другом регистре
+  await me.fails('set_profile', { username: 'PETYA' });
+  await me.fails('set_profile', { username: 'a b' });
+  await me.fails('set_profile', { username: 'xy' });
+  await me.fails('set_profile', { username: 5 });
+  // освободившийся юзернейм можно занять
+  await watcher.ok('set_profile', { username: 'vasya_01' });
 });
 
 test('сообщения: отправка, история, правка, удаление, реакции, непрочитанное', async (t) => {
@@ -658,8 +711,7 @@ test('мусорный ввод не роняет сервер', async (t) => {
 
 test('публичный сервер: владелец только с самого ПК, лимиты регистрации и спама, бан', async (t) => {
   const env = await boot(t);
-  const account = (name, headers) =>
-    post(env, '/api/register', { username: name, password: PASSWORD, accessToken: ACCESS }, headers);
+  const account = (name, headers) => enter(env, mailOf(name), { username: name }, headers);
   const from = (ip) => ({ 'CF-Connecting-IP': ip });
 
   // незнакомец из интернета успел раньше хозяина — владельцем он не становится
@@ -688,14 +740,71 @@ test('публичный сервер: владелец только с само
   assert.equal(messages.filter((m) => m.userId === bad.body.user.id).length, 0);
   assert.equal(messages.length, 12);
 
-  const login = () =>
-    post(env, '/api/login', { username: 'badguy', password: PASSWORD, accessToken: ACCESS }, from('198.51.100.7'));
-  assert.equal((await login()).status, 403);
+  assert.equal((await askCode(env, mailOf('badguy'), from('198.51.100.7'))).status, 200);
+  const back = () => login(env, mailOf('badguy'), {}, from('198.51.100.7'));
+  assert.equal((await back()).status, 403);
   assert.equal((await account('again', from('198.51.100.7'))).status, 403);
 
   await boss.ok('unban', { userId: bad.body.user.id });
-  assert.equal((await login()).status, 200);
-  assert.equal((await account('again', from('198.51.100.7'))).status, 200);
+  assert.equal((await back()).status, 200);
+  assert.equal((await login(env, mailOf('again'), { username: 'again' }, from('198.51.100.7'))).status, 200);
+});
+
+test('код из письма: имя для нового, попытки, повторная отправка, сбой почты', async (t) => {
+  const env = await boot(t);
+  const email = 'new@mail.test';
+  const wrong = (code) => (code === '000000' ? '111111' : '000000');
+
+  assert.equal((await askCode(env, email)).status, 200);
+  assert.match(env.inbox.get(email), /^\d{6}$/);
+  assert.equal((await askCode(env, email)).status, 429, 'не чаще раза в минуту');
+
+  // нового человека спрашиваем имя, код при этом остаётся годным
+  assert.deepEqual((await login(env, email)).body, { needName: true });
+  assert.equal((await login(env, email, { username: 'a b' })).status, 400);
+  const made = await login(env, email, { username: 'Новенький' });
+  assert.equal(made.body.user.username, 'Новенький');
+  assert.equal(made.body.user.email, undefined, 'почту другим не показываем');
+  assert.equal((await login(env, email)).status, 401, 'код одноразовый');
+  assert.equal((await enter(env, 'other@mail.test', { username: 'новенький' })).status, 409);
+
+  assert.equal((await askCode(env, email)).status, 200);
+  for (let i = 0; i < 5; i++) {
+    assert.equal((await login(env, email, { code: wrong(env.inbox.get(email)) })).status, 401);
+  }
+  assert.equal((await login(env, email)).status, 401, 'после пяти ошибок код сгорает');
+
+  env.mail.down = true;
+  const failed = await askCode(env, 'down@mail.test');
+  assert.equal(failed.status, 503);
+  env.mail.down = false;
+  assert.equal((await askCode(env, 'down@mail.test')).status, 200, 'неудачная отправка не занимает минуту');
+
+  // чужие письма нельзя слать без конца: лимит на адрес сети
+  const spammer = { 'CF-Connecting-IP': '203.0.113.9' };
+  const statuses = [];
+  for (let i = 0; i < 12; i++) statuses.push((await askCode(env, `victim${i}@mail.test`, spammer)).status);
+  assert.deepEqual([statuses[9], statuses[10]], [200, 429]);
+
+  const me = await connect(env, made.body.token);
+  assert.equal(me.ready.me.email, email);
+  assert.equal(me.ready.users.some((u) => 'email' in u), false);
+});
+
+test('старый аккаунт привязывается к почте по прежнему паролю, переписка остаётся за ним', async (t) => {
+  const env = await boot(t);
+  const id = oldAccount(env, 'Старожил', PASSWORD);
+  const email = 'old@mail.test';
+  const proof = { oldUsername: 'старожил', oldPassword: PASSWORD };
+
+  assert.equal((await askCode(env, email)).status, 200);
+  assert.equal((await login(env, email, { ...proof, oldPassword: 'не тот' })).status, 401);
+  const linked = await login(env, email, proof);
+  assert.equal(linked.body.user.id, id);
+  assert.equal((await enter(env, email)).body.user.id, id, 'дальше вход только по почте');
+
+  // привязанный аккаунт вторую почту паролем не получает
+  assert.equal((await enter(env, 'thief@mail.test', proof)).status, 401);
 });
 
 test('обновление базы: общие каналы скрываются, серверы становятся группами, переписка остаётся', async (t) => {
@@ -713,6 +822,8 @@ test('обновление базы: общие каналы скрываютс�
   db.run("INSERT INTO messages (channel_id, user_id, text, text_lower, created_at) VALUES (1, 1, 'старое', 'старое', 1)");
   db.run("INSERT INTO messages (channel_id, user_id, text, text_lower, created_at) VALUES (2, 1, 'в группе', 'в группе', 2)");
   db.run('ALTER TABLE channels DROP COLUMN type');
+  db.run('DROP INDEX users_email');
+  db.run('ALTER TABLE users DROP COLUMN email');
   db.run('PRAGMA user_version = 3');
   db.close();
 

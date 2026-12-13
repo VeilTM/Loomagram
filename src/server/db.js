@@ -170,6 +170,16 @@ function openDb(dataDir) {
         `);
       });
     }
+    // Версия 5: вход по почте. У аккаунтов прошлых версий email пуст, пока владелец его не привяжет.
+    if (db.get('PRAGMA user_version').user_version === 4) {
+      db.tx(() => {
+        raw.exec(`
+          ALTER TABLE users ADD COLUMN email TEXT;
+          CREATE UNIQUE INDEX users_email ON users (email) WHERE email IS NOT NULL;
+          PRAGMA user_version = 5;
+        `);
+      });
+    }
   } catch (error) {
     raw.close();
     throw error;
