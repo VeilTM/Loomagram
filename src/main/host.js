@@ -74,7 +74,7 @@ function createHost({ dataDir, cloudflaredPath, onStatus = () => {}, rendezvous,
       accessToken: identity.accessToken,
       signChallenge: (nonce) => signHello(identity.secretKey, nonce),
       sendCode,
-      llm: process.env.VIBEGRAM_LLM || 'http://127.0.0.1:1234', // LM Studio на этом же ПК
+      llm: process.env.VIBEGRAM_LLM || 'http://127.0.0.1:1235', // LM Studio на этом же ПК
     };
     try {
       server = await start({ ...options, port: PREFERRED_PORT });
