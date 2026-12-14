@@ -216,11 +216,11 @@
     return true;
   }
 
-  // Переключатель «вместе с Windows»: виден только у установленной программы.
+  // Переключатель «вместе с системой»: виден только у установленной программы.
   function autostartToggle() {
     const mark = el('span', { class: 'switch', 'aria-hidden': 'true' });
     const button = el('button', { type: 'button', class: 'menu-item', role: 'switch', hidden: true },
-      icon('power', 20), el('span', { text: 'Запуск с Windows' }), mark);
+      icon('power', 20), el('span', { text: window.vibegram.platform === 'win32' ? 'Запуск с Windows' : 'Запускать при входе' }), mark);
     const paint = (state) => {
       button.hidden = !state.available;
       button.setAttribute('aria-checked', String(state.enabled));
@@ -266,6 +266,8 @@
       item('mic', 'Звонки', () => VG.voice.settings()),
       item('edit', 'Оформление', () => VG.look.dialog()),
       autostartToggle(),
+      // на Linux значка в трее может не быть, и выйти было бы неоткуда
+      window.vibegram.platform === 'linux' ? item('power', 'Закрыть программу', () => window.vibegram.quit()) : null,
       item('exit', 'Выйти из аккаунта', () => VG.screens.logout(), true)));
     drawer.hidden = false;
     drawer.querySelector('.menu-item')?.focus({ preventScroll: true });

@@ -175,7 +175,9 @@
   /* ---------- прочтение ---------- */
 
   function isWatching(channelId) {
-    return store.current === channelId && document.hasFocus() && !document.hidden && nearBottom();
+    // list-view — телефон показывает список чатов, переписки на экране нет
+    return store.current === channelId && document.hasFocus() && !document.hidden && nearBottom()
+      && !document.body.classList.contains('list-view');
   }
 
   function markRead() {

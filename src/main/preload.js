@@ -9,6 +9,7 @@ async function call(channel, ...args) {
 }
 
 contextBridge.exposeInMainWorld('vibegram', {
+  platform: process.platform,
   getMode: () => call('app:mode'),
   quit: () => call('app:quit'),
   startHost: () => call('host:start'),

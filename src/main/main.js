@@ -3,7 +3,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const {
-  app, BrowserWindow, Menu, Tray, clipboard, desktopCapturer, dialog, ipcMain, nativeImage, safeStorage, session, shell,
+  app, BrowserWindow, Menu, Notification, Tray, clipboard, desktopCapturer, dialog, ipcMain, nativeImage, safeStorage,
+  session, shell,
 } = require('electron');
 const { createHost } = require('./host');
 const { createMailer, SCRIPT: MAIL_SCRIPT } = require('./mailer');
@@ -26,6 +27,8 @@ function readBuild() {
 }
 const build = readBuild();
 const isHost = build.mode === 'host';
+const isWindows = process.platform === 'win32';
+const cloudflaredName = isWindows ? 'cloudflared.exe' : 'cloudflared';
 
 // У сервера и клиента разные папки данных, поэтому их можно запустить на одном ПК.
 // --profile=имя даёт ещё одну независимую копию (удобно для проверки).
@@ -37,8 +40,8 @@ const rendererFile = path.join(__dirname, '..', 'renderer', 'index.html');
 const rendererUrl = pathToFileURL(rendererFile).href;
 const iconFile = path.join(__dirname, 'icon.png');
 const cloudflaredPath = app.isPackaged
-  ? path.join(process.resourcesPath, 'cloudflared.exe')
-  : path.join(__dirname, '..', '..', 'bin', 'cloudflared.exe');
+  ? path.join(process.resourcesPath, cloudflaredName)
+  : path.join(__dirname, '..', '..', 'bin', cloudflaredName);
 
 let win = null;
 let tray = null;
@@ -125,18 +128,23 @@ function createWindow({ show = true } = {}) {
     win.hide();
     if (!trayHintShown) {
       trayHintShown = true;
-      tray.displayBalloon({
-        title: 'Vibegram работает в фоне',
-        content: isHost
-          ? 'Сервер остаётся включённым. Выйти можно через значок в трее.'
-          : 'Сообщения и звонки продолжают приходить. Выйти можно через значок в трее.',
-      });
+      hintBackground();
     }
   });
   win.on('session-end', () => { quitting = true; });
   win.on('closed', () => { win = null; });
   win.on('focus', () => win.flashFrame(false));
   win.loadFile(rendererFile);
+}
+
+// На Linux значка в трее может не быть (GNOME без расширения), поэтому подсказываем и другой путь назад.
+function hintBackground() {
+  const title = 'Vibegram работает в фоне';
+  const first = isHost ? 'Сервер остаётся включённым.' : 'Сообщения и звонки продолжают приходить.';
+  if (isWindows) tray.displayBalloon({ title, content: `${first} Выйти можно через значок в трее.` });
+  else if (Notification.isSupported()) {
+    new Notification({ title, body: `${first} Чтобы вернуть окно, запустите Vibegram ещё раз.` }).show();
+  }
 }
 
 function createTray() {
@@ -209,7 +217,7 @@ function registerIpc() {
   handle('preview:fetch', (url) => fetchPreview(url));
   handle('invite:resolve', (invite) => resolveInvite(invite, { cacheDir: app.getPath('userData') }));
   handle('clipboard:write', (text) => clipboard.writeText(String(text)));
-  // Ключи переписки лежат на диске зашифрованными средствами Windows.
+  // Ключи переписки лежат на диске зашифрованными средствами системы.
   handle('e2e:load', () => {
     try {
       return JSON.parse(safeStorage.decryptString(fs.readFileSync(path.join(app.getPath('userData'), 'e2e.bin'))));
@@ -249,7 +257,7 @@ function registerIpc() {
   });
   handle('update:key-save', async (token) => {
     onlyServer();
-    if (!updateKey) throw new Error('Обновляется только установленная программа: поставьте её через Vibegram-Server-Setup.exe');
+    if (!updateKey) throw new Error('Обновляется только установленная программа: поставьте её через Vibegram-Server-Setup.exe или запустите .AppImage');
     await updateKey.save(token);
     startServerUpdates();
   });
@@ -282,7 +290,8 @@ function setupPermissions() {
     screenChoice = null;
     const sources = choice ? await desktopCapturer.getSources({ types: ['screen', 'window'] }) : [];
     const video = sources.find((s) => s.id === choice?.id);
-    if (video) callback({ video, ...(choice.audio ? { audio: 'loopback' } : {}) });
+    // звук компьютера Electron умеет забирать только в Windows
+    if (video) callback({ video, ...(choice.audio && isWindows ? { audio: 'loopback' } : {}) });
     else {
       try { callback({}); } catch { /* отмена выбора экрана */ }
     }
@@ -347,7 +356,7 @@ function setupUpdates() {
   }
   // --profile — это проверочные копии: им нечего делать в автозагрузке.
   const installed = app.isPackaged && !build.admin && isInstalled(process.execPath);
-  autostart = createAutostart({ app, available: installed && !suffix });
+  autostart = createAutostart({ app, available: installed && !suffix, name: 'vibegram' });
   autostart.setDefault();
   if (!installed) return;
   updater = createUpdater({
@@ -371,6 +380,8 @@ if (!app.requestSingleInstanceLock()) {
   app.commandLine.appendSwitch('disable-direct-composition-video-overlays');
 
   app.whenReady().then(() => {
+    // Linux без связки ключей (gnome-keyring, KWallet): иначе ключи переписки и почту не сохранить вовсе.
+    if (process.platform === 'linux' && !safeStorage.isEncryptionAvailable()) safeStorage.setUsePlainTextEncryption(true);
     mailer = createMailer({
       file: path.join(app.getPath('userData'), 'mail.json'),
       encrypt: (text) => safeStorage.encryptString(text),

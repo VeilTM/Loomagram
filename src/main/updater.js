@@ -1,5 +1,5 @@
 'use strict';
-// Обновление из релизов GitHub и запуск вместе с Windows. Работает только у установленной программы:
+// Обновление из релизов GitHub и запуск вместе с системой (Windows или Linux). Работает только у установленной программы:
 // переносная и запуск из исходников себя не обновляют и в автозагрузку не прописываются.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -9,7 +9,9 @@ const RETRY = 5 * 60 * 1000; // сразу после входа в Windows се
 const IDLE_EVERY = 60 * 1000;
 const MARK_FRESH = 10 * 60 * 1000;
 
-const isInstalled = (execPath, name = 'Vibegram') => fs.existsSync(path.join(path.dirname(execPath), `Uninstall ${name}.exe`));
+// На Linux обновляется и прописывается в автозагрузку только AppImage.
+const isInstalled = (execPath, name = 'Vibegram', { platform = process.platform, env = process.env } = {}) => (
+  platform === 'linux' ? Boolean(env.APPIMAGE) : fs.existsSync(path.join(path.dirname(execPath), `Uninstall ${name}.exe`)));
 
 const markFile = (userData) => path.join(userData, 'start-hidden');
 
@@ -27,18 +29,29 @@ function startHidden(argv, userData) {
   return marked || argv.includes('--hidden');
 }
 
-function createAutostart({ app, available, execPath = process.execPath }) {
+function createAutostart({
+  app, available, execPath = process.env.APPIMAGE || process.execPath, platform = process.platform, name = 'vibegram',
+}) {
   const entry = { path: execPath, args: ['--hidden'] };
+  // Electron на Linux автозагрузку не умеет: это файл по стандарту XDG.
+  const desktopFile = () => path.join(app.getPath('appData'), 'autostart', `${name}.desktop`);
 
   function state() {
     if (!available) return { available, enabled: false };
+    if (platform === 'linux') return { available, enabled: fs.existsSync(desktopFile()) };
     const settings = app.getLoginItemSettings(entry);
     // executableWillLaunchAtLogin = false, если запуск выключили в диспетчере задач.
     return { available, enabled: settings.openAtLogin && settings.executableWillLaunchAtLogin !== false };
   }
 
   function set(enabled) {
-    if (available) app.setLoginItemSettings({ openAtLogin: Boolean(enabled), ...entry });
+    if (available && platform === 'linux') {
+      if (enabled) {
+        const quoted = `"${execPath.replace(/(["`$\\])/g, '\\$1')}"`;
+        fs.mkdirSync(path.dirname(desktopFile()), { recursive: true });
+        fs.writeFileSync(desktopFile(), `[Desktop Entry]\nType=Application\nName=Vibegram\nExec=${quoted} --hidden\n`);
+      } else fs.rmSync(desktopFile(), { force: true });
+    } else if (available) app.setLoginItemSettings({ openAtLogin: Boolean(enabled), ...entry });
     return state();
   }
 

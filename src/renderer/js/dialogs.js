@@ -193,7 +193,7 @@
       box.textContent = '';
       box.append(el('h3', { text: `Обновления (сейчас версия ${state.current})` }));
       if (!state.installed) {
-        box.append(el('p', { class: 'hint', text: 'Обновляется сама только установленная программа: поставьте сервер через Vibegram-Server-Setup.exe.' }));
+        box.append(el('p', { class: 'hint', text: `Обновляется сама только установленная программа: ${window.vibegram.platform === 'linux' ? 'запустите сервер из файла .AppImage' : 'поставьте сервер через Vibegram-Server-Setup.exe'}.` }));
         return;
       }
       if (!state.saved) {
@@ -224,7 +224,7 @@
     const dialog = modal({
       title: 'Сервер',
       body: [
-        el('p', { class: 'hint', text: 'Раздавайте программу Vibegram-Setup.exe: ваш сервер в ней уже прописан. Зайти сможет любой, у кого она есть.' }),
+        el('p', { class: 'hint', text: 'Раздавайте свою сборку Vibegram (для Windows, Linux или Android): ваш сервер в ней уже прописан. Зайти сможет любой, у кого она есть.' }),
         serverView,
         updatesBlock(),
       ],
@@ -639,7 +639,8 @@
       const dialog = modal({
         title: 'Что показать?',
         wide: true,
-        body: [grid, el('label', { class: 'check' }, audio, 'Передавать звук компьютера')],
+        body: [grid, window.vibegram.platform === 'win32'
+          ? el('label', { class: 'check' }, audio, 'Передавать звук компьютера') : null],
         onClose: () => resolve(choice),
       });
       window.vibegram.getScreenSources().then((sources) => {

@@ -1,0 +1,32 @@
+/* Узкий экран. Отступы env() — под вырез камеры и панель жестов. */
+.phone-back { display: none; }
+
+@media (max-width: 700px) {
+  body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  .app { flex-direction: column; gap: 0; padding: 0; }
+  .sidebar, .main, .rightbar { border-radius: 0; box-shadow: none; }
+  .sidebar { order: 1; width: 100%; flex: 1; }
+  .main { width: 100%; }
+  body.list-view .main { display: none; }
+  body:not(.list-view) .sidebar, body:not(.list-view) .rail { display: none; }
+
+  .rail { order: 2; width: 100%; margin: 0; flex-direction: row; background: var(--side); border-top: 1px solid var(--line); }
+  .rail-menu { width: 56px; height: auto; margin: 4px; }
+  .rail-list { flex-direction: row; overflow-x: auto; overflow-y: hidden; }
+  .folder { flex: 1 0 64px; margin: 4px 2px; }
+
+  .phone-back { display: grid; place-items: center; flex: none; font-size: 30px; line-height: 1; }
+  .chat-head { gap: 4px; padding: 0 6px; }
+  .rightbar { position: absolute; inset: 0; width: 100%; z-index: 20; }
+  .icon-btn { width: 40px; height: 40px; }
+  /* пять значков в строке ввода: ужимаем, чтобы тексту осталось место */
+  .composer-row { gap: 0; padding: 4px; }
+  .composer-row .icon-btn { width: 31px; height: 40px; }
+  .composer-line { gap: 6px; }
+  .send-btn { width: 46px; height: 46px; }
+  .composer-wrap { padding-left: 6px; padding-right: 6px; }
+  #input { font-size: 16px; padding-left: 2px; padding-right: 2px; white-space: pre-wrap; }
+  .msg-gutter { width: 34px; }
+  .drawer { width: min(300px, 86vw); }
+  .toasts { left: 8px; right: 8px; }
+}

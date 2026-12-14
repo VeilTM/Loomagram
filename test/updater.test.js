@@ -36,14 +36,14 @@ function fakeApp(userData) {
 
 test('установленной считается только программа с деинсталлятором рядом', (t) => {
   const dir = folder(t);
-  assert.equal(isInstalled(path.join(dir, 'Vibegram.exe')), false);
+  assert.equal(isInstalled(path.join(dir, 'Vibegram.exe'), 'Vibegram', { platform: 'win32' }), false);
   fs.writeFileSync(path.join(dir, 'Uninstall Vibegram.exe'), '');
-  assert.equal(isInstalled(path.join(dir, 'Vibegram.exe')), true);
+  assert.equal(isInstalled(path.join(dir, 'Vibegram.exe'), 'Vibegram', { platform: 'win32' }), true);
 });
 
 test('автозапуск включается один раз, выключенный пользователем не возвращается', (t) => {
   const app = fakeApp(folder(t));
-  const autostart = createAutostart({ app, available: true, execPath: 'C:\\V\\Vibegram.exe' });
+  const autostart = createAutostart({ app, available: true, execPath: 'C:\\V\\Vibegram.exe', platform: 'win32' });
   autostart.setDefault();
   assert.deepEqual(app.calls, [{ openAtLogin: true, path: 'C:\\V\\Vibegram.exe', args: ['--hidden'] }]);
   assert.deepEqual(autostart.state(), { available: true, enabled: true });
@@ -115,8 +115,8 @@ test('после тихого обновления программа запус
 test('сервер: перед установкой сначала останавливается, установленность — по своему деинсталлятору', async (t) => {
   const dir = folder(t);
   fs.writeFileSync(path.join(dir, 'Uninstall Vibegram Server.exe'), '');
-  assert.equal(isInstalled(path.join(dir, 'x.exe'), 'Vibegram Server'), true);
-  assert.equal(isInstalled(path.join(dir, 'x.exe')), false);
+  assert.equal(isInstalled(path.join(dir, 'x.exe'), 'Vibegram Server', { platform: 'win32' }), true);
+  assert.equal(isInstalled(path.join(dir, 'x.exe'), 'Vibegram', { platform: 'win32' }), false);
 
   const autoUpdater = fakeUpdater();
   const order = [];
@@ -163,4 +163,17 @@ test('ключ обновлений: проверяется на GitHub и хр�
   assert.deepEqual(seen.at(-1), ['https://api.github.com/repos/VeilTM/vibegram-server/releases/latest', `Bearer ${key}`]);
   store.remove();
   assert.equal(store.read(), null);
+});
+
+test('на Linux установленной считается AppImage, а автозагрузка — файл XDG', () => {
+  assert.equal(isInstalled('/usr/bin/x', 'Vibegram', { platform: 'linux', env: {} }), false);
+  assert.equal(isInstalled('/tmp/.mount/x', 'Vibegram', { platform: 'linux', env: { APPIMAGE: '/a.AppImage' } }), true);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vg-xdg-'));
+  const app = { getPath: () => dir };
+  const autostart = createAutostart({ app, available: true, execPath: '/home/u/My Apps/Vibegram.AppImage', platform: 'linux' });
+  assert.equal(autostart.state().enabled, false);
+  assert.equal(autostart.set(true).enabled, true);
+  const entry = fs.readFileSync(path.join(dir, 'autostart', 'vibegram.desktop'), 'utf8');
+  assert.match(entry, /^Exec="\/home\/u\/My Apps\/Vibegram\.AppImage" --hidden$/m);
+  assert.equal(autostart.set(false).enabled, false);
 });

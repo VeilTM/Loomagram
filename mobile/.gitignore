@@ -1,0 +1,7 @@
+node_modules/
+# внутри код приглашения настоящего сервера
+www/
+android/app/src/main/assets/
+android/local.properties
+*.apk
+*.jks

@@ -11,7 +11,7 @@ const HEALTH_FAILURES = 3;
 const CONNECT_TIMEOUT = 40_000;
 const BLOCKED_MESSAGE =
   'Cloudflare не отвечает с этого ПК (обычно мешает VPN или провайдер). Отключите VPN либо добавьте ' +
-  'cloudflared.exe в его исключения. Пока это не исправлено, из интернета к серверу никто не зайдёт.';
+  'cloudflared в его исключения. Пока это не исправлено, из интернета к серверу никто не зайдёт.';
 
 function createTunnel({ binary, port, dataDir, onChange }) {
   let child = null;
@@ -27,7 +27,7 @@ function createTunnel({ binary, port, dataDir, onChange }) {
   function launch() {
     if (stopped) return;
     if (!fs.existsSync(binary)) {
-      emit('error', null, 'cloudflared.exe не найден: доступ только по локальной сети и Tailscale.');
+      emit('error', null, 'cloudflared не найден: доступ только по локальной сети и Tailscale.');
       return;
     }
     emit('starting', null, 'Создаю туннель Cloudflare…');

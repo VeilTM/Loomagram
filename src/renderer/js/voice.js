@@ -59,7 +59,8 @@
     const { key } = pushToTalk();
     const wanted = voice.channelId !== null && holding() ? key : null;
     watched = await window.vibegram.watchKey(wanted).catch(() => false);
-    if (wanted !== null && !watched) VG.toast('Клавиша будет работать, только пока окно Vibegram открыто перед вами', 'error');
+    // вне Windows это обычное поведение, а не сбой — хватит подсказки в окне настройки
+    if (wanted !== null && !watched && window.vibegram.platform === 'win32') VG.toast('Клавиша будет работать, только пока окно Vibegram открыто перед вами', 'error');
   }
 
   // Запасной путь: клавиша в самом окне.
@@ -159,7 +160,7 @@
       });
     } catch (error) {
       console.warn('mic', error);
-      VG.toast('Микрофон недоступен — вы только слушаете. Проверьте, что он подключён и разрешён в Windows.', 'error');
+      VG.toast('Микрофон недоступен — вы только слушаете. Проверьте, что он подключён и разрешён в системе.', 'error');
       return null;
     }
   }
@@ -522,7 +523,7 @@
       });
     } catch (error) {
       console.warn('camera', error);
-      VG.toast('Камера недоступна. Проверьте, что она подключена, разрешена в Windows и не занята другой программой.', 'error');
+      VG.toast('Камера недоступна. Проверьте, что она подключена, разрешена в системе и не занята другой программой.', 'error');
       return;
     }
     if (voice.channelId !== channelId || voice.camera) {
