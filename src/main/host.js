@@ -1,5 +1,6 @@
 'use strict';
 // Всё, что происходит по кнопке «Запустить сервер»: сервер, туннель, публикация адреса.
+const fs = require('node:fs');
 const path = require('node:path');
 const { loadIdentity, signHello } = require('./invite');
 const { publishRecord } = require('./rendezvous');
@@ -9,6 +10,45 @@ const { createTunnel } = require('./tunnel');
 const PREFERRED_PORT = 47600;
 const REPUBLISH_MS = 10 * 60_000;
 const ADDRESS_CHECK_MS = 20_000;
+
+// Настройки для сервера на Linux и за своим туннелем: переменные окружения, host.json не трогаем.
+//   VIBEGRAM_PUBLIC_URL=https://api.example.com — постоянный адрес, который публикуется клиентам;
+//   VIBEGRAM_TUNNEL=off — не запускать свой quick tunnel cloudflared (туннель уже настроен снаружи).
+// Те же настройки можно задать из окна сервера: файл server-address.json в папке данных.
+const settingsFile = (dataDir) => path.join(dataDir, 'server-address.json');
+
+function readSavedSettings(dataDir) {
+  try {
+    const saved = JSON.parse(fs.readFileSync(settingsFile(dataDir), 'utf8'));
+    return {
+      VIBEGRAM_PUBLIC_URL: saved.publicUrl || '',
+      VIBEGRAM_TUNNEL: saved.tunnelOff ? 'off' : '',
+    };
+  } catch {
+    return {};
+  }
+}
+
+// Проверяет адрес тем же правилом, что и переменная окружения; ошибку получает окно.
+function saveSettings(dataDir, { publicUrl = '', tunnelOff = false }) {
+  const identity = applyOverrides({ customUrl: '', tunnel: true }, { VIBEGRAM_PUBLIC_URL: publicUrl });
+  const saved = { publicUrl: identity.customUrl, tunnelOff: Boolean(tunnelOff) };
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.writeFileSync(settingsFile(dataDir), JSON.stringify(saved));
+  return saved;
+}
+
+function applyOverrides(identity, env) {
+  if (env.VIBEGRAM_PUBLIC_URL) {
+    const url = env.VIBEGRAM_PUBLIC_URL.trim().replace(/\/+$/, '');
+    if (!/^https:\/\/[a-z0-9.-]+(:\d{1,5})?$/i.test(url)) {
+      throw new Error('VIBEGRAM_PUBLIC_URL должен быть вида https://имя.домен (без пути)');
+    }
+    identity.customUrl = url;
+  }
+  if (env.VIBEGRAM_TUNNEL === 'off') identity.tunnel = false;
+  return identity;
+}
 
 function createHost({ dataDir, cloudflaredPath, onStatus = () => {}, rendezvous, startServer, sendCode }) {
   let server = null;
@@ -67,7 +107,8 @@ function createHost({ dataDir, cloudflaredPath, onStatus = () => {}, rendezvous,
 
   async function launch() {
     const data = path.join(dataDir, 'server');
-    identity = loadIdentity(dataDir);
+    // переменные окружения важнее сохранённых в окне
+    identity = applyOverrides(loadIdentity(dataDir), { ...readSavedSettings(dataDir), ...nonEmpty(process.env) });
     const start = startServer || require('../server').startServer;
     const options = {
       dataDir: data,
@@ -132,4 +173,9 @@ function createHost({ dataDir, cloudflaredPath, onStatus = () => {}, rendezvous,
   };
 }
 
-module.exports = { createHost };
+// Пустые переменные не должны затирать сохранённые настройки.
+function nonEmpty(env) {
+  return Object.fromEntries(Object.entries(env).filter(([, value]) => value !== ''));
+}
+
+module.exports = { createHost, applyOverrides, readSavedSettings, saveSettings };

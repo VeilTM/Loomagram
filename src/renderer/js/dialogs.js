@@ -219,6 +219,36 @@
     return box;
   }
 
+  // Постоянный адрес (например, свой домен за Cloudflare Tunnel). Применяется при следующем запуске сервера.
+  function addressBlock() {
+    const box = el('div', { class: 'address-settings' });
+    const error = el('p', { class: 'form-error', role: 'alert' });
+    const input = el('input', { type: 'url', maxlength: '200', autocomplete: 'off', spellcheck: 'false', placeholder: 'https://api.example.com' });
+    const tunnelOff = el('input', { type: 'checkbox' });
+    const note = el('p', { class: 'hint' });
+    window.vibegram.getServerAddress().then((saved) => {
+      input.value = saved.publicUrl || '';
+      tunnelOff.checked = saved.tunnelOff;
+    }).catch((e) => { error.textContent = e.message; });
+    box.append(
+      el('h3', { text: 'Постоянный адрес' }),
+      el('p', { class: 'hint', text: 'Если адрес сервера уже направлен на этот ПК через свой туннель (Cloudflare Tunnel), укажите его здесь. Программы друзей возьмут адрес отсюда.' }),
+      el('label', { class: 'field' }, 'Адрес', input),
+      el('label', { class: 'check' }, tunnelOff, 'Не запускать временный туннель Cloudflare (trycloudflare.com)'),
+      note,
+      error,
+      button('Сохранить', 'btn-primary', async () => {
+        error.textContent = '';
+        try {
+          await window.vibegram.saveServerAddress({ publicUrl: input.value.trim(), tunnelOff: tunnelOff.checked });
+          note.textContent = 'Сохранено. Перезапустите сервер, чтобы адрес применился.';
+        } catch (e) {
+          error.textContent = e.message;
+        }
+      }));
+    return box;
+  }
+
   async function serverPanel() {
     serverView = el('div', { class: 'server-status' });
     const dialog = modal({
@@ -226,6 +256,7 @@
       body: [
         el('p', { class: 'hint', text: 'Раздавайте свою сборку Vibegram (для Windows, Linux или Android): ваш сервер в ней уже прописан. Зайти сможет любой, у кого она есть.' }),
         serverView,
+        addressBlock(),
         updatesBlock(),
       ],
       actions: [button('Выключить сервер и закрыть', 'btn-danger push-left', async () => {

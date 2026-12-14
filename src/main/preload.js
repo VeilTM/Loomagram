@@ -15,6 +15,8 @@ contextBridge.exposeInMainWorld('vibegram', {
   startHost: () => call('host:start'),
   stopHost: () => call('host:stop'),
   getHostStatus: () => call('host:status'),
+  getServerAddress: () => call('host:address-get'),
+  saveServerAddress: (settings) => call('host:address-save', settings),
   onHostStatus: (callback) => {
     ipcRenderer.on('host:status-changed', (_event, status) => callback(status));
   },

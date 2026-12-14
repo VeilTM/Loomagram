@@ -6,7 +6,7 @@ const {
   app, BrowserWindow, Menu, Notification, Tray, clipboard, desktopCapturer, dialog, ipcMain, nativeImage, safeStorage,
   session, shell,
 } = require('electron');
-const { createHost } = require('./host');
+const { createHost, readSavedSettings, saveSettings } = require('./host');
 const { createMailer, SCRIPT: MAIL_SCRIPT } = require('./mailer');
 const { resolveInvite } = require('./resolve');
 const { fetchPreview } = require('./preview');
@@ -198,6 +198,16 @@ function registerIpc() {
   });
   handle('host:stop', () => host.stop());
   handle('host:status', () => host.status());
+  // Постоянный адрес и туннель из окна сервера: сохраняются сразу, применяются при следующем запуске.
+  handle('host:address-get', () => {
+    onlyHost();
+    const saved = readSavedSettings(app.getPath('userData'));
+    return { publicUrl: saved.VIBEGRAM_PUBLIC_URL, tunnelOff: saved.VIBEGRAM_TUNNEL === 'off' };
+  });
+  handle('host:address-save', (settings) => {
+    onlyHost();
+    return saveSettings(app.getPath('userData'), settings || {});
+  });
   // Почта для писем с кодом — только у сервера; пароль наружу не отдаётся.
   const onlyHost = () => { if (!isHost) throw new Error('Почта настраивается на компьютере сервера'); };
   handle('mail:status', () => { onlyHost(); return { ...mailer.status(), code: MAIL_SCRIPT }; });
