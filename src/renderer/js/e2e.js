@@ -1,5 +1,6 @@
-/* Сквозное шифрование личных чатов. Сервер хранит только открытые ключи и пересылает шифр.
-   Закрытый ключ выводится из кода восстановления и не покидает компьютеры своего владельца.
+/* Шифрование личных чатов. В базе сервера лежит только шифр.
+   Ключ выводится из секрета, который создаётся сам и хранится на сервере зашифрованным (escrow.js):
+   на новом устройстве сервер отдаёт секрет владельцу аккаунта, вводить ничего не нужно.
    Всё шифрование происходит на границе с сетью (net.js): интерфейс работает с открытым текстом. */
 'use strict';
 
@@ -298,7 +299,9 @@
       const published = users.get(me);
       const found = published ? identities.find((i) => i.publicKey === published) : identities[0];
       if (published && !found) {
+        // Ключ этого аккаунта создан на другом устройстве: сервер отдаёт его владельцу сам.
         status = 'need-code';
+        publishing = recover(published).catch((error) => console.warn('e2e recover', error));
         return;
       }
       const fresh = !found;
@@ -307,9 +310,24 @@
       if (!published) {
         users.set(me, mine.publicKey);
         publishing = publish(false)
+          .then(() => store(false))
           .then(() => (fresh ? deps.onNewCode?.(mine.code) : null))
           .catch((error) => console.warn('e2e publish', error));
+      } else {
+        publishing = store(false).catch(() => {}); // у тех, кто завёл ключ раньше, на сервере его ещё нет
       }
+    }
+
+    const secretOf = (code) => code.replace(/-/g, '');
+    const store = (replace) => deps.request('e2e_escrow_put', { secret: secretOf(mine.code), ...(replace ? { replace: true } : {}) });
+
+    async function recover(published) {
+      const { secret } = await deps.request('e2e_escrow_get', {});
+      if (!secret) return;
+      const keys = await keysFrom(secret);
+      if (keys.publicKey !== published) return;
+      await adopt(keys);
+      deps.onRecovered?.();
     }
 
     return {
@@ -492,6 +510,7 @@
       async startOver() {
         await adopt(await keysFrom(await newCode()));
         await publish(true);
+        await store(true);
         deps.onNewCode?.(mine.code);
       },
 

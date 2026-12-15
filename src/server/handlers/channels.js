@@ -6,7 +6,7 @@ const MAX_OWN_CHATS = 20;
 const MAX_CHATS = 500;
 const TYPES = new Set(['group', 'channel']);
 
-function channelHandlers({ db, model, hub, files, voice }) {
+function channelHandlers({ db, model, hub, files, voice, escrow }) {
   /** Событие channel: lastReadId и unread у каждого получателя свои. */
   const announce = (row, userIds) => {
     for (const userId of userIds) {
@@ -226,6 +226,16 @@ function channelHandlers({ db, model, hub, files, voice }) {
       db.run('UPDATE users SET e2e_key = ? WHERE id = ?', key, conn.userId);
       hub.broadcast({ t: 'user', user: model.publicUser(model.userRow(conn.userId)) });
       return {};
+    },
+
+    // Секрет ключа шифрования: человек получает его сам при входе с любого устройства.
+    e2e_escrow_get(conn) {
+      return { secret: escrow.get(conn.userId) };
+    },
+
+    e2e_escrow_put(conn, { secret, replace }) {
+      check(typeof secret === 'string' && /^[0-9A-Z]{28}$/.test(secret), 'Неверный секрет ключа');
+      return { stored: escrow.put(conn.userId, secret, replace === true) };
     },
 
     set_profile(conn, { displayName, avatarFileId, color, username, status }) {

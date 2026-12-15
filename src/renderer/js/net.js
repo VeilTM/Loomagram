@@ -376,6 +376,7 @@
       return (await net.uploadPlain(file).promise).id;
     },
     onNewCode: (code) => emit('e2e-code', code),
+    onRecovered: () => emit('e2e-recovered'),
   });
 
   VG.net = net;

@@ -306,13 +306,22 @@ test('ключ: новый компьютер с кодом читает пер�
   const { alice, bob, channel, accounts } = await pair(env);
   await bob.call('send', { channelId: channel.id, text: 'до переезда' });
 
+  // новое устройство получает ключ с сервера само, без кода
   const elsewhere = await app(env, accounts[1]);
-  assert.equal(elsewhere.e2e.status(), 'need-code');
-  await assert.rejects(elsewhere.call('send', { channelId: channel.id, text: 'нет' }), /код восстановления/);
-  await assert.rejects(elsewhere.e2e.enterCode(await seal.newCode()), /не подходит/);
-  await elsewhere.e2e.enterCode(bob.e2e.code());
+  assert.equal(elsewhere.e2e.status(), 'ready');
+  assert.equal(elsewhere.e2e.code(), bob.e2e.code());
   const history = await elsewhere.call('history', { channelId: channel.id });
   assert.equal(history.messages[0].text, 'до переезда');
+
+  // если на сервере ключа нет (аккаунт заведён давно), остаётся ввод кода
+  const store = openDb(env.dir);
+  store.run('DELETE FROM e2e_escrow WHERE user_id = ?', accounts[1].user.id);
+  store.close();
+  const stranger = await app(env, accounts[1]);
+  assert.equal(stranger.e2e.status(), 'need-code');
+  await assert.rejects(stranger.call('send', { channelId: channel.id, text: 'нет' }), /код восстановления/);
+  await assert.rejects(stranger.e2e.enterCode(await seal.newCode()), /не подходит/);
+  await stranger.e2e.enterCode(bob.e2e.code());
 
   assert.equal(await alice.e2e.fingerprint(channel.id), await bob.e2e.fingerprint(channel.id));
   const lost = await app(env, accounts[1]);

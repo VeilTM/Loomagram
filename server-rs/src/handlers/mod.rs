@@ -1,0 +1,47 @@
+//! Запросы клиента по WebSocket: каждый модуль отвечает за свою часть и возвращает None на чужое имя.
+use crate::app::Ctx;
+use crate::hub::Conn;
+use crate::util::*;
+use serde_json::Value;
+use std::sync::Arc;
+
+pub mod bots;
+pub mod channels;
+pub mod messages;
+pub mod moderation;
+pub mod staff;
+
+pub const NAMES: &[&str] = &[
+    "scheduled", "unschedule", "vote", "history", "send", "forward", "edit", "delete", "react", "typing", "read", "search",
+    "create_chat", "find_chats", "join_chat", "join_invite", "chat_invite", "set_private", "set_chat_admin", "leave_chat",
+    "delete_channel", "open_dm", "clear_dm", "set_block", "pin", "set_prefs", "e2e_publish", "e2e_escrow_get", "e2e_escrow_put",
+    "set_profile", "ban", "unban", "report", "support_history", "support_send", "admin_overview", "admin_report", "admin_thread",
+    "admin_reply", "admin_close", "set_assistant", "set_admin", "create_bot", "my_bots", "bot_token", "delete_bot", "add_bot",
+    "voice_join", "voice_leave", "voice_update", "signal", "ping",
+];
+
+pub fn dispatch(ctx: &Arc<Ctx>, conn: &Arc<Conn>, t: &str, req: &Value) -> Option<R<Value>> {
+    if let Some(r) = messages::handle(ctx, conn, t, req) {
+        return Some(r);
+    }
+    if let Some(r) = channels::handle(ctx, conn, t, req) {
+        return Some(r);
+    }
+    if let Some(r) = moderation::handle(ctx, conn, t, req) {
+        return Some(r);
+    }
+    if let Some(r) = staff::handle(ctx, conn, t, req) {
+        return Some(r);
+    }
+    if let Some(r) = bots::handle(ctx, conn, t, req) {
+        return Some(r);
+    }
+    Some(match t {
+        "voice_join" => ctx.voice_join(conn, get(req, "channelId")),
+        "voice_leave" => ctx.voice_leave(conn).map(|_| empty()),
+        "voice_update" => ctx.voice_update(conn, req).map(|_| empty()),
+        "signal" => ctx.voice_signal(conn, get(req, "to"), get(req, "data")).map(|_| empty()),
+        "ping" => Ok(empty()),
+        _ => return None,
+    })
+}

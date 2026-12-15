@@ -8,6 +8,7 @@ const { createModel } = require('./model');
 const { Hub } = require('./hub');
 const { createAuth } = require('./auth');
 const { createFiles } = require('./files');
+const { createEscrow } = require('./escrow');
 const { createVoice } = require('./voice');
 const { createAssistant } = require('./assistant');
 const { backup } = require('./backup');
@@ -39,6 +40,7 @@ function createContext({ db, dataDir, accessToken, signChallenge, sendCode }) {
 
   ctx.auth = createAuth(ctx);
   ctx.files = createFiles(ctx);
+  ctx.escrow = createEscrow(ctx);
   ctx.voice = createVoice(ctx);
   return ctx;
 }

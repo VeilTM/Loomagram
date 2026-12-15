@@ -73,7 +73,7 @@
   }
 
   const TITLES = {
-    sealed: 'Сквозное шифрование включено',
+    sealed: 'Переписка зашифрована',
     open: 'Этот чат пока не зашифрован',
     changed: 'Ключ собеседника сменился',
     locked: 'Введите код восстановления',
@@ -94,7 +94,7 @@
       body.push(hint(state === 'changed'
         ? `Так бывает, если ${peer.displayName} начинает с новым ключом. Но так же выглядит и подмена ключа сервером. Сверьте код по телефону или при встрече.`
         : saved ? 'Заметки в «Избранном» можете прочитать только вы.'
-          : 'Сообщения, файлы и звонки этого чата читаете только вы двое.'));
+          : 'Сообщения, файлы и звонки этого чата хранятся зашифрованными.'));
       if (code) {
         body.push(el('p', { class: 'recovery-code', text: code }),
           hint(`Код безопасности. Если у собеседника (${peer.displayName}) такой же код, переписка не перехвачена.`));
@@ -122,11 +122,13 @@
     },
   };
 
-  net.on('e2e-code', (code) => showCode(code, true));
-  net.on('ready', () => {
+  // Ключ создаётся и привязывается к аккаунту сам: человеку ничего показывать и вводить не нужно.
+  net.on('e2e-recovered', reload);
+  net.on('ready', async () => {
+    await net.e2e.settled();
     if (net.e2e.status() !== 'need-code' || asked) return;
     asked = true;
-    enterDialog();
+    enterDialog(); // запасной путь: на сервере ключа нет
   });
   net.e2e.onChange(() => VG.render('header', 'feed', 'sidebar'));
 })(window.VG);

@@ -311,6 +311,15 @@ function openDb(dataDir) {
         `);
       });
     }
+    // Версия 13: ключ шифрования человека на сервере (зашифрован ключом сервера, см. escrow.js).
+    if (db.get('PRAGMA user_version').user_version === 12) {
+      db.tx(() => {
+        raw.exec(`
+          CREATE TABLE IF NOT EXISTS e2e_escrow (user_id INTEGER PRIMARY KEY, blob BLOB NOT NULL, created_at INTEGER NOT NULL);
+          PRAGMA user_version = 13;
+        `);
+      });
+    }
   } catch (error) {
     raw.close();
     throw error;

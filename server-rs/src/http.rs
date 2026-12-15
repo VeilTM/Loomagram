@@ -1,0 +1,175 @@
+//! HTTP: вход по почте, загрузка и выдача файлов, веб-версия, проверка «жив ли сервер».
+use crate::app::Ctx;
+use crate::util::*;
+use axum::body::Body;
+use axum::extract::{ConnectInfo, State};
+use axum::http::{header, HeaderMap, HeaderValue, Method, Request, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
+use once_cell::sync::Lazy;
+use regex::Regex;
+use serde_json::{json, Value};
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+const MAX_JSON: usize = 16 * 1024;
+const JSON_TIMEOUT: Duration = Duration::from_secs(15);
+static NONCE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^[0-9a-fA-F]{64}$").unwrap());
+
+pub fn send_json(status: u16, value: &Value) -> Response {
+    let body = value.to_string();
+    Response::builder()
+        .status(StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR))
+        .header(header::CONTENT_TYPE, "application/json; charset=utf-8")
+        .header(header::CONTENT_LENGTH, body.len())
+        .header(header::CACHE_CONTROL, "no-store")
+        .header("X-Content-Type-Options", "nosniff")
+        .body(Body::from(body))
+        .unwrap()
+}
+
+fn is_loopback(addr: &SocketAddr) -> bool {
+    match addr.ip() {
+        std::net::IpAddr::V4(v) => v.is_loopback(),
+        std::net::IpAddr::V6(v) => v.is_loopback() || v.to_ipv4_mapped().map_or(false, |m| m.is_loopback()),
+    }
+}
+
+/// Адрес клиента; заголовку туннеля верим только с loopback-сокета.
+pub fn client_ip(addr: &SocketAddr, headers: &HeaderMap) -> String {
+    if is_loopback(addr) {
+        if let Some(f) = headers.get("cf-connecting-ip").and_then(|h| h.to_str().ok()) {
+            if f.parse::<std::net::IpAddr>().is_ok() {
+                return f.to_string();
+            }
+        }
+    }
+    addr.ip().to_string()
+}
+
+/// Запрос с самого ПК хоста: loopback и без следов туннеля или прокси.
+pub fn is_local(addr: &SocketAddr, headers: &HeaderMap) -> bool {
+    is_loopback(addr) && !headers.contains_key("cf-connecting-ip") && !headers.contains_key("x-forwarded-for")
+}
+
+async fn read_json(body: Body) -> R<Value> {
+    let bytes = tokio::time::timeout(JSON_TIMEOUT, axum::body::to_bytes(body, MAX_JSON))
+        .await
+        .map_err(|_| ApiError::new(400, "Запрос прерван"))?
+        .map_err(|_| ApiError::new(413, "Слишком большой запрос"))?;
+    match serde_json::from_slice::<Value>(&bytes) {
+        Ok(v) if v.is_object() => Ok(v),
+        _ => Err(ApiError::new(400, "Неверный формат запроса")),
+    }
+}
+
+async fn route(ctx: &Arc<Ctx>, addr: SocketAddr, method: Method, uri: Uri, headers: HeaderMap, body: Body) -> R<Response> {
+    let raw = uri.path_and_query().map(|p| p.as_str()).unwrap_or("/");
+    let target = format!("/{}", raw.trim_start_matches('/'));
+    let url = url_parts(&target);
+    let pathname = url.0.as_str();
+
+    if method == Method::OPTIONS {
+        return Ok(Response::builder()
+            .status(204)
+            .header("Access-Control-Allow-Methods", "GET, HEAD, POST, OPTIONS")
+            .header("Access-Control-Allow-Headers", "Authorization, Content-Type, X-File-Name, Range")
+            .header("Access-Control-Max-Age", "86400")
+            .body(Body::empty())
+            .unwrap());
+    }
+
+    // Браузер получает веб-версию; проверки «жив ли сервер» — {"status":"ok"}.
+    if let Some(r) = ctx.serve_web(&method, &headers, pathname) {
+        return Ok(r);
+    }
+    if (method == Method::GET || method == Method::HEAD) && (pathname == "/" || pathname == "/health") {
+        return Ok(send_json(200, &json!({"status": "ok"})));
+    }
+    let ip = client_ip(&addr, &headers);
+
+    if method == Method::GET && pathname == "/api/hello" {
+        check_s(ctx.hellos.hit(&ip), "Слишком много запросов", 429)?;
+        let nonce = url.1.iter().find(|(k, _)| k == "nonce").map(|(_, v)| v.as_str()).unwrap_or("");
+        check(NONCE.is_match(nonce), "Неверный nonce")?;
+        let sig = ctx.identity.sign_hello(nonce);
+        return Ok(send_json(200, &json!({"app": "vibegram", "version": 1, "sig": sig})));
+    }
+    if method == Method::POST && matches!(pathname, "/api/code" | "/api/login" | "/api/register") {
+        // /api/register зовут только прежние программы: login ответит им «обновите»
+        let local = is_local(&addr, &headers);
+        let request = read_json(body).await?;
+        if pathname == "/api/code" {
+            let (email, code) = ctx.code_prepare(&request, &ip, local)?;
+            if !ctx.mail_configured() {
+                ctx.code_failed(&email, &code);
+                return Err(ApiError::new(503, "На сервере не настроена почта для писем с кодом"));
+            }
+            if let Err(error) = ctx.send_code(&email, &code).await {
+                ctx.code_failed(&email, &code);
+                eprintln!("[loomagram] mail {error}");
+                return Err(ApiError::new(503, "Не получилось отправить письмо. Попробуйте ещё раз")); // не 502: его туннель подменяет своей страницей
+            }
+            return Ok(send_json(200, &json!({"ok": true})));
+        }
+        return Ok(send_json(200, &ctx.login(request, ip, local).await?));
+    }
+    if method == Method::POST && pathname == "/api/upload" {
+        let token = headers
+            .get(header::AUTHORIZATION)
+            .and_then(|h| h.to_str().ok())
+            .and_then(|h| h.strip_prefix("Bearer "))
+            .filter(|t| !t.is_empty() && !t.contains(char::is_whitespace))
+            .map(String::from);
+        let user = {
+            let _g = ctx.lock();
+            match token {
+                Some(t) => ctx.session_user(&t)?,
+                None => None,
+            }
+        };
+        let user = user.ok_or_else(|| ApiError::new(401, "Требуется вход"))?;
+        return Ok(send_json(200, &ctx.upload(user, &headers, body).await?));
+    }
+    if (method == Method::GET || method == Method::HEAD) && pathname.starts_with("/files/") {
+        return ctx.download(&method, &headers, &pathname["/files/".len()..]).await;
+    }
+    Err(ApiError::new(404, "Не найдено"))
+}
+
+/// (путь, параметры запроса)
+fn url_parts(target: &str) -> (String, Vec<(String, String)>) {
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let params = query
+        .split('&')
+        .filter(|s| !s.is_empty())
+        .map(|kv| {
+            let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
+            let dec = |s: &str| urlencoding::decode(&s.replace('+', " ")).map(|c| c.into_owned()).unwrap_or_default();
+            (dec(k), dec(v))
+        })
+        .collect();
+    (path.to_string(), params)
+}
+
+pub async fn handle(
+    State(ctx): State<Arc<Ctx>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    request: Request<Body>,
+) -> Response {
+    let (parts, body) = request.into_parts();
+    let mut response = match route(&ctx, addr, parts.method, parts.uri, parts.headers, body).await {
+        Ok(r) => r,
+        Err(error) => {
+            let message = if error.status >= 500 && error.message.is_empty() { "Внутренняя ошибка сервера".into() } else { error.message };
+            send_json(error.status, &json!({"error": message})).into_response()
+        }
+    };
+    let h = response.headers_mut();
+    h.insert("Access-Control-Allow-Origin", HeaderValue::from_static("*"));
+    h.insert(
+        "Access-Control-Expose-Headers",
+        HeaderValue::from_static("Accept-Ranges, Content-Disposition, Content-Length, Content-Range"),
+    );
+    response
+}
