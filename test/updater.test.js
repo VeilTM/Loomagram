@@ -154,13 +154,13 @@ test('ключ обновлений: проверяется на GitHub и хр�
   status = 401;
   await assert.rejects(store.save(key), /не принял/);
   status = 404;
-  await assert.rejects(store.save(key), /vibegram-server/);
+  await assert.rejects(store.save(key), /loomagram-server/);
   assert.equal(store.read(), null);
   status = 200;
   await store.save(`  ${key}\n`);
   assert.equal(store.read(), key);
   assert.ok(!fs.readFileSync(file, 'utf8').includes(key));
-  assert.deepEqual(seen.at(-1), ['https://api.github.com/repos/VeilTM/vibegram-server/releases/latest', `Bearer ${key}`]);
+  assert.deepEqual(seen.at(-1), ['https://api.github.com/repos/VeilTM/loomagram-server/releases/latest', `Bearer ${key}`]);
   store.remove();
   assert.equal(store.read(), null);
 });

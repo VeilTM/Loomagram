@@ -55,7 +55,7 @@ async function main() {
       // своя папка: у сервера свой latest.yml, и клиентский не должен его затирать
       folder: 'server',
       // приватный репозиторий: ключ владелец вводит уже в программе
-      publish: [{ provider: 'github', owner: 'VeilTM', repo: 'vibegram-server', private: true }],
+      publish: [{ provider: 'github', owner: 'VeilTM', repo: 'loomagram-server', private: true }],
       extraResources: [
         { from: serverFile, to: 'vibegram.json' },
         { from: 'bin/cloudflared.exe', to: 'cloudflared.exe' },
@@ -77,7 +77,7 @@ async function main() {
       extraResources: [{ from: clientFile, to: 'vibegram.json' }],
       portable: { artifactName: 'Loomagram.exe', unpackDirName: 'LoomagramClient' },
       nsis: { artifactName: 'Loomagram-Setup.exe', oneClick: true, perMachine: false, include: 'build/installer.nsh' },
-      publish: [{ provider: 'github', owner: 'VeilTM', repo: 'Vibegram' }],
+      publish: [{ provider: 'github', owner: 'VeilTM', repo: 'Loomagram' }],
     }),
   });
 

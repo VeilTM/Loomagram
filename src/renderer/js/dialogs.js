@@ -200,7 +200,7 @@
       if (!state.saved) {
         const input = el('input', { type: 'password', maxlength: '255', autocomplete: 'off', spellcheck: 'false', placeholder: 'github_pat_…' });
         box.append(
-          el('p', { class: 'hint', text: 'GitHub → Settings → Developer settings → Fine-grained tokens: доступ только к репозиторию vibegram-server, право Contents: Read.' }),
+          el('p', { class: 'hint', text: 'GitHub → Settings → Developer settings → Fine-grained tokens: доступ только к репозиторию loomagram-server, право Contents: Read.' }),
           el('label', { class: 'field' }, 'Ключ GitHub', input),
           button('Сохранить ключ', 'btn-primary', () => attempt(() => window.vibegram.saveUpdateKey(input.value))),
         );
@@ -352,7 +352,7 @@
         el('p', { class: 'hint', text: 'Сохраните сейчас: второй раз он не покажется. Никому не присылайте: с ним можно писать от имени бота.' }),
         copyRow(`${net.endpoint.invite}#${token}`, 'Ключ'),
         el('p', { class: 'hint' }, 'Как написать бота: ',
-          el('a', { href: 'https://github.com/VeilTM/Vibegram/tree/main/bot', target: '_blank', rel: 'noopener noreferrer', text: 'инструкция и пример' }), '.'),
+          el('a', { href: 'https://github.com/VeilTM/Loomagram/tree/main/bot', target: '_blank', rel: 'noopener noreferrer', text: 'инструкция и пример' }), '.'),
       ],
     });
   }

@@ -4,7 +4,7 @@
 
 ## 1. Установка
 
-Скачайте `Loomagram-Server-x86_64.AppImage` из релиза [vibegram-server](https://github.com/VeilTM/vibegram-server/releases) (нужен вход в GitHub с доступом к репозиторию) и выполните:
+Скачайте `Loomagram-Server-x86_64.AppImage` из релиза [loomagram-server](https://github.com/VeilTM/loomagram-server/releases) (нужен вход в GitHub с доступом к репозиторию) и выполните:
 
 ```bash
 sudo apt install -y libfuse2t64

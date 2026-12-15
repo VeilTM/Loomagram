@@ -20,7 +20,7 @@ function config({ appId, productName, executableName, artifact, repo, folder, ex
   return {
     appId,
     productName,
-    extraMetadata: { homepage: 'https://github.com/VeilTM/Vibegram', ...extraMetadata },
+    extraMetadata: { homepage: 'https://github.com/VeilTM/Loomagram', ...extraMetadata },
     directories: { output: path.join(out, folder), buildResources: 'build' },
     files: ['src/**/*', 'package.json'],
     extraResources,
@@ -50,7 +50,7 @@ async function main() {
       executableName: 'loomagram',
       artifact: 'Loomagram',
       folder: 'client',
-      repo: { owner: 'VeilTM', repo: 'Vibegram' },
+      repo: { owner: 'VeilTM', repo: 'Loomagram' },
       extraResources: [{ from: need('build/client.json', fromWindows), to: 'vibegram.json' }],
     });
   }
@@ -64,7 +64,7 @@ async function main() {
       artifact: 'Loomagram-Server',
       folder: 'server',
       extraMetadata: { name: 'vibegram-server' },
-      repo: { owner: 'VeilTM', repo: 'vibegram-server', private: true },
+      repo: { owner: 'VeilTM', repo: 'loomagram-server', private: true },
       extraResources: [
         { from: need('build/server.json', fromWindows), to: 'vibegram.json' },
         { from: 'bin/cloudflared-linux-${arch}', to: 'cloudflared' },

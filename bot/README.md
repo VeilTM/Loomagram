@@ -13,7 +13,7 @@
 Нужны [Node.js](https://nodejs.org) 22 или новее и Git.
 
 ```powershell
-git clone https://github.com/VeilTM/Vibegram.git
+git clone https://github.com/VeilTM/Loomagram.git
 cd Loomagram
 npm install --omit=dev
 ```

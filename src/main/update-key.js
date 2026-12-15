@@ -4,7 +4,7 @@
 
 const fs = require('node:fs');
 
-const REPO = { owner: 'VeilTM', repo: 'vibegram-server' };
+const REPO = { owner: 'VeilTM', repo: 'loomagram-server' };
 const LATEST = `https://api.github.com/repos/${REPO.owner}/${REPO.repo}/releases/latest`;
 const SHAPE = /^(github_pat_|ghp_)[A-Za-z0-9_]{20,}$/;
 
@@ -29,7 +29,7 @@ function createUpdateKey({ file, encrypt, decrypt, fetch = globalThis.fetch }) {
       throw new Error('Не удалось связаться с GitHub. Проверьте интернет на этом компьютере');
     }
     if (response.status === 401) throw new Error('GitHub не принял этот ключ');
-    if (!response.ok) throw new Error('Ключ не видит репозиторий vibegram-server: дайте ему на этот репозиторий право Contents: Read');
+    if (!response.ok) throw new Error('Ключ не видит репозиторий loomagram-server: дайте ему на этот репозиторий право Contents: Read');
     fs.writeFileSync(file, JSON.stringify({ token: encrypt(token).toString('base64') }));
   }
 

@@ -2,7 +2,7 @@
 
 Мессенджер для Windows: группы, каналы, звонки и демонстрация экрана.
 
-## [⬇ Скачать для Windows](https://github.com/VeilTM/Vibegram/releases/latest/download/Loomagram-Setup.exe)
+## [⬇ Скачать для Windows](https://github.com/VeilTM/Loomagram/releases/latest/download/Loomagram-Setup.exe)
 
 ## Возможности
 
