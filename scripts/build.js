@@ -36,10 +36,12 @@ async function main() {
   buildPtt();
   const identity = loadIdentity(serverData);
   // Только приглашение: открытый ключ и общий секрет. Приватный ключ остаётся в host.json.
-  const clientFile = writeConfig('client.json', { mode: 'join', invite: identity.invite });
+  // Адрес сервера вшивается в программу: клиент подключается к нему напрямую, без поиска.
+  const serverUrl = process.env.VIBEGRAM_SERVER_URL || 'https://loomagram.site';
+  const clientFile = writeConfig('client.json', { mode: 'join', invite: identity.invite, url: serverUrl });
   const serverFile = writeConfig('server.json', { mode: 'host' });
   // Админская программа: тот же клиент, но сразу открывает панель. Права проверяет сервер по аккаунту.
-  const adminFile = writeConfig('admin.json', { mode: 'join', invite: identity.invite, admin: true });
+  const adminFile = writeConfig('admin.json', { mode: 'join', invite: identity.invite, admin: true, url: serverUrl });
 
   await builder.build({
     publish: 'never', // релиз выкладывается вручную

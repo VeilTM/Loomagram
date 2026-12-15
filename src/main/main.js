@@ -23,7 +23,12 @@ function readBuild() {
     return invite ? { mode: 'join', invite, admin } : { mode: 'host', invite: null, admin: false };
   }
   const config = JSON.parse(fs.readFileSync(path.join(process.resourcesPath, 'vibegram.json'), 'utf8'));
-  return { mode: config.mode === 'join' ? 'join' : 'host', invite: config.invite || null, admin: config.admin === true };
+  return {
+    mode: config.mode === 'join' ? 'join' : 'host',
+    invite: config.invite || null,
+    admin: config.admin === true,
+    url: typeof config.url === 'string' && config.url ? config.url.replace(/\/+$/, '') : null,
+  };
 }
 const build = readBuild();
 const isHost = build.mode === 'host';
@@ -225,7 +230,7 @@ function registerIpc() {
   });
   handle('ptt:watch', (key) => ptt.watch(key));
   handle('preview:fetch', (url) => fetchPreview(url));
-  handle('invite:resolve', (invite) => resolveInvite(invite, { cacheDir: app.getPath('userData') }));
+  handle('invite:resolve', (invite) => resolveInvite(invite, { cacheDir: app.getPath('userData'), directUrl: build.url }));
   handle('clipboard:write', (text) => clipboard.writeText(String(text)));
   // Ключи переписки лежат на диске зашифрованными средствами системы.
   handle('e2e:load', () => {

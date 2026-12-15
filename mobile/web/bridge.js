@@ -22,7 +22,10 @@
       const config = await (await fetch('vibegram.json')).json();
       return { mode: 'join', invite: config.invite, admin: false };
     },
-    resolveInvite: (invite) => window.vibegramResolve.resolveInvite(invite, { cache }),
+    resolveInvite: async (invite) => {
+      const config = await (await fetch('vibegram.json')).json();
+      return window.vibegramResolve.resolveInvite(invite, { cache, directUrl: config.url || null });
+    },
     quit: none,
     startHost: unsupported,
     stopHost: unsupported,

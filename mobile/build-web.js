@@ -12,7 +12,9 @@ fs.cpSync(path.join(root, 'src', 'renderer'), www, { recursive: true });
 fs.cpSync(path.join(__dirname, 'web'), path.join(www, 'phone'), { recursive: true });
 fs.copyFileSync(path.join(root, 'node_modules', 'nostr-tools', 'lib', 'nostr.bundle.js'), path.join(www, 'phone', 'nostr.js'));
 const config = JSON.parse(fs.readFileSync(path.join(root, 'build', 'client.json'), 'utf8'));
-fs.writeFileSync(path.join(www, 'vibegram.json'), JSON.stringify({ mode: 'join', invite: config.invite }));
+// тот же адрес, что и в программах для компьютера: клиент подключается напрямую
+const serverUrl = process.env.VIBEGRAM_SERVER_URL || 'https://loomagram.site';
+fs.writeFileSync(path.join(www, 'vibegram.json'), JSON.stringify({ mode: 'join', invite: config.invite, url: serverUrl }));
 
 const file = path.join(www, 'index.html');
 let html = fs.readFileSync(file, 'utf8');

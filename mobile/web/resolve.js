@@ -149,8 +149,16 @@
     return address;
   }
 
-  async function resolveInvite(text, { cache, rendezvous, directWaitMs = 600 } = {}) {
+  async function resolveInvite(text, { cache, rendezvous, directWaitMs = 600, directUrl = null } = {}) {
     const invite = await parseInvite(text);
+    if (directUrl) {
+      try {
+        const found = await probe(invite, { url: directUrl, via: 'internet' });
+        return { url: found.url, via: found.via, accessToken: invite.accessToken };
+      } catch {
+        throw new Error(`Сервер по адресу ${directUrl} сейчас не отвечает. Проверьте, что он включён и что адрес открыт.`);
+      }
+    }
     const cached = cache?.get(invite.publicKey);
     let sawRecord = false;
     const found = await new Promise((resolve) => {

@@ -33,8 +33,17 @@ function readCache(file) {
 
 // Первым делом пробует прошлый удачный адрес и параллельно читает свежую запись.
 // Прямой адрес (LAN/Tailscale) выигрывает сразу, интернетный ждёт прямой ещё directWaitMs.
-async function resolveInvite(text, { cacheDir, rendezvous, directWaitMs = 600 } = {}) {
+async function resolveInvite(text, { cacheDir, rendezvous, directWaitMs = 600, directUrl = null } = {}) {
   const invite = parseInvite(text);
+  // Адрес вшит в программу: подключаемся к нему напрямую, без поиска по записям.
+  if (directUrl) {
+    try {
+      const found = await probe(invite, { url: directUrl, via: 'internet' });
+      return { url: found.url, via: found.via, accessToken: invite.accessToken };
+    } catch {
+      throw new Error(`Сервер по адресу ${directUrl} сейчас не отвечает. Проверьте, что он включён и что адрес открыт.`);
+    }
+  }
   const cacheFile = cacheDir ? path.join(cacheDir, 'known-hosts.json') : null;
   const cached = cacheFile ? readCache(cacheFile)[invite.publicKey] : null;
   let sawRecord = false;

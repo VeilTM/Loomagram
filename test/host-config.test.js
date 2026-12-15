@@ -37,3 +37,15 @@ test('адрес, сохранённый из окна сервера, чита�
   saveSettings(dir, { publicUrl: '', tunnelOff: false });
   assert.deepEqual(readSavedSettings(dir), { VIBEGRAM_PUBLIC_URL: '', VIBEGRAM_TUNNEL: '' });
 });
+test('вшитый адрес сервера: поиск по записям не запускается, недоступный адрес даёт понятную ошибку', async () => {
+  const { resolveInvite } = require('../src/main/resolve');
+  const { loadIdentity } = require('../src/main/invite');
+  const identity = loadIdentity(fs.mkdtempSync(path.join(os.tmpdir(), 'vg-direct-')));
+  let searched = false;
+  const rendezvous = { relays: [], ntfy: null, timeoutMs: 50 };
+  await assert.rejects(
+    resolveInvite(identity.invite, { directUrl: 'http://127.0.0.1:9', rendezvous: new Proxy(rendezvous, { get: (t, k) => { searched = true; return t[k]; } }) }),
+    /не отвечает/,
+  );
+  assert.equal(searched, false);
+});
