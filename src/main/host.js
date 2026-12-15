@@ -64,6 +64,7 @@ function createHost({ dataDir, cloudflaredPath, onStatus = () => {}, rendezvous,
   let tunnel = null;
   let identity = null;
   let starting = null;
+  let portWarning = '';
   let timers = [];
   let publishing = false;
   let dirty = false;
@@ -154,9 +155,18 @@ function createHost({ dataDir, cloudflaredPath, onStatus = () => {}, rendezvous,
       try {
         server = await start({ ...options, port: identity.port });
       } catch (error) {
-        if (error.code === 'EADDRINUSE') throw new Error(`Порт ${identity.port} занят другой программой. Освободите его или выберите другой порт.`);
-        if (error.code === 'EACCES') throw new Error(`Нет прав на порт ${identity.port}. На Linux порты ниже 1024 требуют прав администратора — выберите, например, 47600.`);
-        throw error;
+        if (error.code !== 'EADDRINUSE' && error.code !== 'EACCES') throw error;
+        // окно сервера должно открыться, иначе исправить порт будет негде
+        portWarning = error.code === 'EADDRINUSE'
+          ? `Порт ${identity.port} занят другой программой.`
+          : `Нет прав на порт ${identity.port}: на Linux порты ниже 1024 требуют прав администратора.`;
+        try {
+          server = await start({ ...options, port: PREFERRED_PORT });
+        } catch (again) {
+          if (again.code !== 'EADDRINUSE' && again.code !== 'EACCES') throw again;
+          server = await start({ ...options, port: 0 });
+        }
+        portWarning += ` Сервер запущен на порту ${server.port}: укажите его в маршруте Cloudflare или исправьте порт ниже и перезапустите сервер.`;
       }
     } else {
       try {
@@ -166,7 +176,7 @@ function createHost({ dataDir, cloudflaredPath, onStatus = () => {}, rendezvous,
         server = await start({ ...options, port: 0 });
       }
     }
-    update({ running: true, port: server.port, message: '' });
+    update({ running: true, port: server.port, message: '', portWarning });
     if (identity.tunnel) {
       tunnel = createTunnel({
         binary: cloudflaredPath,

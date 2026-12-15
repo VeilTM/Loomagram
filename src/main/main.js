@@ -272,7 +272,7 @@ function registerIpc() {
   });
   handle('update:key-save', async (token) => {
     onlyServer();
-    if (!updateKey) throw new Error('Обновляется только установленная программа: поставьте её через Vibegram-Server-Setup.exe или запустите .AppImage');
+    if (!updateKey) throw new Error('Обновляется только установленная программа: поставьте её через Loomagram-Server-Setup.exe или запустите .AppImage');
     await updateKey.save(token);
     startServerUpdates();
   });
@@ -360,7 +360,7 @@ function startServerUpdates() {
 function setupUpdates() {
   if (isHost) {
     autostart = createAutostart({ app, available: false });
-    if (!app.isPackaged || suffix || !isInstalled(process.execPath, 'Vibegram Server')) return;
+    if (!app.isPackaged || suffix || !isInstalled(process.execPath, ['Loomagram Server', 'Vibegram Server'])) return;
     updateKey = createUpdateKey({
       file: path.join(app.getPath('userData'), 'update.json'),
       encrypt: (text) => safeStorage.encryptString(text),
@@ -371,8 +371,12 @@ function setupUpdates() {
   }
   // --profile — это проверочные копии: им нечего делать в автозагрузке.
   const installed = app.isPackaged && !build.admin && isInstalled(process.execPath);
-  autostart = createAutostart({ app, available: installed && !suffix, name: 'vibegram' });
+  autostart = createAutostart({
+    app, available: installed && !suffix, name: 'vibegram',
+    legacyPaths: process.platform === 'win32' ? [path.join(path.dirname(process.execPath), 'Vibegram.exe')] : [],
+  });
   autostart.setDefault();
+  autostart.reapply();
   if (!installed) return;
   updater = createUpdater({
     autoUpdater: require('electron-updater').autoUpdater,

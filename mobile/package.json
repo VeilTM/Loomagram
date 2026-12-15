@@ -1,1 +1,12 @@
-{"name":"vibegram-android","version":"1.7.0","private":true,"dependencies":{"@capacitor/android":"^8.7.1","@capacitor/core":"^8.7.1"},"devDependencies":{"@capacitor/cli":"^8.7.1"}}
+{
+  "name": "vibegram-android",
+  "version": "1.7.4",
+  "private": true,
+  "dependencies": {
+    "@capacitor/android": "^8.7.1",
+    "@capacitor/core": "^8.7.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.7.1"
+  }
+}

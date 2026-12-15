@@ -46,9 +46,9 @@ async function main() {
   if (only !== 'server') {
     await build({
       appId: 'app.vibegram.desktop',
-      productName: 'Vibegram',
-      executableName: 'vibegram',
-      artifact: 'Vibegram',
+      productName: 'Loomagram',
+      executableName: 'loomagram',
+      artifact: 'Loomagram',
       folder: 'client',
       repo: { owner: 'VeilTM', repo: 'Vibegram' },
       extraResources: [{ from: need('build/client.json', fromWindows), to: 'vibegram.json' }],
@@ -59,9 +59,9 @@ async function main() {
     for (const arch of ['x64', 'arm64']) need(`bin/cloudflared-linux-${arch}`, 'скачайте его из релизов cloudflare/cloudflared');
     await build({
       appId: 'app.vibegram.server',
-      productName: 'Vibegram Server',
-      executableName: 'vibegram-server',
-      artifact: 'Vibegram-Server',
+      productName: 'Loomagram Server',
+      executableName: 'loomagram-server',
+      artifact: 'Loomagram-Server',
       folder: 'server',
       extraMetadata: { name: 'vibegram-server' },
       repo: { owner: 'VeilTM', repo: 'vibegram-server', private: true },

@@ -4,11 +4,11 @@
 
 ## 1. Установка
 
-Скачайте `Vibegram-Server-x86_64.AppImage` из релиза [vibegram-server](https://github.com/VeilTM/vibegram-server/releases) (нужен вход в GitHub с доступом к репозиторию) и выполните:
+Скачайте `Loomagram-Server-x86_64.AppImage` из релиза [vibegram-server](https://github.com/VeilTM/vibegram-server/releases) (нужен вход в GitHub с доступом к репозиторию) и выполните:
 
 ```bash
 sudo apt install -y libfuse2t64
-chmod +x Vibegram-Server-x86_64.AppImage
+chmod +x Loomagram-Server-x86_64.AppImage
 ```
 
 ## 2. Ключ сервера
@@ -32,7 +32,7 @@ chmod +x Vibegram-Server-x86_64.AppImage
 Переменные задают постоянный адрес и отключают временный туннель `trycloudflare.com`:
 
 ```bash
-VIBEGRAM_PUBLIC_URL=https://loomagram.site VIBEGRAM_TUNNEL=off ./Vibegram-Server-x86_64.AppImage
+VIBEGRAM_PUBLIC_URL=https://loomagram.site VIBEGRAM_TUNNEL=off ./Loomagram-Server-x86_64.AppImage
 ```
 
 - `VIBEGRAM_PUBLIC_URL` — адрес без пути, только `https://`;
@@ -50,7 +50,7 @@ curl -s "https://loomagram.site/api/hello?nonce=$(printf '%064d' 0)"
 
 ## 6. Запуск после перезагрузки
 
-Автозапуск из меню программы на сервере отключён, поэтому используйте пользовательский сервис systemd. Создайте файл `~/.config/systemd/user/vibegram-server.service`:
+Автозапуск из меню программы на сервере отключён, поэтому используйте пользовательский сервис systemd. Создайте файл `~/.config/systemd/user/loomagram-server.service`:
 
 ```ini
 [Unit]
@@ -60,7 +60,7 @@ After=network-online.target
 [Service]
 Environment=VIBEGRAM_PUBLIC_URL=https://loomagram.site
 Environment=VIBEGRAM_TUNNEL=off
-ExecStart=/home/ИМЯ/Vibegram-Server-x86_64.AppImage --no-sandbox
+ExecStart=/home/ИМЯ/Loomagram-Server-x86_64.AppImage --no-sandbox
 Restart=on-failure
 
 [Install]
@@ -71,7 +71,7 @@ WantedBy=default.target
 
 ```bash
 systemctl --user daemon-reload
-systemctl --user enable --now vibegram-server
+systemctl --user enable --now loomagram-server
 sudo loginctl enable-linger "$USER"
 ```
 

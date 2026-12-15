@@ -81,3 +81,30 @@ test('сервер отвечает 200 на / и /health; клиент с др�
     await server.close();
   }
 });
+
+test('недоступный сохранённый порт не мешает запуску: сервер встаёт на обычный и предупреждает', async () => {
+  const net = require('node:net');
+  const { createHost } = require('../src/main/host');
+  const busy = net.createServer().listen(0, '127.0.0.1');
+  await new Promise((r) => busy.once('listening', r));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vg-busy-'));
+  saveSettings(dir, { port: String(busy.address().port) });
+  const started = [];
+  const host = createHost({
+    dataDir: dir, rendezvous: { relays: [], ntfy: null, timeoutMs: 50 },
+    startServer: async ({ port }) => {
+      if (port === busy.address().port) throw Object.assign(new Error('busy'), { code: 'EADDRINUSE' });
+      started.push(port);
+      return { port: port || 50000, close: async () => {} };
+    },
+  });
+  try {
+    await host.start();
+    assert.equal(host.status().running, true);
+    assert.match(host.status().portWarning, /занят/);
+    assert.deepEqual(started, [47600]);
+  } finally {
+    await host.stop();
+    busy.close();
+  }
+});

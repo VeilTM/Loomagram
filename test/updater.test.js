@@ -177,3 +177,37 @@ test('на Linux установленной считается AppImage, а ав
   assert.match(entry, /^Exec="\/home\/u\/My Apps\/Vibegram\.AppImage" --hidden$/m);
   assert.equal(autostart.set(false).enabled, false);
 });
+
+test('после переименования установленной считается программа с любым из деинсталляторов', (t) => {
+  const dir = folder(t);
+  fs.writeFileSync(path.join(dir, 'Uninstall Loomagram.exe'), '');
+  assert.equal(isInstalled(path.join(dir, 'Loomagram.exe'), undefined, { platform: 'win32' }), true);
+  assert.equal(isInstalled(path.join(dir, 'x.exe'), ['Loomagram Server', 'Vibegram Server'], { platform: 'win32' }), false);
+});
+
+test('автозапуск переезжает со старого Vibegram.exe на новый файл, выключенный не включается', (t) => {
+  const make = (dir, enabledPaths) => ({
+    calls: [],
+    getPath: () => dir,
+    getLoginItemSettings: ({ path: p }) => ({ openAtLogin: enabledPaths.has(p) }),
+    setLoginItemSettings(o) { this.calls.push(o); if (o.openAtLogin) enabledPaths.add(o.path); else enabledPaths.delete(o.path); },
+  });
+  const old = 'C:\\P\\vibegram\\Vibegram.exe';
+  const now = 'C:\\P\\vibegram\\Loomagram.exe';
+  // был включён у старого файла
+  const dirA = folder(t);
+  fs.writeFileSync(path.join(dirA, 'autostart-set'), '');
+  const appA = make(dirA, new Set([old]));
+  const a = createAutostart({ app: appA, available: true, execPath: now, platform: 'win32', legacyPaths: [old] });
+  a.reapply();
+  assert.equal(a.state().enabled, true);
+  assert.deepEqual(appA.calls.at(-1), { openAtLogin: true, path: now, args: ['--hidden'] });
+  // человек выключал — после обновления остаётся выключенным
+  const dirB = folder(t);
+  fs.writeFileSync(path.join(dirB, 'autostart-set'), '');
+  const appB = make(dirB, new Set());
+  const b = createAutostart({ app: appB, available: true, execPath: now, platform: 'win32', legacyPaths: [old] });
+  b.reapply();
+  assert.equal(b.state().enabled, false);
+  assert.deepEqual(appB.calls, []);
+});

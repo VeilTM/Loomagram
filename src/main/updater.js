@@ -10,8 +10,10 @@ const IDLE_EVERY = 60 * 1000;
 const MARK_FRESH = 10 * 60 * 1000;
 
 // На Linux обновляется и прописывается в автозагрузку только AppImage.
-const isInstalled = (execPath, name = 'Vibegram', { platform = process.platform, env = process.env } = {}) => (
-  platform === 'linux' ? Boolean(env.APPIMAGE) : fs.existsSync(path.join(path.dirname(execPath), `Uninstall ${name}.exe`)));
+// name — одно имя или несколько: программа переименована из Vibegram в Loomagram, деинсталлятор может быть любым из них.
+const isInstalled = (execPath, name = ['Loomagram', 'Vibegram'], { platform = process.platform, env = process.env } = {}) => (
+  platform === 'linux' ? Boolean(env.APPIMAGE)
+    : [].concat(name).some((n) => fs.existsSync(path.join(path.dirname(execPath), `Uninstall ${n}.exe`))));
 
 const markFile = (userData) => path.join(userData, 'start-hidden');
 
@@ -31,6 +33,7 @@ function startHidden(argv, userData) {
 
 function createAutostart({
   app, available, execPath = process.env.APPIMAGE || process.execPath, platform = process.platform, name = 'vibegram',
+  legacyPaths = [],
 }) {
   const entry = { path: execPath, args: ['--hidden'] };
   // Electron на Linux автозагрузку не умеет: это файл по стандарту XDG.
@@ -52,7 +55,29 @@ function createAutostart({
         fs.writeFileSync(desktopFile(), `[Desktop Entry]\nType=Application\nName=Loomagram\nExec=${quoted} --hidden\n`);
       } else fs.rmSync(desktopFile(), { force: true });
     } else if (available) app.setLoginItemSettings({ openAtLogin: Boolean(enabled), ...entry });
+    if (available) remember(Boolean(enabled));
     return state();
+  }
+
+  const choiceFile = () => path.join(app.getPath('userData'), 'autostart.json');
+  function remember(enabled) {
+    try { fs.writeFileSync(choiceFile(), JSON.stringify({ enabled })); } catch { /* не критично */ }
+  }
+
+  // После переименования файл программы другой (Vibegram.exe → Loomagram.exe, новое имя AppImage),
+  // а запись автозапуска указывает на старый. Переписываем её на нынешний файл, если человек её не выключал.
+  function reapply() {
+    if (!available) return;
+    let enabled;
+    try {
+      enabled = JSON.parse(fs.readFileSync(choiceFile(), 'utf8')).enabled === true;
+    } catch {
+      if (!fs.existsSync(path.join(app.getPath('userData'), 'autostart-set'))) return; // первый запуск: решит setDefault
+      enabled = platform === 'linux' ? fs.existsSync(desktopFile())
+        : state().enabled || legacyPaths.some((p) => app.getLoginItemSettings({ path: p, args: ['--hidden'] }).openAtLogin);
+    }
+    if (enabled) set(true);
+    else remember(false);
   }
 
   /** Включить при первом запуске; дальше решает пользователь. */
@@ -64,7 +89,7 @@ function createAutostart({
     fs.writeFileSync(flag, '');
   }
 
-  return { state, set, setDefault };
+  return { state, set, setDefault, reapply };
 }
 
 /**

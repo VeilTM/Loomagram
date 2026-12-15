@@ -1,8 +1,8 @@
 {
   "name": "vibegram",
-  "version": "1.7.3",
-  "description": "Vibegram — мессенджер для Windows",
-  "author": "Vibegram",
+  "version": "1.7.4",
+  "description": "Loomagram messenger",
+  "author": "Loomagram",
   "private": true,
   "main": "src/main/main.js",
   "scripts": {

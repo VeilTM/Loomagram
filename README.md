@@ -2,7 +2,7 @@
 
 Мессенджер для Windows: группы, каналы, звонки и демонстрация экрана.
 
-## [⬇ Скачать для Windows](https://github.com/VeilTM/Vibegram/releases/latest/download/Vibegram-Setup.exe)
+## [⬇ Скачать для Windows](https://github.com/VeilTM/Vibegram/releases/latest/download/Loomagram-Setup.exe)
 
 ## Возможности
 
@@ -30,7 +30,7 @@
 
 ## Как начать
 
-1. Скачайте и запустите `Vibegram-Setup.exe`.
+1. Скачайте и запустите `Loomagram-Setup.exe`.
 2. Если Windows покажет предупреждение, нажмите «Подробнее» → «Выполнить в любом случае».
 3. Введите свою почту и код из письма. При первом входе выберите имя.
 

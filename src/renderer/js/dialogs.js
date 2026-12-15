@@ -158,6 +158,7 @@
     const [kind, label] = TUNNEL[status.tunnel] || TUNNEL.off;
     serverView.append(
       el('div', { class: 'status ' + kind, text: label }),
+      status.portWarning ? el('p', { class: 'form-error', text: status.portWarning }) : '',
       status.message ? el('p', { class: 'hint', text: status.message }) : '',
       el('p', {
         class: 'hint',
@@ -193,7 +194,7 @@
       box.textContent = '';
       box.append(el('h3', { text: `Обновления (сейчас версия ${state.current})` }));
       if (!state.installed) {
-        box.append(el('p', { class: 'hint', text: `Обновляется сама только установленная программа: ${window.vibegram.platform === 'linux' ? 'запустите сервер из файла .AppImage' : 'поставьте сервер через Vibegram-Server-Setup.exe'}.` }));
+        box.append(el('p', { class: 'hint', text: `Обновляется сама только установленная программа: ${window.vibegram.platform === 'linux' ? 'запустите сервер из файла .AppImage' : 'поставьте сервер через Loomagram-Server-Setup.exe'}.` }));
         return;
       }
       if (!state.saved) {

@@ -48,7 +48,7 @@ async function main() {
     targets: builder.Platform.WINDOWS.createTarget(),
     config: config({
       appId: 'app.vibegram.server',
-      productName: 'Vibegram Server',
+      productName: 'Loomagram Server',
       // своё имя, иначе установщик встанет в папку обычной программы
       extraMetadata: { name: 'vibegram-server' },
       win: ['portable', 'nsis'],
@@ -60,8 +60,8 @@ async function main() {
         { from: serverFile, to: 'vibegram.json' },
         { from: 'bin/cloudflared.exe', to: 'cloudflared.exe' },
       ],
-      portable: { artifactName: 'Vibegram-Server.exe', unpackDirName: 'VibegramServer' },
-      nsis: { artifactName: 'Vibegram-Server-Setup.exe', oneClick: true, perMachine: false, include: 'build/installer-server.nsh' },
+      portable: { artifactName: 'Loomagram-Server.exe', unpackDirName: 'LoomagramServer' },
+      nsis: { artifactName: 'Loomagram-Server-Setup.exe', oneClick: true, perMachine: false, include: 'build/installer-server.nsh' },
     }),
   });
 
@@ -72,11 +72,11 @@ async function main() {
     targets: builder.Platform.WINDOWS.createTarget(),
     config: config({
       appId: 'app.vibegram.desktop',
-      productName: 'Vibegram',
+      productName: 'Loomagram',
       win: ['portable', 'nsis'],
       extraResources: [{ from: clientFile, to: 'vibegram.json' }],
-      portable: { artifactName: 'Vibegram.exe', unpackDirName: 'VibegramClient' },
-      nsis: { artifactName: 'Vibegram-Setup.exe', oneClick: true, perMachine: false, include: 'build/installer.nsh' },
+      portable: { artifactName: 'Loomagram.exe', unpackDirName: 'LoomagramClient' },
+      nsis: { artifactName: 'Loomagram-Setup.exe', oneClick: true, perMachine: false, include: 'build/installer.nsh' },
       publish: [{ provider: 'github', owner: 'VeilTM', repo: 'Vibegram' }],
     }),
   });
@@ -86,10 +86,10 @@ async function main() {
     targets: builder.Platform.WINDOWS.createTarget(),
     config: config({
       appId: 'app.vibegram.admin',
-      productName: 'Vibegram Admin',
+      productName: 'Loomagram Admin',
       win: ['portable'],
       extraResources: [{ from: adminFile, to: 'vibegram.json' }],
-      portable: { artifactName: 'Vibegram-Admin.exe', unpackDirName: 'VibegramAdmin' },
+      portable: { artifactName: 'Loomagram-Admin.exe', unpackDirName: 'LoomagramAdmin' },
     }),
   });
 
