@@ -2,7 +2,8 @@
 .phone-back { display: none; }
 
 @media (max-width: 700px) {
-  body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  html, body { height: 100dvh; }
+  body { padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); background: var(--side); }
   .app { flex-direction: column; gap: 0; padding: 0; }
   .sidebar, .main, .rightbar { border-radius: 0; box-shadow: none; }
   .sidebar { order: 1; width: 100%; flex: 1; }
@@ -10,7 +11,7 @@
   body.list-view .main { display: none; }
   body:not(.list-view) .sidebar, body:not(.list-view) .rail { display: none; }
 
-  .rail { order: 2; width: 100%; margin: 0; flex-direction: row; background: var(--side); border-top: 1px solid var(--line); }
+  .rail { order: 2; width: 100%; margin: 0; padding-bottom: env(safe-area-inset-bottom); flex-direction: row; background: var(--side); border-top: 1px solid var(--line); }
   .rail-menu { width: 56px; height: auto; margin: 4px; }
   .rail-list { flex-direction: row; overflow-x: auto; overflow-y: hidden; }
   .folder { flex: 1 0 64px; margin: 4px 2px; }
@@ -29,6 +30,22 @@
   .msg-gutter { width: 34px; }
   .drawer { width: min(300px, 86vw); }
   .toasts { left: 8px; right: 8px; }
+
+  /* панель команды: всё в одну колонку */
+  .admin-head { flex-wrap: wrap; gap: 8px 12px; padding: 10px 12px; }
+  .admin-head h2 { flex: 1 1 auto; font-size: 18px; }
+  .admin-tabs { order: 3; width: 100%; overflow-x: auto; }
+  .admin-tabs button { flex: 1 0 auto; padding: 8px 12px; white-space: nowrap; }
+  .admin-body { padding: 12px; }
+  .admin-split { flex-direction: column; }
+  .admin-tickets { width: 100%; max-height: 34vh; }
+  .admin-thread { min-height: 50vh; }
+  .admin-row { flex-wrap: wrap; }
+  .admin-row .btn, .admin-card footer .btn { flex: 1 1 auto; }
+  .ticket-msg { max-width: 92%; }
+  .ticket-form { flex-direction: column; align-items: stretch; }
+  .ticket-form textarea { width: 100%; min-height: 64px; }
+  .ticket-form .btn { width: 100%; }
 }
 
 /* iPhone в Safari: подсказка добавить на экран «Домой» */

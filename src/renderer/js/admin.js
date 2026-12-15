@@ -69,7 +69,7 @@
   function support() {
     supportUnread = false;
     const view = conversation(store.me.id, false, 'support_history', 'support_send',
-      'Опишите, что случилось или чего не хватает. Ответ появится здесь.');
+      'Напишите, что случилось. Ответ придёт сюда.');
     chatView = view;
     modal({ title: 'Поддержка', body: view.node, onClose: () => { if (chatView === view) chatView = null; } });
     view.node.querySelector('textarea').focus();
@@ -106,7 +106,7 @@
 
   /* ---------- панель ---------- */
 
-  const TABS = [['reports', 'Жалобы'], ['support', 'Поддержка'], ['people', 'Люди'], ['stats', 'Обзор']];
+  const TABS = [['reports', 'Жалобы'], ['support', 'Поддержка'], ['people', 'Люди'], ['stats', 'Сводка']];
 
   const person = (userId) => {
     const user = store.user(userId);
@@ -126,14 +126,14 @@
         el('span', { class: 'admin-tag', text: REASONS.find(([v]) => v === r.reason)?.[1] || r.reason })),
       r.messageId ? el('blockquote', { class: 'ticket-quote', text: r.text || `Файл: ${r.fileName || 'без названия'}` }) : null,
       r.comment ? el('p', { text: r.comment }) : null,
-      el('p', { class: 'hint', text: `От ${store.user(r.reporterId).displayName} · ${VG.when(r.createdAt)}` }),
+      el('p', { class: 'hint', text: `Пожаловался ${store.user(r.reporterId).displayName}, ${VG.when(r.createdAt)}` }),
       open
         ? el('footer', {},
           act('dismiss', 'Отклонить', 'btn-ghost'),
           r.messageId ? act('delete_message', 'Удалить сообщение', '') : null,
           act('ban', r.category ? 'Бан навсегда' : 'Заблокировать', 'btn-danger',
             `Заблокировать ${store.user(r.targetId).displayName}${r.category ? ' навсегда' : ''}?`))
-        : el('p', { class: 'hint', text: `Решено: ${ACTIONS[r.action] || r.action}, ${r.note ? 'нейронкой' : store.user(r.resolvedBy).displayName}` }),
+        : el('p', { class: 'hint', text: `Решено: ${ACTIONS[r.action] || r.action}, ${r.note ? 'автоматически' : store.user(r.resolvedBy).displayName}` }),
       r.note ? el('p', { class: 'admin-note', text: r.note }) : null,
       !open && r.action === 'ban' && store.user(r.targetId).banned && (store.me.isOwner || !store.user(r.targetId).bannedForever)
         ? el('footer', {}, button('Снять бан', '', () => request('unban', { userId: r.targetId }).then(refresh).catch(() => {})))
@@ -146,7 +146,7 @@
     const box = el('input', { type: 'checkbox', checked: state.enabled, disabled: !store.me.isOwner });
     box.addEventListener('change', () => request('set_assistant', { value: box.checked }).then(refresh).catch(() => { box.checked = state.enabled; }));
     return el('div', { class: 'admin-ai' },
-      el('label', { class: 'check' }, box, 'Нейронка проверяет все сообщения, решает жалобы и отвечает в поддержку'),
+      el('label', { class: 'check' }, box, 'Автоматически разбирать жалобы и отвечать в поддержку'),
       state.enabled && state.error ? el('p', { class: 'form-error', text: state.error }) : null);
   }
 
@@ -174,7 +174,7 @@
     const { data, tab, body, tabs } = panel;
     for (const node of tabs.children) node.setAttribute('aria-selected', String(node.dataset.tab === tab));
     body.textContent = '';
-    if (!data) return body.append(el('p', { class: 'list-empty', text: 'Загружаю…' }));
+    if (!data) return body.append(el('p', { class: 'list-empty', text: 'Загрузка…' }));
     const none = (text) => el('p', { class: 'list-empty', text });
     if (tab === 'reports' || tab === 'support') {
       const bar = assistantBar(data.assistant);
@@ -189,14 +189,14 @@
         class: 'admin-ticket' + (t.userId === panel.ticket ? ' active' : ''),
         onclick: () => { panel.ticket = t.userId; chatView = null; paint(); },
       }, person(t.userId), el('span', { class: 'member-sub', text: t.text }),
-      t.waiting ? el('span', { class: 'admin-dot', title: 'Ждёт ответа' }) : null)));
+      t.waiting ? el('span', { class: 'admin-dot', title: 'Нет ответа' }) : null)));
       const side = el('div', { class: 'admin-thread' });
       if (panel.ticket) {
         if (chatView?.userId !== panel.ticket || !chatView.asStaff) {
           chatView = conversation(panel.ticket, true, 'admin_thread', 'admin_reply', 'Переписка пуста');
         }
         side.append(el('header', {}, person(panel.ticket),
-          button('Закрыть обращение', 'btn-ghost', () => request('admin_close', { userId: panel.ticket }).catch(() => {}))),
+          button('Закрыть', 'btn-ghost', () => request('admin_close', { userId: panel.ticket }).catch(() => {}))),
         chatView.node);
       } else {
         side.append(none(data.tickets.length ? 'Выберите обращение' : 'Обращений нет'));
@@ -249,8 +249,8 @@
     })));
     const body = el('div', { class: 'admin-body' });
     const only = VG.screens.isAdminApp();
-    const node = el('section', { class: 'admin-panel', 'aria-label': 'Админ-панель' },
-      el('header', { class: 'admin-head' }, el('h2', { text: 'Админ-панель' }), tabs,
+    const node = el('section', { class: 'admin-panel', 'aria-label': 'Администрирование' },
+      el('header', { class: 'admin-head' }, el('h2', { text: 'Администрирование' }), tabs,
         only ? button('Выйти из аккаунта', 'btn-ghost', () => VG.screens.logout())
           : iconButton('close', 'Закрыть', close)));
     node.append(body);

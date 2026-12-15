@@ -152,7 +152,7 @@
     const status = hostStatus || net.endpoint?.hostStatus;
     serverView.textContent = '';
     if (!status) {
-      serverView.append(el('p', { class: 'hint', text: 'Узнаю состояние сервера…' }));
+      serverView.append(el('p', { class: 'hint', text: 'Проверяю сервер…' }));
       return;
     }
     const [kind, label] = TUNNEL[status.tunnel] || TUNNEL.off;
@@ -235,7 +235,7 @@
     }).catch((e) => { error.textContent = e.message; });
     box.append(
       el('h3', { text: 'Постоянный адрес' }),
-      el('p', { class: 'hint', text: 'Если адрес сервера уже направлен на этот ПК через свой туннель (Cloudflare Tunnel), укажите его здесь. Программы друзей возьмут адрес отсюда.' }),
+      el('p', { class: 'hint', text: 'Если у сервера уже есть свой адрес (например, через Cloudflare Tunnel), впишите его. Приложения подключатся по нему.' }),
       el('label', { class: 'field' }, 'Адрес', input),
       el('label', { class: 'check' }, tunnelOff, 'Не запускать временный туннель Cloudflare (trycloudflare.com)'),
       el('label', { class: 'field' }, 'Порт (пусто — 47600; туннель должен вести на этот порт)', port),
@@ -258,7 +258,7 @@
     const dialog = modal({
       title: 'Сервер',
       body: [
-        el('p', { class: 'hint', text: 'Раздавайте свою сборку Loomagram (для Windows, Linux или Android): ваш сервер в ней уже прописан. Зайти сможет любой, у кого она есть.' }),
+        el('p', { class: 'hint', text: 'Отправьте людям эту сборку Loomagram для Windows, Linux или Android. Адрес вашего сервера в ней уже есть. Зайти сможет любой, у кого есть сборка.' }),
         serverView,
         addressBlock(),
         updatesBlock(),
@@ -315,13 +315,13 @@
     const dialog = modal({
       title: 'Почта для кодов',
       body: [
-        el('p', { class: 'hint', text: 'С этого ящика Gmail сервер будет слать коды входа. Нужен пароль приложения: обычный пароль от почты не подойдёт.' }),
+        el('p', { class: 'hint', text: 'С этого ящика Gmail сервер будет отправлять коды для входа. Нужен пароль приложения, обычный пароль не подойдёт.' }),
         el('p', { class: 'hint' }, 'Включите двухэтапную проверку и создайте пароль на ',
           el('a', { href: 'https://myaccount.google.com/apppasswords', target: '_blank', rel: 'noopener noreferrer', text: 'странице паролей приложений Google' }), '.'),
         el('label', { class: 'field' }, 'Адрес Gmail', user),
         el('label', { class: 'field' }, 'Пароль приложения', pass),
         el('h3', { text: 'Если провайдер не пропускает почту' }),
-        el('p', { class: 'hint', text: 'Поля выше тогда не нужны: письма отправит скрипт в вашем Google-аккаунте.' }),
+        el('p', { class: 'hint', text: 'Тогда поля выше не нужны: письма отправит скрипт в вашем аккаунте Google.' }),
         el('ol', { class: 'hint steps' },
           el('li', {}, 'Откройте ', el('a', { href: 'https://script.google.com/home/projects/create', target: '_blank', rel: 'noopener noreferrer', text: 'новый проект Apps Script' }), '.'),
           el('li', { text: 'Замените весь код скопированным и сохраните.' }),
@@ -349,7 +349,7 @@
     modal({
       title: `Ключ бота @${bot.username}`,
       body: [
-        el('p', { class: 'hint', text: 'Сохраните сейчас: второй раз он не покажется. Никому не присылайте: с ним можно писать от имени бота.' }),
+        el('p', { class: 'hint', text: 'Сохраните ключ сейчас, потом его не показать. Никому его не отправляйте: с ним можно писать от имени бота.' }),
         copyRow(`${net.endpoint.invite}#${token}`, 'Ключ'),
         el('p', { class: 'hint' }, 'Как написать бота: ',
           el('a', { href: 'https://github.com/VeilTM/Loomagram/tree/main/bot', target: '_blank', rel: 'noopener noreferrer', text: 'инструкция и пример' }), '.'),
@@ -397,7 +397,7 @@
     modal({
       title: 'Мои боты',
       body: [
-        el('p', { class: 'hint', text: 'Бот — это программа, которая отвечает в чатах. Ему можно написать в личку или добавить в группу через «⋮».' }),
+        el('p', { class: 'hint', text: 'Бот отвечает в чатах. Напишите ему лично или добавьте в группу через меню «⋮».' }),
         list,
         el('label', { class: 'field' }, 'Имя', name),
         el('label', { class: 'field' }, 'Юзернейм (оканчивается на bot)', handle),
@@ -607,7 +607,7 @@
     try {
       const { chats } = await net.request('find_chats');
       list.textContent = '';
-      if (!chats.length) list.append(el('p', { class: 'hint', text: 'Пока ничего нет. Создайте первую группу или канал.' }));
+      if (!chats.length) list.append(el('p', { class: 'hint', text: 'Пока пусто. Создайте группу или канал.' }));
       list.append(...chats.map(row));
     } catch (error) {
       list.textContent = '';
@@ -680,7 +680,7 @@
       });
       window.vibegram.getScreenSources().then((sources) => {
         grid.textContent = '';
-        if (!sources.length) grid.append(el('p', { class: 'hint', text: 'Показывать нечего: ни экранов, ни окон не найдено.' }));
+        if (!sources.length) grid.append(el('p', { class: 'hint', text: 'Экранов и окон для показа не найдено.' }));
         grid.append(...sources.map((s) => el('button', {
           type: 'button',
           class: 'source',

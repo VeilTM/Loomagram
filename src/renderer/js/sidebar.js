@@ -258,7 +258,7 @@
       item('star', 'Избранное', () => openDm(me.id)),
       item('server', 'Мои боты', () => VG.dialogs.bots()),
       item('message', 'Поддержка', () => VG.admin.support(), false, VG.admin.supportUnread() ? '!' : 0),
-      VG.admin.isStaff() ? item('warn', 'Админ-панель', () => VG.admin.open(), false, VG.admin.pending()) : null,
+      VG.admin.isStaff() ? item('warn', 'Администрирование', () => VG.admin.open(), false, VG.admin.pending()) : null,
       VG.screens.mode() === 'host' ? item('download', 'Резервная копия', () => VG.dialogs.backup()) : null,
       VG.screens.mode() === 'host' ? item('server', 'Доступ к моему ПК', () => VG.dialogs.serverPanel()) : null,
       VG.screens.mode() === 'host' ? item('mail', 'Почта для кодов', () => VG.dialogs.mailSetup()) : null,
