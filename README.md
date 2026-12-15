@@ -1,6 +1,6 @@
 # Loomagram
 
-Мессенджер для Windows, Linux, Android и браузера: группы, каналы, звонки и демонстрация экрана.
+Мессенджер для Windows, Linux, Android и браузера: группы, каналы, звонки и демонстрация экрана. Сайт: [loomagram.site](https://loomagram.site).
 
 ## Скачать
 
@@ -10,7 +10,7 @@
 | **Linux** (обычный ПК) | [⬇ AppImage](https://github.com/VeilTM/Loomagram/releases/latest/download/Loomagram-x86_64.AppImage) · [⬇ deb](https://github.com/VeilTM/Loomagram/releases/latest/download/Loomagram-amd64.deb) |
 | **Linux** (ARM, например Raspberry Pi) | [⬇ AppImage](https://github.com/VeilTM/Loomagram/releases/latest/download/Loomagram-arm64.AppImage) · [⬇ deb](https://github.com/VeilTM/Loomagram/releases/latest/download/Loomagram-arm64.deb) |
 | **Android** | [⬇ Loomagram.apk](https://github.com/VeilTM/Loomagram/releases/latest/download/Loomagram.apk) |
-| **Браузер и iPhone** | [loomagram.site](https://loomagram.site) |
+| **Браузер и iPhone** | [web.loomagram.site](https://web.loomagram.site) |
 
 ## Возможности
 
@@ -77,7 +77,7 @@ sudo apt install ./Loomagram-amd64.deb
 
 ### Браузер и iPhone
 
-Откройте [loomagram.site](https://loomagram.site) в браузере на компьютере — ничего ставить не нужно.
+Откройте [web.loomagram.site](https://web.loomagram.site) в браузере на компьютере — ничего ставить не нужно.
 
 На iPhone и iPad откройте сайт в Safari, нажмите «Поделиться» → «На экран „Домой“» и запускайте Loomagram
 со значка. В браузере ключи переписки хранятся в данных сайта: не очищайте их, или держите под рукой код

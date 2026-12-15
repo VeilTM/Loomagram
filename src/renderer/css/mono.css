@@ -88,3 +88,17 @@
   .look-walls { grid-template-columns: repeat(3, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) { .look-card, .look-wall { transition: none; } .look-card:hover, .look-wall:hover { transform: none; } }
+
+/* переключатель: включён — светлая дорожка и тёмная ручка, выключен — графит и серая ручка */
+.switch { background: var(--line); transition: background-color .22s var(--ease), box-shadow .22s var(--ease); }
+.switch::after { background: var(--muted); box-shadow: 0 1px 3px rgba(0, 0, 0, .35);
+  transition: transform .34s var(--spring), width .16s var(--ease), background-color .22s var(--ease); }
+[aria-checked="true"] > .switch { background: var(--text); }
+[aria-checked="true"] > .switch::after { background: var(--canvas); }
+:root[data-theme="light"] [aria-checked="true"] > .switch::after { background: #ffffff; }
+/* при нажатии ручка вытягивается, как в системе */
+button:active > .switch::after { width: 22px; }
+button[aria-checked="true"]:active > .switch::after { transform: translateX(12px); }
+
+/* кнопка «Написать» — круглая */
+.fab { border-radius: 50%; }

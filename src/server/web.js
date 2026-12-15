@@ -1,14 +1,17 @@
 'use strict';
 // Веб-версия: сервер раздаёт тот же интерфейс, что и в программе, плюс мост для браузера (src/web).
-// Браузеру на «/» отдаётся страница, проверкам и туннелю — {"status":"ok"}.
+// На адресе web.* браузер получает программу, на основном адресе — сайт со скачиванием (src/web/site).
+// Проверкам и туннелю на «/» отвечает {"status":"ok"}.
 const fs = require('node:fs');
 const path = require('node:path');
 
 const RENDERER = path.join(__dirname, '..', 'renderer');
 const WEB = path.join(__dirname, '..', 'web');
+const SITE = path.join(WEB, 'site');
+const isAppHost = (req) => /^web\./i.test(String(req.headers.host || ''));
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
-  '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.json': 'application/json; charset=utf-8',
   '.webmanifest': 'application/manifest+json; charset=utf-8', '.woff2': 'font/woff2', '.ico': 'image/x-icon',
 };
 
@@ -41,6 +44,7 @@ function inside(base, relative) {
 
 function createWeb({ accessToken }) {
   let index = null;
+  let site = null;
 
   function send(req, res, status, body, type, cache) {
     res.writeHead(status, {
@@ -54,8 +58,13 @@ function createWeb({ accessToken }) {
     if (req.method !== 'GET' && req.method !== 'HEAD') return false;
     if (pathname === '/' || pathname === '/index.html') {
       if (pathname === '/' && !String(req.headers.accept || '').includes('text/html')) return false; // это проверка, не браузер
-      index ??= buildIndex();
-      send(req, res, 200, index, TYPES['.html'], 'no-cache');
+      if (isAppHost(req)) {
+        index ??= buildIndex();
+        send(req, res, 200, index, TYPES['.html'], 'no-cache');
+      } else {
+        site ??= fs.readFileSync(path.join(SITE, 'index.html'));
+        send(req, res, 200, site, TYPES['.html'], 'no-cache');
+      }
       return true;
     }
     if (pathname === '/web.json') {
@@ -65,7 +74,8 @@ function createWeb({ accessToken }) {
     }
     if (pathname === '/manifest.webmanifest') pathname = '/phone/manifest.webmanifest';
     let file = null;
-    if (pathname.startsWith('/phone/')) file = inside(WEB, pathname.slice('/phone/'.length));
+    if (pathname.startsWith('/site/')) file = inside(SITE, pathname.slice('/site/'.length));
+    else if (pathname.startsWith('/phone/')) file = inside(WEB, pathname.slice('/phone/'.length));
     else if (/^\/(css|js|fonts|img)\//.test(pathname)) file = inside(RENDERER, pathname.slice(1));
     if (!file) return false;
     send(req, res, 200, fs.readFileSync(file), TYPES[path.extname(file)] || 'application/octet-stream', 'no-cache');

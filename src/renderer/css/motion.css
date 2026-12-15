@@ -93,6 +93,42 @@ input, textarea, .composer { transition: border-color .18s, box-shadow .18s, bac
 .welcome > :nth-child(6) { animation-delay: .28s; }
 .welcome > :nth-child(7) { animation-delay: .34s; }
 
+/* смена темы — плавно, а не вспышкой */
+body, .app, .rail, .sidebar, .main, .rightbar, .chat-head, .composer, .bubble, .chat-row, .modal, .popover, .drawer, .feed-wrap {
+  transition: background-color .35s var(--ease), color .35s var(--ease), border-color .35s var(--ease), box-shadow .35s var(--ease);
+}
+
+/* сообщение ещё отправляется — тихо дышит */
+.msg.pending .bubble { animation: sending 1.3s ease-in-out infinite; }
+@keyframes sending { 50% { opacity: .5; } }
+
+/* отклик при наведении: список чатов и меню */
+.chat-row .avatar, .menu-item .icon { transition: transform .24s var(--spring); }
+.chat-row:hover .avatar { transform: scale(1.06); }
+.menu-item:hover .icon { transform: translateX(2px) scale(1.1); }
+.member .avatar { transition: transform .24s var(--spring); }
+.member:hover .avatar { transform: scale(1.06); }
+
+/* главная кнопка: по наведению по ней пробегает блик */
+.btn-primary { position: relative; overflow: hidden; }
+.btn-primary::after { content: ''; position: absolute; inset: 0; pointer-events: none; transform: translateX(-120%) skewX(-18deg);
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .28), transparent); }
+:root:not([data-theme="light"]) .btn-primary::after { background: linear-gradient(90deg, transparent, rgba(0, 0, 0, .12), transparent); }
+.btn-primary:not(:disabled):hover::after { transform: translateX(120%) skewX(-18deg); transition: transform .6s var(--ease); }
+.send-btn:not(:disabled):active .icon { transform: translate(6px, -6px) rotate(8deg); transition-duration: .12s; }
+
+/* «Оформление»: карточки появляются по очереди, галочка выбора вспрыгивает */
+.look-grid > * { animation: rise .32s var(--ease) backwards; }
+.look-grid > :nth-child(2) { animation-delay: .04s; }
+.look-grid > :nth-child(3) { animation-delay: .08s; }
+.look-grid > :nth-child(4) { animation-delay: .12s; }
+.look-grid > :nth-child(5) { animation-delay: .16s; }
+.look-card[aria-pressed="true"]::after, .look-wall[aria-pressed="true"]::after { animation: zoom .32s var(--spring); }
+.look-card:active, .look-wall:active { transform: scale(.97); }
+
+/* код восстановления и безопасности проявляется, а не выскакивает */
+.recovery-code { animation: rise .45s var(--ease) .08s backwards; }
+
 /* кто выключил анимации в Windows, тот их не видит */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

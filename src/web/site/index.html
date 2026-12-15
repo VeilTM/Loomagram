@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'">
+  <title>Loomagram — мессенджер, который не кричит</title>
+  <meta name="description" content="Чаты, каналы, звонки и показ экрана. Личная переписка зашифрована. Windows, Linux, Android, iPhone и браузер.">
+  <meta name="theme-color" content="#0b0b0c">
+  <link rel="icon" href="/phone/icon.png">
+  <link rel="apple-touch-icon" href="/phone/icon.png">
+  <link rel="stylesheet" href="/site/site.css">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="/" aria-label="Loomagram">
+      <span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Loomagram
+    </a>
+    <nav class="top-links">
+      <a href="#download">Скачать</a>
+      <a href="https://web.loomagram.site/">Веб-версия</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="hero-text">
+        <h1><span>Мессенджер,</span> <span>который</span> <span class="loud">не кричит.</span></h1>
+        <p class="lead">Чаты, каналы, звонки и показ экрана в спокойной чёрно-белой программе.
+          Личная переписка зашифрована: прочитать её можете только вы двое.</p>
+        <div class="cta">
+          <a class="btn btn-main" id="cta-main" href="#download">Скачать</a>
+          <a class="btn btn-ghost" href="https://web.loomagram.site/">Открыть в браузере</a>
+        </div>
+        <p class="fine">Бесплатно. Для Windows, Linux, Android, iPhone и браузера.</p>
+      </div>
+      <div class="hero-shot" aria-hidden="true">
+        <figure class="window">
+          <div class="window-bar"><i></i><i></i><i></i><span>Loomagram</span></div>
+          <img src="/site/desktop.webp" width="1600" height="1000" alt="">
+        </figure>
+        <figure class="phone"><img src="/site/phone.webp" width="560" height="1212" alt=""></figure>
+      </div>
+    </section>
+
+    <section class="download" id="download" aria-labelledby="download-title">
+      <h2 id="download-title">Скачать</h2>
+      <p class="section-note">Аккаунт один на всех устройствах: войдите той же почтой, и чаты появятся сами.</p>
+      <ul class="platforms">
+        <li class="platform" data-os="windows">
+          <div class="platform-name"><h3>Windows</h3><p>Запустите установщик. Если Windows предупредит, нажмите «Подробнее» → «Выполнить в любом случае».</p></div>
+          <div class="platform-files"><a class="file file-main" href="https://github.com/VeilTM/Loomagram/releases/latest/download/Loomagram-Setup.exe">Loomagram-Setup.exe</a></div>
+        </li>
+        <li class="platform" data-os="linux">
+          <div class="platform-name"><h3>Linux</h3><p>AppImage обновляется сам: сделайте файл исполняемым и запустите. deb ставится через <code>sudo apt install ./файл.deb</code>.</p></div>
+          <div class="platform-files">
+            <a class="file file-main" href="https://github.com/VeilTM/Loomagram/releases/latest/download/Loomagram-x86_64.AppImage">AppImage</a>
+            <a class="file" href="https://github.com/VeilTM/Loomagram/releases/latest/download/Loomagram-amd64.deb">deb</a>
+            <a class="file file-small" href="https://github.com/VeilTM/Loomagram/releases/latest/download/Loomagram-arm64.AppImage">ARM AppImage</a>
+            <a class="file file-small" href="https://github.com/VeilTM/Loomagram/releases/latest/download/Loomagram-arm64.deb">ARM deb</a>
+          </div>
+        </li>
+        <li class="platform" data-os="android">
+          <div class="platform-name"><h3>Android</h3><p>Откройте файл на телефоне и разрешите установку из этого источника. Новые версии ставятся поверх.</p></div>
+          <div class="platform-files"><a class="file file-main" href="https://github.com/VeilTM/Loomagram/releases/latest/download/Loomagram.apk">Loomagram.apk</a></div>
+        </li>
+        <li class="platform" data-os="ios">
+          <div class="platform-name"><h3>iPhone и iPad</h3><p>Откройте веб-версию в Safari, нажмите «Поделиться» → «На экран „Домой“» и запускайте со значка.</p></div>
+          <div class="platform-files"><a class="file file-main" href="https://web.loomagram.site/">web.loomagram.site</a></div>
+        </li>
+        <li class="platform" data-os="web">
+          <div class="platform-name"><h3>Браузер</h3><p>Ничего ставить не нужно: работает в Chrome, Edge, Firefox и Safari.</p></div>
+          <div class="platform-files"><a class="file file-main" href="https://web.loomagram.site/">Открыть</a></div>
+        </li>
+      </ul>
+    </section>
+
+    <section class="facts" aria-label="Что умеет Loomagram">
+      <dl>
+        <div><dt>Личное — только для двоих</dt><dd>Личные чаты, файлы, голосовые и звонки защищены сквозным шифрованием. Код безопасности в шапке чата показывает, что ключ не подменён.</dd></div>
+        <div><dt>Без номера телефона</dt><dd>Вход по коду из письма. Людей находят по юзернейму.</dd></div>
+        <div><dt>Звонки и показ экрана</dt><dd>Голосовые чаты в группах, камера, громкость каждого собеседника.</dd></div>
+        <div><dt>Группы, каналы и боты</dt><dd>Опросы, реакции, закреп, отложенные и исчезающие сообщения.</dd></div>
+      </dl>
+      <figure class="theme-shot" aria-hidden="true"><img src="/site/desktop-light.webp" width="1600" height="1000" alt="" loading="lazy"></figure>
+    </section>
+  </main>
+
+  <footer class="bottom">
+    <span class="brand brand-small"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Loomagram</span>
+    <p>© 2026 VeilTM. Исходный код открыт для просмотра на <a href="https://github.com/VeilTM/Loomagram">GitHub</a>.</p>
+  </footer>
+  <script src="/site/site.js"></script>
+</body>
+</html>
