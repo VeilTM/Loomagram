@@ -1,6 +1,6 @@
 {
   "name": "vibegram",
-  "version": "1.7.4",
+  "version": "1.7.5",
   "description": "Loomagram messenger",
   "author": "Loomagram",
   "private": true,
@@ -21,7 +21,7 @@
     "electron": "^45.7.0",
     "electron-builder": "^26.18.0"
   },
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "repository": {
     "type": "git",
     "url": "https://github.com/VeilTM/Vibegram.git"

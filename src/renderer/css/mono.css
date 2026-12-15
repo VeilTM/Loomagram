@@ -1,0 +1,90 @@
+/* Чёрно-белая палитра Loomagram: спокойная, без ярких пятен. Подключается последней.
+   Цветными остаются только аватарки и цвета имён, которые выбрали сами люди, стикеры и красный для опасного. */
+:root {
+  --canvas: #0b0b0c; --deep: #111112; --side: #161617; --main: #131314;
+  --raised: #1f1f21; --hover: #28282b; --line: #2b2b2e;
+  --text: #f1f1f2; --soft: #c9c9cc; --muted: #8b8b91;
+  --amber: #ededee; --amber-ink: #0b0b0c;
+  --mint: #d4d4d7; --mint-ink: #0b0b0c;
+  --danger: #e2706a; --danger-ink: #1c0807;
+  --own: #2d2d30; --own-meta: #a3a3a9;
+  --wall-ink: 255, 255, 255;
+}
+:root[data-theme="light"] {
+  --canvas: #e7e7e9; --deep: #f3f3f4; --side: #ffffff; --main: #f8f8f9;
+  --raised: #efeff1; --hover: #e4e4e7; --line: #dcdcdf;
+  --text: #121213; --soft: #3c3c40; --muted: #6c6c72;
+  --amber: #141415; --amber-ink: #ffffff;
+  --mint: #3a3a3d; --mint-ink: #ffffff;
+  --danger: #b5372e; --danger-ink: #ffffff;
+  --own: #e1e1e4; --own-meta: #6a6a70;
+  --wall-ink: 0, 0, 0;
+}
+
+/* то, что было вписано цветом прямо в правила */
+.msg.own .bubble, :root[data-theme="light"] .msg.own .bubble { background: var(--own); }
+.msg.own .meta, :root[data-theme="light"] .msg.own .meta { color: var(--own-meta); }
+.live-tag, .btn-accept, .btn-accept:hover:not(:disabled), .icon-btn.ctl.on, .update-bar { color: var(--mint-ink); }
+.update-bar span { background: var(--mint-ink); color: var(--mint); }
+.choice-host .choice-note { color: color-mix(in srgb, var(--amber-ink) 65%, transparent); }
+.fab { box-shadow: 0 10px 26px rgba(0, 0, 0, .45); }
+:root[data-theme="light"] .fab { box-shadow: 0 10px 24px rgba(0, 0, 0, .18); }
+.send-btn:not(:disabled) { box-shadow: 0 6px 18px rgba(0, 0, 0, .35); }
+
+/* фоны переписки: те же узоры, только нейтральные */
+:root {
+  --wall-dots: radial-gradient(rgba(var(--wall-ink), .16) 1.2px, transparent 1.6px) 0 0 / 22px 22px;
+  --wall-waves: repeating-radial-gradient(circle at 0 100%, transparent 0 38px, rgba(var(--wall-ink), .07) 38px 40px);
+  --wall-grid: linear-gradient(rgba(var(--wall-ink), .07) 1px, transparent 1px) 0 0 / 28px 28px,
+    linear-gradient(90deg, rgba(var(--wall-ink), .07) 1px, transparent 1px) 0 0 / 28px 28px;
+  --wall-dusk: radial-gradient(120% 80% at 100% 0%, rgba(var(--wall-ink), .09), transparent 60%),
+    radial-gradient(90% 70% at 0% 100%, rgba(var(--wall-ink), .06), transparent 55%);
+}
+:root[data-wall="dots"] .feed-wrap { background: var(--wall-dots); }
+:root[data-wall="waves"] .feed-wrap { background: var(--wall-waves); }
+:root[data-wall="grid"] .feed-wrap { background: var(--wall-grid); }
+:root[data-wall="dusk"] .feed-wrap { background: var(--wall-dusk); }
+
+/* ---------- окно «Оформление» ---------- */
+.look { display: flex; flex-direction: column; gap: 18px; }
+.look-title { font-size: 13px; font-weight: 600; color: var(--muted); }
+.look-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.look-card, .look-wall {
+  position: relative; display: flex; flex-direction: column; gap: 8px; padding: 8px; border: 1px solid var(--line);
+  border-radius: 16px; background: var(--deep); color: var(--soft); font-weight: 600; font-size: 13px; text-align: left;
+  transition: border-color .18s, transform .18s, background-color .18s;
+}
+.look-card:hover, .look-wall:hover { border-color: var(--muted); transform: translateY(-1px); }
+.look-card[aria-pressed="true"], .look-wall[aria-pressed="true"] { border-color: var(--text); color: var(--text); background: var(--raised); }
+.look-card[aria-pressed="true"]::after, .look-wall[aria-pressed="true"]::after {
+  content: ''; position: absolute; top: 14px; right: 14px; width: 18px; height: 18px; border-radius: 50%;
+  background: var(--text) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5' fill='none' stroke='%23777' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 13px no-repeat;
+  box-shadow: 0 0 0 2px var(--raised);
+}
+.look-name { padding: 0 4px 2px; }
+
+/* мини-макет переписки в цветах темы — не зависит от выбранной сейчас */
+.look-shot { display: flex; height: 74px; border-radius: 10px; overflow: hidden; }
+.look-mini { flex: 1; display: flex; min-width: 0; background: var(--m-bg); }
+.look-mini[data-mode="dark"] { --m-bg: #111112; --m-side: #1b1b1d; --m-in: #2a2a2d; --m-out: #4a4a4e; --m-line: #2b2b2e; }
+.look-mini[data-mode="light"] { --m-bg: #f3f3f4; --m-side: #ffffff; --m-in: #e2e2e5; --m-out: #141415; --m-line: #dcdcdf; }
+.look-mini .s-side { width: 26%; background: var(--m-side); border-right: 1px solid var(--m-line); }
+.look-mini .s-feed { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; gap: 5px; padding: 8px; }
+.look-mini b { display: block; height: 9px; border-radius: 5px; background: var(--m-in); width: 62%; }
+.look-mini b.out { align-self: flex-end; background: var(--m-out); width: 48%; }
+.look-mini b.short { width: 34%; }
+
+.look-walls { grid-template-columns: repeat(5, 1fr); }
+.look-swatch { position: relative; height: 54px; border-radius: 10px; background-color: var(--main); border: 1px solid var(--line); overflow: hidden; }
+.look-swatch[data-wall="dots"] { background: var(--wall-dots), var(--main); }
+.look-swatch[data-wall="waves"] { background: var(--wall-waves), var(--main); }
+.look-swatch[data-wall="grid"] { background: var(--wall-grid), var(--main); }
+.look-swatch[data-wall="dusk"] { background: var(--wall-dusk), var(--main); }
+.look-wall .look-name { font-size: 11.5px; text-align: center; white-space: nowrap; }
+.look-wall[aria-pressed="true"]::after { top: 12px; right: 12px; width: 16px; height: 16px; background-size: 11px; }
+
+@media (max-width: 520px) {
+  .look-grid { grid-template-columns: repeat(2, 1fr); }
+  .look-walls { grid-template-columns: repeat(3, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) { .look-card, .look-wall { transition: none; } .look-card:hover, .look-wall:hover { transform: none; } }

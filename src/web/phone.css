@@ -30,3 +30,14 @@
   .drawer { width: min(300px, 86vw); }
   .toasts { left: 8px; right: 8px; }
 }
+
+/* iPhone в Safari: подсказка добавить на экран «Домой» */
+.ios-install { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 24px;
+  background: var(--canvas, #0b0b0c); color: var(--text, #f1f1f2); }
+.ios-card { max-width: 340px; display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
+.ios-card img { border-radius: 18px; }
+.ios-card h1 { font-size: 22px; line-height: 1.25; }
+.ios-card p { color: var(--muted, #8b8b91); }
+.ios-card ol { margin: 8px 0 0; padding: 16px 16px 16px 36px; border-radius: 16px; background: var(--side, #161617); text-align: left; line-height: 1.6; }
+.ios-share { display: inline-block; width: 14px; height: 18px; vertical-align: -3px; border: 2px solid currentColor; border-top: 0; border-radius: 0 0 3px 3px; position: relative; margin: 0 2px; }
+.ios-share::before { content: ''; position: absolute; left: 4px; top: -8px; width: 2px; height: 12px; background: currentColor; }

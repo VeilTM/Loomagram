@@ -10,6 +10,8 @@ const www = process.argv[2] || path.join(__dirname, 'www');
 fs.mkdirSync(www, { recursive: true });
 fs.cpSync(path.join(root, 'src', 'renderer'), www, { recursive: true });
 fs.cpSync(path.join(__dirname, 'web'), path.join(www, 'phone'), { recursive: true });
+// телефонная раскладка общая с веб-версией
+for (const name of ['phone.css', 'phone.js']) fs.copyFileSync(path.join(root, 'src', 'web', name), path.join(www, 'phone', name));
 fs.copyFileSync(path.join(root, 'node_modules', 'nostr-tools', 'lib', 'nostr.bundle.js'), path.join(www, 'phone', 'nostr.js'));
 const config = JSON.parse(fs.readFileSync(path.join(root, 'build', 'client.json'), 'utf8'));
 // тот же адрес, что и в программах для компьютера: клиент подключается напрямую

@@ -1,6 +1,7 @@
 'use strict';
 
 const { ApiError, check, clientIp, isLocal, RateLimiter } = require('./util');
+const { createWeb } = require('./web');
 
 const MAX_JSON = 16 * 1024;
 const JSON_TIMEOUT = 15 * 1000;
@@ -53,8 +54,9 @@ function sendJson(res, status, value) {
   res.end(body);
 }
 
-function createHttpHandler({ auth, files, signChallenge }) {
+function createHttpHandler({ auth, files, signChallenge, accessToken }) {
   const hellos = new RateLimiter(120, 60 * 1000);
+  const web = createWeb({ accessToken });
 
   async function route(req, res) {
     const target = req.url.replace(/^\/+/, '/');
@@ -73,7 +75,8 @@ function createHttpHandler({ auth, files, signChallenge }) {
       return;
     }
 
-    // Проверка «жив ли сервер» для туннеля, мониторинга и браузера.
+    // Браузер получает веб-версию; проверки «жив ли сервер» — {"status":"ok"}.
+    if (web.serve(req, res, pathname)) return;
     if ((method === 'GET' || method === 'HEAD') && (pathname === '/' || pathname === '/health')) {
       sendJson(res, 200, { status: 'ok' });
       return;
