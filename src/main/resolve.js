@@ -40,7 +40,10 @@ async function resolveInvite(text, { cacheDir, rendezvous, directWaitMs = 600, d
     try {
       const found = await probe(invite, { url: directUrl, via: 'internet' });
       return { url: found.url, via: found.via, accessToken: invite.accessToken };
-    } catch {
+    } catch (error) {
+      if (error.message === 'чужой сервер') {
+        throw new Error(`По адресу ${directUrl} отвечает сервер с другим ключом: эта программа собрана для другого сервера. Владельцу сервера нужно вернуть прежний файл ключа host.json.`);
+      }
       throw new Error(`Сервер по адресу ${directUrl} сейчас не отвечает. Проверьте, что он включён и что адрес открыт.`);
     }
   }

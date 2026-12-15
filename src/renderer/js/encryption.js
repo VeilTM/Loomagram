@@ -88,7 +88,7 @@
     if (state === 'open') {
       body.push(hint(peer.isBot
         ? 'Переписка с ботами не шифруется: администратор сервера может её прочитать.'
-        : `${peer.displayName} пользуется старой версией Vibegram. Пока она не обновится, сервер может читать эту переписку.`));
+        : `${peer.displayName} пользуется старой версией Loomagram. Пока она не обновится, сервер может читать эту переписку.`));
     } else {
       const code = saved ? null : await net.e2e.fingerprint(channel.id);
       body.push(hint(state === 'changed'

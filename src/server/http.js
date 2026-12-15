@@ -73,6 +73,12 @@ function createHttpHandler({ auth, files, signChallenge }) {
       return;
     }
 
+    // Проверка «жив ли сервер» для туннеля, мониторинга и браузера.
+    if ((method === 'GET' || method === 'HEAD') && (pathname === '/' || pathname === '/health')) {
+      sendJson(res, 200, { status: 'ok' });
+      return;
+    }
+
     if (method === 'GET' && pathname === '/api/hello') {
       check(hellos.hit(clientIp(req)), 'Слишком много запросов', 429);
       const nonce = url.searchParams.get('nonce') ?? '';

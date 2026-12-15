@@ -195,7 +195,7 @@ function messageHandlers(ctx) {
       model.checkOpen(channel, conn.userId);
       check(!message.expires_at, 'Исчезающее сообщение переслать нельзя');
       check(!message.extra || !JSON.parse(message.extra).poll, 'Опрос переслать нельзя');
-      check(!sealedRow(message), 'Обновите Vibegram, чтобы переслать это сообщение');
+      check(!sealedRow(message), 'Обновите Loomagram, чтобы переслать это сообщение');
       check(model.userRow(conn.userId).is_owner === 1 || flood.hit(conn.userId),
         'Слишком часто. Подождите несколько секунд', 429);
       revive(channel);

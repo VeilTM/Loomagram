@@ -48,7 +48,7 @@ function createAuth({ db, model, hub, accessToken, sendCode }) {
       failures.hit(ip);
       throw new ApiError(403, 'Неверный код доступа. Запросите новое приглашение');
     }
-    check(body.email !== undefined, 'Вход теперь по почте. Обновите Vibegram');
+    check(body.email !== undefined, 'Вход теперь по почте. Обновите Loomagram');
     return normalizeEmail(body.email);
   }
 

@@ -130,7 +130,7 @@
         sig: names,
         make: () => el('div', { class: 'notice' }, icon('warn'),
           el('div', {},
-            el('strong', { text: `Старая версия Vibegram: ${names}` }),
+            el('strong', { text: `Старая версия Loomagram: ${names}` }),
             el('p', { text: 'Вы не услышите друг друга, пока программу не обновят.' }))),
       });
     }

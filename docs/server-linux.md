@@ -1,4 +1,4 @@
-# Сервер Vibegram на Ubuntu Desktop
+# Сервер Loomagram на Ubuntu Desktop
 
 Сервер работает на порту **47600** и принимает сообщения и звонки по WebSocket. Снаружи его открывает туннель Cloudflare, который вы настраиваете сами. Клиенты (Windows, Linux, Android) находят сервер по коду приглашения и берут его адрес из записи, которую сервер публикует сам, так что в клиентах ничего прописывать не нужно.
 
@@ -32,7 +32,7 @@ chmod +x Vibegram-Server-x86_64.AppImage
 Переменные задают постоянный адрес и отключают временный туннель `trycloudflare.com`:
 
 ```bash
-VIBEGRAM_PUBLIC_URL=https://api.loomagram.site VIBEGRAM_TUNNEL=off ./Vibegram-Server-x86_64.AppImage
+VIBEGRAM_PUBLIC_URL=https://loomagram.site VIBEGRAM_TUNNEL=off ./Vibegram-Server-x86_64.AppImage
 ```
 
 - `VIBEGRAM_PUBLIC_URL` — адрес без пути, только `https://`;
@@ -43,7 +43,7 @@ VIBEGRAM_PUBLIC_URL=https://api.loomagram.site VIBEGRAM_TUNNEL=off ./Vibegram-Se
 ## 5. Проверка
 
 ```bash
-curl -s "https://api.loomagram.site/api/hello?nonce=$(printf '%064d' 0)"
+curl -s "https://loomagram.site/api/hello?nonce=$(printf '%064d' 0)"
 ```
 
 Ответ должен содержать `"app":"vibegram"` и подпись. Если вместо этого приходит ошибка Cloudflare, проверьте Public Hostname и `systemctl status cloudflared`.
@@ -54,11 +54,11 @@ curl -s "https://api.loomagram.site/api/hello?nonce=$(printf '%064d' 0)"
 
 ```ini
 [Unit]
-Description=Vibegram server
+Description=Loomagram server
 After=network-online.target
 
 [Service]
-Environment=VIBEGRAM_PUBLIC_URL=https://api.loomagram.site
+Environment=VIBEGRAM_PUBLIC_URL=https://loomagram.site
 Environment=VIBEGRAM_TUNNEL=off
 ExecStart=/home/ИМЯ/Vibegram-Server-x86_64.AppImage --no-sandbox
 Restart=on-failure
@@ -79,6 +79,6 @@ sudo loginctl enable-linger "$USER"
 
 ## Что проверить после запуска
 
-- В окне сервера адрес «по своему адресу» указывает на `https://api.loomagram.site`.
+- В окне сервера адрес «по своему адресу» указывает на `https://loomagram.site`.
 - Клиент, которому дан код приглашения, подключается и показывает «по своему адресу».
 - Звонки и сообщения работают через сервер; клиентам ничего отдельно настраивать не нужно.

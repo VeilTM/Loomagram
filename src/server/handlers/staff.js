@@ -106,7 +106,7 @@ function staffHandlers(ctx) {
         check(message.user_id === target.id, 'Это сообщение другого человека');
         // Зашифрованное сервер прочитать не может: текст присылает тот, кто жалуется, и проверить его нечем.
         if (message.extra && JSON.parse(message.extra).e2e) {
-          sealedText = `[зашифровано, со слов жалобщика] ${body(quote, 4000, 'Обновите Vibegram, чтобы пожаловаться на это сообщение')}`;
+          sealedText = `[зашифровано, со слов жалобщика] ${body(quote, 4000, 'Обновите Loomagram, чтобы пожаловаться на это сообщение')}`;
         }
         if (message.file_id && !sealedText) fileName = db.get('SELECT name FROM files WHERE id = ?', message.file_id)?.name ?? null;
       }

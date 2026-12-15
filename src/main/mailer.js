@@ -7,8 +7,8 @@ const fs = require('node:fs');
 const SMTP = { host: 'smtp.gmail.com', port: 465, secure: true };
 const EMAIL = /^[^\s@<>()[\]",;:\\]+@[^\s@<>()[\]",;:\\]+\.[^\s@<>()[\]",;:\\.]{2,}$/;
 
-const subject = (code) => `${code} — код входа в Vibegram`;
-const body = (code) => `Ваш код для входа в Vibegram: ${code}\n\nОн действует 10 минут. Если вы не входили, просто удалите это письмо.`;
+const subject = (code) => `${code} — код входа в Loomagram`;
+const body = (code) => `Ваш код для входа в Loomagram: ${code}\n\nОн действует 10 минут. Если вы не входили, просто удалите это письмо.`;
 
 // Вставляется на script.google.com. Умеет только отправить код входа на один адрес:
 // даже если ссылка утечёт, чужой текст через неё не разослать.
@@ -16,9 +16,9 @@ const SCRIPT = `function doPost(e) {
   var data = JSON.parse(e.postData.contents);
   var ok = /^[^\\s,;@<>]+@[^\\s,;@<>]+$/.test(data.to) && /^[0-9]{6}$/.test(data.code);
   if (!ok) return ContentService.createTextOutput('vibegram');
-  MailApp.sendEmail(data.to, data.code + ' — код входа в Vibegram',
-    'Ваш код для входа в Vibegram: ' + data.code + '\\n\\nОн действует 10 минут. Если вы не входили, просто удалите это письмо.',
-    { name: 'Vibegram' });
+  MailApp.sendEmail(data.to, data.code + ' — код входа в Loomagram',
+    'Ваш код для входа в Loomagram: ' + data.code + '\\n\\nОн действует 10 минут. Если вы не входили, просто удалите это письмо.',
+    { name: 'Loomagram' });
   return ContentService.createTextOutput('sent');
 }
 `;
@@ -102,7 +102,7 @@ function createMailer({
     const connection = transport(user, open(secret));
     try {
       await connection.sendMail({
-        from: `Vibegram <${user}>`,
+        from: `Loomagram <${user}>`,
         to: email,
         subject: subject(code),
         text: body(code),

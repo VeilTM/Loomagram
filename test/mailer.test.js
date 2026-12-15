@@ -45,7 +45,7 @@ test('пароль приложения проверяется, шифруетс
   await mailer.send('friend@mail.ru', '042137');
   const [letter] = log.sent;
   assert.equal(letter.to, 'friend@mail.ru');
-  assert.equal(letter.from, 'Vibegram <host@gmail.com>');
+  assert.equal(letter.from, 'Loomagram <host@gmail.com>');
   assert.match(letter.subject, /042137/);
   assert.match(letter.text, /042137/);
   assert.deepEqual(mailer.status(), { user: 'host@gmail.com', configured: true });

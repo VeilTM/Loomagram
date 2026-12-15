@@ -15,7 +15,7 @@
     const count = store.me ? store.totalUnread() : 0;
     if (count === badgeCount) return;
     badgeCount = count;
-    document.title = count ? `(${count}) Vibegram` : 'Vibegram';
+    document.title = count ? `(${count}) Loomagram` : 'Loomagram';
     window.vibegram.setBadge(count).catch(() => {});
   }
 
@@ -360,5 +360,5 @@
   } else {
     VG.screens.show('boot');
     $('boot-title').textContent = 'Интерфейс запущен вне приложения';
-    $('boot-note').textContent = 'Откройте Vibegram как программу: в браузере нет связи с сервером.';  }
+    $('boot-note').textContent = 'Откройте Loomagram как программу: в браузере нет связи с сервером.';  }
 })(window.VG);

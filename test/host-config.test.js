@@ -31,11 +31,11 @@ test('адрес, сохранённый из окна сервера, чита�
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vg-address-'));
   assert.deepEqual(readSavedSettings(dir), {});
   saveSettings(dir, { publicUrl: 'https://api.example.com/', tunnelOff: true });
-  assert.deepEqual(readSavedSettings(dir), { VIBEGRAM_PUBLIC_URL: 'https://api.example.com', VIBEGRAM_TUNNEL: 'off' });
+  assert.deepEqual(readSavedSettings(dir), { VIBEGRAM_PUBLIC_URL: 'https://api.example.com', VIBEGRAM_TUNNEL: 'off', VIBEGRAM_PORT: '' });
   assert.throws(() => saveSettings(dir, { publicUrl: 'http://api.example.com' }), /VIBEGRAM_PUBLIC_URL/);
   // пустой адрес — просто без постоянного адреса
   saveSettings(dir, { publicUrl: '', tunnelOff: false });
-  assert.deepEqual(readSavedSettings(dir), { VIBEGRAM_PUBLIC_URL: '', VIBEGRAM_TUNNEL: '' });
+  assert.deepEqual(readSavedSettings(dir), { VIBEGRAM_PUBLIC_URL: '', VIBEGRAM_TUNNEL: '', VIBEGRAM_PORT: '' });
 });
 test('вшитый адрес сервера: поиск по записям не запускается, недоступный адрес даёт понятную ошибку', async () => {
   const { resolveInvite } = require('../src/main/resolve');
@@ -48,4 +48,36 @@ test('вшитый адрес сервера: поиск по записям н�
     /не отвечает/,
   );
   assert.equal(searched, false);
+});
+test('порт сервера сохраняется из окна и проверяется', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vg-port-'));
+  saveSettings(dir, { publicUrl: 'https://loomagram.site', tunnelOff: true, port: '443' });
+  assert.equal(readSavedSettings(dir).VIBEGRAM_PORT, '443');
+  assert.equal(applyOverrides({}, readSavedSettings(dir)).port, 443);
+  for (const bad of ['0', '70000', 'abc']) assert.throws(() => saveSettings(dir, { port: bad }), /Порт/, bad);
+});
+
+test('сервер отвечает 200 на / и /health; клиент с другим ключом говорит про чужой ключ, а не «не отвечает»', async () => {
+  const { startServer } = require('../src/server');
+  const { loadIdentity, signHello } = require('../src/main/invite');
+  const { resolveInvite } = require('../src/main/resolve');
+  const real = loadIdentity(fs.mkdtempSync(path.join(os.tmpdir(), 'vg-real-')));
+  const other = loadIdentity(fs.mkdtempSync(path.join(os.tmpdir(), 'vg-other-')));
+  const server = await startServer({
+    dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'vg-srv-')), port: 0, host: '127.0.0.1',
+    accessToken: real.accessToken, signChallenge: (nonce) => signHello(real.secretKey, nonce),
+  });
+  try {
+    const url = `http://127.0.0.1:${server.port}`;
+    for (const p of ['/', '/health']) {
+      const response = await fetch(url + p);
+      assert.equal(response.status, 200, p);
+      assert.deepEqual(await response.json(), { status: 'ok' });
+    }
+    const ok = await resolveInvite(real.invite, { directUrl: url });
+    assert.equal(ok.url, url);
+    await assert.rejects(resolveInvite(other.invite, { directUrl: url }), /другим ключом/);
+  } finally {
+    await server.close();
+  }
 });

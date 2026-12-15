@@ -225,22 +225,25 @@
     const error = el('p', { class: 'form-error', role: 'alert' });
     const input = el('input', { type: 'url', maxlength: '200', autocomplete: 'off', spellcheck: 'false', placeholder: 'https://api.example.com' });
     const tunnelOff = el('input', { type: 'checkbox' });
+    const port = el('input', { type: 'number', min: '1', max: '65535', placeholder: '47600', inputmode: 'numeric' });
     const note = el('p', { class: 'hint' });
     window.vibegram.getServerAddress().then((saved) => {
       input.value = saved.publicUrl || '';
       tunnelOff.checked = saved.tunnelOff;
+      port.value = saved.port || '';
     }).catch((e) => { error.textContent = e.message; });
     box.append(
       el('h3', { text: 'Постоянный адрес' }),
       el('p', { class: 'hint', text: 'Если адрес сервера уже направлен на этот ПК через свой туннель (Cloudflare Tunnel), укажите его здесь. Программы друзей возьмут адрес отсюда.' }),
       el('label', { class: 'field' }, 'Адрес', input),
       el('label', { class: 'check' }, tunnelOff, 'Не запускать временный туннель Cloudflare (trycloudflare.com)'),
+      el('label', { class: 'field' }, 'Порт (пусто — 47600; туннель должен вести на этот порт)', port),
       note,
       error,
       button('Сохранить', 'btn-primary', async () => {
         error.textContent = '';
         try {
-          await window.vibegram.saveServerAddress({ publicUrl: input.value.trim(), tunnelOff: tunnelOff.checked });
+          await window.vibegram.saveServerAddress({ publicUrl: input.value.trim(), tunnelOff: tunnelOff.checked, port: port.value.trim() });
           note.textContent = 'Сохранено. Перезапустите сервер, чтобы адрес применился.';
         } catch (e) {
           error.textContent = e.message;
@@ -254,7 +257,7 @@
     const dialog = modal({
       title: 'Сервер',
       body: [
-        el('p', { class: 'hint', text: 'Раздавайте свою сборку Vibegram (для Windows, Linux или Android): ваш сервер в ней уже прописан. Зайти сможет любой, у кого она есть.' }),
+        el('p', { class: 'hint', text: 'Раздавайте свою сборку Loomagram (для Windows, Linux или Android): ваш сервер в ней уже прописан. Зайти сможет любой, у кого она есть.' }),
         serverView,
         addressBlock(),
         updatesBlock(),

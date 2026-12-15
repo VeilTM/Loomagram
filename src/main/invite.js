@@ -20,7 +20,7 @@ function parseInvite(text) {
   const publicKey = Buffer.from(key || '', 'base64url');
   const secretBytes = Buffer.from(secret || '', 'base64url');
   if (prefix !== PREFIX || extra !== undefined || publicKey.length !== 32 || secretBytes.length !== 16) {
-    throw new Error('Это не похоже на код приглашения Vibegram. Скопируйте код целиком.');
+    throw new Error('Это не похоже на код приглашения Loomagram. Скопируйте код целиком.');
   }
   return { publicKey: publicKey.toString('hex'), secret: secretBytes, ...derive(secretBytes) };
 }

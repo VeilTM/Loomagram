@@ -60,7 +60,7 @@
     const wanted = voice.channelId !== null && holding() ? key : null;
     watched = await window.vibegram.watchKey(wanted).catch(() => false);
     // вне Windows это обычное поведение, а не сбой — хватит подсказки в окне настройки
-    if (wanted !== null && !watched && window.vibegram.platform === 'win32') VG.toast('Клавиша будет работать, только пока окно Vibegram открыто перед вами', 'error');
+    if (wanted !== null && !watched && window.vibegram.platform === 'win32') VG.toast('Клавиша будет работать, только пока окно Loomagram открыто перед вами', 'error');
   }
 
   // Запасной путь: клавиша в самом окне.

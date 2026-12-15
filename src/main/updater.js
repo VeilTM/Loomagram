@@ -49,7 +49,7 @@ function createAutostart({
       if (enabled) {
         const quoted = `"${execPath.replace(/(["`$\\])/g, '\\$1')}"`;
         fs.mkdirSync(path.dirname(desktopFile()), { recursive: true });
-        fs.writeFileSync(desktopFile(), `[Desktop Entry]\nType=Application\nName=Vibegram\nExec=${quoted} --hidden\n`);
+        fs.writeFileSync(desktopFile(), `[Desktop Entry]\nType=Application\nName=Loomagram\nExec=${quoted} --hidden\n`);
       } else fs.rmSync(desktopFile(), { force: true });
     } else if (available) app.setLoginItemSettings({ openAtLogin: Boolean(enabled), ...entry });
     return state();

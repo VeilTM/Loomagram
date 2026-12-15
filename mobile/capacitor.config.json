@@ -1,6 +1,6 @@
 {
   "appId": "app.vibegram.mobile",
-  "appName": "Vibegram",
+  "appName": "Loomagram",
   "webDir": "www",
   "backgroundColor": "#090b0f",
   "android": { "allowMixedContent": true }

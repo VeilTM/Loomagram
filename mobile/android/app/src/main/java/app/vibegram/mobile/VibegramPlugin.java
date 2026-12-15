@@ -104,7 +104,7 @@ public class VibegramPlugin extends Plugin {
     @PluginMethod
     public void copy(PluginCall call) {
         ClipboardManager board = (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
-        board.setPrimaryClip(ClipData.newPlainText("Vibegram", call.getString("text", "")));
+        board.setPrimaryClip(ClipData.newPlainText("Loomagram", call.getString("text", "")));
         call.resolve();
     }
 
@@ -166,7 +166,7 @@ public class VibegramPlugin extends Plugin {
             NotificationManagerCompat.from(context).notify(call.getString("tag", "").hashCode(),
                 new NotificationCompat.Builder(context, CHANNEL)
                     .setSmallIcon(android.R.drawable.stat_notify_chat)
-                    .setContentTitle(call.getString("title", "Vibegram"))
+                    .setContentTitle(call.getString("title", "Loomagram"))
                     .setContentText(call.getString("body", ""))
                     .setContentIntent(open)
                     .setAutoCancel(true)

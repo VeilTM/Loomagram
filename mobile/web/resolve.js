@@ -14,7 +14,7 @@
 
   const toHex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
   const fromBase64 = (text) => Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
-  const bad = () => new Error('Это не похоже на код приглашения Vibegram. Скопируйте код целиком.');
+  const bad = () => new Error('Это не похоже на код приглашения Loomagram. Скопируйте код целиком.');
 
   async function parseInvite(text) {
     const [prefix, key, secret, extra] = String(text || '').replace(/\s+/g, '').split('.');
@@ -155,7 +155,10 @@
       try {
         const found = await probe(invite, { url: directUrl, via: 'internet' });
         return { url: found.url, via: found.via, accessToken: invite.accessToken };
-      } catch {
+      } catch (error) {
+        if (error.message === 'чужой сервер') {
+          throw new Error(`По адресу ${directUrl} отвечает сервер с другим ключом: эта программа собрана для другого сервера. Владельцу сервера нужно вернуть прежний файл ключа host.json.`);
+        }
         throw new Error(`Сервер по адресу ${directUrl} сейчас не отвечает. Проверьте, что он включён и что адрес открыт.`);
       }
     }

@@ -101,7 +101,7 @@ function createWindow({ show = true } = {}) {
     minWidth: 800,
     minHeight: 560,
     backgroundColor: '#090b0f',
-    title: 'Vibegram',
+    title: 'Loomagram',
     icon: iconFile,
     autoHideMenuBar: true,
     webPreferences: {
@@ -144,19 +144,19 @@ function createWindow({ show = true } = {}) {
 
 // На Linux значка в трее может не быть (GNOME без расширения), поэтому подсказываем и другой путь назад.
 function hintBackground() {
-  const title = 'Vibegram работает в фоне';
+  const title = 'Loomagram работает в фоне';
   const first = isHost ? 'Сервер остаётся включённым.' : 'Сообщения и звонки продолжают приходить.';
   if (isWindows) tray.displayBalloon({ title, content: `${first} Выйти можно через значок в трее.` });
   else if (Notification.isSupported()) {
-    new Notification({ title, body: `${first} Чтобы вернуть окно, запустите Vibegram ещё раз.` }).show();
+    new Notification({ title, body: `${first} Чтобы вернуть окно, запустите Loomagram ещё раз.` }).show();
   }
 }
 
 function createTray() {
   tray = new Tray(nativeImage.createFromPath(iconFile).resize({ width: 16, height: 16 }));
-  tray.setToolTip('Vibegram');
+  tray.setToolTip('Loomagram');
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: 'Открыть Vibegram', click: showWindow },
+    { label: 'Открыть Loomagram', click: showWindow },
     { type: 'separator' },
     { label: 'Выйти', click: () => app.quit() },
   ]));
@@ -207,7 +207,7 @@ function registerIpc() {
   handle('host:address-get', () => {
     onlyHost();
     const saved = readSavedSettings(app.getPath('userData'));
-    return { publicUrl: saved.VIBEGRAM_PUBLIC_URL, tunnelOff: saved.VIBEGRAM_TUNNEL === 'off' };
+    return { publicUrl: saved.VIBEGRAM_PUBLIC_URL, tunnelOff: saved.VIBEGRAM_TUNNEL === 'off', port: saved.VIBEGRAM_PORT || '' };
   });
   handle('host:address-save', (settings) => {
     onlyHost();
@@ -286,7 +286,7 @@ function registerIpc() {
   });
   handle('badge:set', (count) => {
     const unread = Number(count) || 0;
-    tray.setToolTip(unread ? `Vibegram — непрочитанных: ${unread}` : 'Vibegram');
+    tray.setToolTip(unread ? `Loomagram — непрочитанных: ${unread}` : 'Loomagram');
     if (win && !win.isFocused()) win.flashFrame(unread > 0);
   });
 }
