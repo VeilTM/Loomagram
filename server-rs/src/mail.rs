@@ -26,6 +26,13 @@ impl Ctx {
 
     pub async fn send_code(&self, email: &str, code: &str) -> Result<(), String> {
         let config = self.mail_config().ok_or("почта не настроена")?;
+        deliver(&config, email, code).await
+    }
+}
+
+/// Отправляет письмо по настройкам из mail.json (используется и сервером, и меню настройки).
+pub async fn deliver(config: &Value, email: &str, code: &str) -> Result<(), String> {
+    {
         if let Some(url) = config.get("script").and_then(Value::as_str) {
             let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).build().map_err(|e| e.to_string())?;
             let answer = client

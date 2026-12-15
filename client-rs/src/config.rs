@@ -1,0 +1,43 @@
+//! Что вшито в программу при сборке и что человек выбрал сам.
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+#[derive(Default, Deserialize, Clone)]
+pub struct Build {
+    pub invite: Option<String>,
+    pub url: Option<String>,
+    #[serde(default)]
+    pub admin: bool,
+}
+
+pub fn build() -> Build {
+    serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/client.json"))).unwrap_or_default()
+}
+
+/// Папка данных: свой каталог, чтобы не мешать клиенту на Electron.
+pub fn dir() -> PathBuf {
+    let dir = std::env::var_os("LOOMAGRAM_CLIENT_DATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")).join("loomagram-desktop"));
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+#[derive(Default, Serialize, Deserialize, Clone)]
+pub struct Session {
+    pub invite: String,
+    pub url: String,
+    pub token: String,
+}
+
+pub fn load_session() -> Option<Session> {
+    serde_json::from_slice(&crate::vault::read("session.bin")?).ok()
+}
+
+pub fn save_session(session: &Session) {
+    crate::vault::write("session.bin", &serde_json::to_vec(session).unwrap_or_default());
+}
+
+pub fn clear_session() {
+    let _ = std::fs::remove_file(dir().join("session.bin"));
+}

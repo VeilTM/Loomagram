@@ -7,8 +7,8 @@
 | | |
 |---|---|
 | **Windows** | [⬇ Loomagram-Setup.exe](https://github.com/VeilTM/Loomagram/releases/latest/download/Loomagram-Setup.exe) |
-| **Linux** (обычный ПК) | [⬇ AppImage](https://github.com/VeilTM/Loomagram/releases/latest/download/Loomagram-x86_64.AppImage) · [⬇ deb](https://github.com/VeilTM/Loomagram/releases/latest/download/Loomagram-amd64.deb) |
-| **Linux** (ARM, например Raspberry Pi) | [⬇ AppImage](https://github.com/VeilTM/Loomagram/releases/latest/download/Loomagram-arm64.AppImage) · [⬇ deb](https://github.com/VeilTM/Loomagram/releases/latest/download/Loomagram-arm64.deb) |
+| **Linux** (обычный ПК) | [⬇ deb](https://github.com/VeilTM/Loomagram/releases/latest/download/Loomagram-amd64.deb) · [⬇ архив](https://github.com/VeilTM/Loomagram/releases/latest/download/Loomagram-linux-x64.tar.gz) |
+| **Linux** (ARM, например Raspberry Pi) | [⬇ deb](https://github.com/VeilTM/Loomagram/releases/latest/download/Loomagram-arm64.deb) · [⬇ архив](https://github.com/VeilTM/Loomagram/releases/latest/download/Loomagram-linux-arm64.tar.gz) |
 | **Android** | [⬇ Loomagram.apk](https://github.com/VeilTM/Loomagram/releases/latest/download/Loomagram.apk) |
 | **Браузер и iPhone** | [web.loomagram.site](https://web.loomagram.site) |
 
@@ -47,50 +47,40 @@
 2. Если Windows покажет предупреждение, нажмите «Подробнее» → «Выполнить в любом случае».
 3. Введите свою почту и код из письма. При первом входе выберите имя.
 
-Крестик сворачивает Loomagram в трей, чтобы сообщения и звонки продолжали приходить. Полностью выйти можно
-через значок в трее, а запуск вместе с Windows отключается в меню программы.
-
 ### Linux
 
-**AppImage** работает почти везде и обновляется сам:
-
-```bash
-chmod +x Loomagram-x86_64.AppImage
-./Loomagram-x86_64.AppImage
-```
-
-На Ubuntu 22.04 и новее может понадобиться `sudo apt install libfuse2t64` (на 22.04 — `libfuse2`).
-
-**deb** для Ubuntu и Debian ставится как обычная программа и обновляется вручную, новым пакетом:
+**deb** для Ubuntu и Debian ставится как обычная программа:
 
 ```bash
 sudo apt install ./Loomagram-amd64.deb
 ```
 
+**Архив** подойдёт для любого дистрибутива: распакуйте и запустите файл `loomagram`.
 Для ARM-компьютеров берите файлы с `arm64` в названии.
 
 ### Свой сервер
 
-Сервер — один небольшой файл на Rust, без Node и установки зависимостей.
+Сервер — один небольшой файл на Rust, без Node и установки зависимостей. Настраивается меню с цифрами,
+вводить команды вручную не нужно.
 
 **Linux (Debian, Ubuntu, Raspberry Pi):**
 
 ```bash
-sudo apt install ./loomagram-server_1.8.0_amd64.deb   # на ARM: ..._arm64.deb
-sudo loomagram-server invite                          # приглашение для клиентов
+sudo apt install ./loomagram-server_1.9.0_amd64.deb   # на ARM: ..._arm64.deb
+sudo loomagram-server                                 # откроется меню настройки
 ```
 
-Сервер сам запускается как служба `loomagram-server`. Все данные (база, файлы, ключ сервера) лежат
-в `/var/lib/loomagram-server` и **не удаляются** ни при обновлении, ни при `apt remove`, ни при `apt purge`.
-Чтобы вход по почте заработал, положите `mail.json` в эту папку и перезапустите службу
-(`sudo systemctl restart loomagram-server`). Копия данных: `sudo loomagram-server backup /путь/к/папке`.
+В меню: приглашение для людей, почта для кодов входа, Cloudflare (туннель в интернет, `cloudflared` скачивается сам),
+порт, копия данных, перезапуск и журнал. Сервер сам запускается как служба `loomagram-server`. Все данные
+(база, файлы, ключ сервера) лежат в `/var/lib/loomagram-server` и **не удаляются** ни при обновлении, ни при `apt remove`.
 
-**Windows:** распакуйте `loomagram-server-windows-1.8.0.zip` и запустите `loomagram-server.exe`.
+**Windows:** распакуйте `loomagram-server-windows-1.9.0.zip` и запустите `Loomagram-Server.bat`: при первом запуске
+мастер спросит про почту и Cloudflare, потом сервер стартует. Позже настройки меняются через `Настройка.bat`.
 Данные лежат в `%APPDATA%\vibegram-server` и при обновлении не трогаются: замените только exe и папку `assets`.
 
 Новый сервер пустой: первый, кто зарегистрируется с самого компьютера сервера, становится владельцем.
-Для доступа из интернета направьте на порт сервера (по умолчанию 47600) домены `loomagram.site`,
-`web.`, `api.`, `calls.` и `files.` — отвечает на все один и тот же сервер.
+В туннеле Cloudflare добавьте адреса `loomagram.site`, `web.`, `api.`, `calls.` и `files.` с типом HTTP и
+адресом `localhost:47600`: отвечает на все один и тот же сервер.
 
 ### Android
 

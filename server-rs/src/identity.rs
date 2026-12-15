@@ -56,6 +56,11 @@ impl Identity {
                 {
                     use std::os::unix::fs::PermissionsExt;
                     let _ = std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600));
+                    // Если файл создал root (меню настройки), он всё равно должен принадлежать владельцу папки данных.
+                    use std::os::unix::fs::MetadataExt;
+                    if let Ok(meta) = std::fs::metadata(dir) {
+                        let _ = std::os::unix::fs::chown(&file, Some(meta.uid()), Some(meta.gid()));
+                    }
                 }
                 value
             }

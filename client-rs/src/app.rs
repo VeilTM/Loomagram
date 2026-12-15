@@ -1,0 +1,520 @@
+//! Состояние программы и обработка событий сети. Рисуют интерфейс модули ui_*.
+use crate::{
+    api, config,
+    invite,
+    net::{self, Cmd, Conn, Event, Link, Sink},
+    state::{int, text, Data},
+};
+use eframe::egui;
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    sync::{
+        mpsc::{channel, Receiver},
+        Arc,
+    },
+    time::{Duration, Instant},
+};
+use tokio::sync::mpsc::UnboundedSender;
+
+#[derive(PartialEq, Clone, Copy)]
+pub enum Screen {
+    Setup,
+    Login,
+    Main,
+}
+
+#[derive(PartialEq, Clone, Copy)]
+pub enum Step {
+    Email,
+    Code,
+    Name,
+}
+
+#[derive(PartialEq, Clone, Copy)]
+pub enum Folder {
+    All,
+    Direct,
+    Groups,
+    Channels,
+}
+
+/// Что делать, когда придёт ответ на запрос.
+pub enum Pend {
+    History { channel: i64, older: bool },
+    Send,
+    Quiet,
+    Open,
+    Find,
+    Users,
+    SendCode,
+    Login,
+    Search,
+    Fingerprint,
+    EnterCode,
+}
+
+pub enum Img {
+    Loading,
+    Ready(String),
+    Failed,
+}
+
+#[derive(Default)]
+pub struct Forms {
+    pub url: String,
+    pub invite: String,
+    pub email: String,
+    pub code: String,
+    pub username: String,
+    pub error: String,
+    pub busy: bool,
+}
+
+#[derive(Default)]
+pub struct Dialogs {
+    pub new_chat: Option<(bool, String)>, // (канал?, название)
+    pub find: Option<Vec<Value>>,
+    pub direct: Option<String>,
+    pub profile: Option<(String, String)>,
+    pub new_code: Option<String>,
+    pub enter_code: Option<String>,
+    pub enter_error: String,
+    pub security: Option<(i64, String)>,
+    pub search: Option<(String, Vec<Value>)>,
+    pub search_scope: Option<i64>,
+    pub confirm_delete: Option<i64>,
+    pub confirm_logout: bool,
+}
+
+pub struct App {
+    pub rt: tokio::runtime::Runtime,
+    pub sink: Sink,
+    pub rx: Receiver<Event>,
+    pub cmd: Option<UnboundedSender<Cmd>>,
+    pub build: config::Build,
+    pub screen: Screen,
+    pub step: Step,
+    pub forms: Forms,
+    pub session: Option<config::Session>,
+    pub data: Data,
+    pub conn: Conn,
+    pub ready: bool,
+    pub selected: Option<i64>,
+    pub folder: Folder,
+    pub filter: String,
+    pub drafts: HashMap<i64, String>,
+    pub reply_to: Option<Value>,
+    pub editing: Option<i64>,
+    pub tag: u64,
+    pub pend: HashMap<u64, Pend>,
+    pub images: HashMap<String, Img>,
+    pub image_tags: HashMap<u64, String>,
+    pub saves: HashMap<u64, String>,
+    pub toasts: Vec<(String, Instant)>,
+    pub dialogs: Dialogs,
+    pub last_typing: Instant,
+    pub stick: bool,
+    pub focused: bool,
+    pub ctx: egui::Context,
+}
+
+impl App {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        crate::theme::apply(&cc.egui_ctx);
+        egui_extras::install_image_loaders(&cc.egui_ctx);
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("runtime");
+        let (tx, rx) = channel();
+        let ctx = cc.egui_ctx.clone();
+        let repaint_ctx = ctx.clone();
+        let sink = Sink { tx, repaint: Arc::new(move || repaint_ctx.request_repaint()) };
+        let build = config::build();
+        let session = config::load_session();
+        let mut app = Self {
+            rt, sink, rx, cmd: None, screen: Screen::Login, step: Step::Email, forms: Forms::default(), session: None,
+            data: Data::default(), conn: Conn::Connecting, ready: false, selected: None, folder: Folder::All, filter: String::new(),
+            drafts: HashMap::new(), reply_to: None, editing: None, tag: 0, pend: HashMap::new(), images: HashMap::new(),
+            image_tags: HashMap::new(), saves: HashMap::new(), toasts: vec![], dialogs: Dialogs::default(),
+            last_typing: Instant::now() - Duration::from_secs(10), stick: true, focused: true, ctx, build,
+        };
+        match session {
+            Some(s) => {
+                app.session = Some(s);
+                app.screen = Screen::Main;
+                app.connect();
+            }
+            None if app.build.invite.is_some() && app.build.url.is_some() => app.screen = Screen::Login,
+            None => app.screen = Screen::Setup,
+        }
+        app
+    }
+
+    pub fn toast(&mut self, text: impl Into<String>) {
+        self.toasts.push((text.into(), Instant::now()));
+    }
+
+    pub fn next_tag(&mut self) -> u64 {
+        self.tag += 1;
+        self.tag
+    }
+
+    /// Адрес сервера и приглашение: вшитые при сборке или введённые на первом экране.
+    pub fn server(&self) -> (String, String) {
+        let url = self.build.url.clone().unwrap_or_else(|| self.forms.url.clone());
+        let invite = self.build.invite.clone().unwrap_or_else(|| self.forms.invite.clone());
+        (api::base(&url), invite)
+    }
+
+    pub fn connect(&mut self) {
+        let Some(session) = self.session.clone() else { return };
+        let Ok(parsed) = invite::parse(&session.invite) else {
+            self.logout("Приглашение повреждено: войдите заново");
+            return;
+        };
+        self.ready = false;
+        self.cmd = Some(net::spawn(self.rt.handle(), Link { url: session.url, token: session.token, public_key: parsed.public_key }, self.sink.clone()));
+    }
+
+    pub fn logout(&mut self, message: &str) {
+        if let Some(cmd) = self.cmd.take() {
+            let _ = cmd.send(Cmd::Stop);
+        }
+        config::clear_session();
+        let _ = std::fs::remove_file(config::dir().join(format!("e2e-{}.bin", self.data.me_id()))); // копия секрета на сервере: вернётся при входе
+        self.session = None;
+        self.data = Data::default();
+        self.selected = None;
+        self.ready = false;
+        self.pend.clear();
+        self.images.clear();
+        self.screen = Screen::Login;
+        self.step = Step::Email;
+        self.forms.code.clear();
+        self.forms.error = message.to_string();
+    }
+
+    pub fn request(&mut self, t: &str, data: Value, pend: Pend) {
+        let tag = self.next_tag();
+        self.pend.insert(tag, pend);
+        match &self.cmd {
+            Some(cmd) => {
+                let _ = cmd.send(Cmd::Request { tag, t: t.into(), data });
+            }
+            None => {
+                self.pend.remove(&tag);
+                self.toast("Нет связи с сервером");
+            }
+        }
+    }
+
+    /// Обычный запрос без особой обработки ответа: ошибку покажем плашкой.
+    pub fn quiet(&mut self, t: &str, data: Value) {
+        self.request(t, data, Pend::Quiet);
+    }
+
+    pub fn load_history(&mut self, channel: i64, before: Option<i64>) {
+        let mut data = json!({ "channelId": channel, "limit": 50 });
+        if let Some(b) = before {
+            data["before"] = json!(b);
+        }
+        self.request("history", data, Pend::History { channel, older: before.is_some() });
+    }
+
+    pub fn select(&mut self, id: i64) {
+        self.selected = Some(id);
+        self.reply_to = None;
+        self.editing = None;
+        self.stick = true;
+        if !self.data.messages.contains_key(&id) {
+            self.data.messages.insert(id, vec![]);
+            self.load_history(id, None);
+        }
+    }
+
+    /// Просит картинку или файл; кэш по id файла. Файл — объект сообщения (с ключами, если зашифрован).
+    pub fn image(&mut self, file: &Value) -> Option<String> {
+        let id = text(file, "id").to_string();
+        match self.images.get(&id) {
+            Some(Img::Ready(uri)) => return Some(uri.clone()),
+            Some(_) => return None,
+            None => {}
+        }
+        let tag = self.next_tag();
+        self.image_tags.insert(tag, id.clone());
+        self.images.insert(id, Img::Loading);
+        if let Some(cmd) = &self.cmd {
+            let _ = cmd.send(Cmd::Download { tag, file: file.clone() });
+        }
+        None
+    }
+
+    pub fn avatar_file(&mut self, user_id: i64) -> Option<String> {
+        let file_id = self.data.users.get(&user_id)?.get("avatarFileId")?.as_str()?.to_string();
+        self.image(&json!({ "id": file_id }))
+    }
+
+    pub fn send_text(&mut self, channel: i64, body: String) {
+        if let Some(id) = self.editing.take() {
+            self.quiet("edit", json!({ "messageId": id, "text": body }));
+            return;
+        }
+        let mut data = json!({ "channelId": channel, "text": body });
+        if let Some(reply) = self.reply_to.take() {
+            data["replyTo"] = reply["id"].clone();
+        }
+        self.stick = true;
+        self.request("send", data, Pend::Send);
+    }
+
+    pub fn send_file(&mut self, channel: i64, path: std::path::PathBuf) {
+        let Ok(bytes) = std::fs::read(&path) else {
+            self.toast("Не удалось прочитать файл");
+            return;
+        };
+        if bytes.len() > 50 * 1024 * 1024 {
+            self.toast("Файл больше 50 МБ");
+            return;
+        }
+        let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "file".into());
+        let mime = guess_mime(&name);
+        let tag = self.next_tag();
+        self.pend.insert(tag, Pend::Send);
+        let reply_to = self.reply_to.take().map(|r| int(&r, "id"));
+        self.stick = true;
+        if let Some(cmd) = &self.cmd {
+            let _ = cmd.send(Cmd::Upload { tag, channel_id: channel, name, mime, bytes, text: String::new(), reply_to });
+            self.toast("Файл отправляется…");
+        }
+    }
+
+    pub fn poll(&mut self) {
+        while let Ok(event) = self.rx.try_recv() {
+            match event {
+                Event::Conn(c) => self.conn = c,
+                Event::Ready(msg) => {
+                    self.data.ready(&msg);
+                    self.ready = true;
+                    let keep = self.selected.filter(|id| self.data.channel(*id).is_some());
+                    self.selected = None;
+                    if let Some(id) = keep {
+                        self.select(id); // после переподключения догружаем пропущенное
+                        self.data.messages.remove(&id);
+                        self.select(id);
+                    }
+                    // только в отладочной сборке: открыть чат по части названия (для снимков экрана)
+                    #[cfg(debug_assertions)]
+                    if let Ok(name) = std::env::var("LOOMAGRAM_DEBUG_OPEN") {
+                        let found = self.data.channels.iter().find(|c| self.data.title(c).contains(&name)).map(|c| int(c, "id"));
+                        if let Some(id) = found {
+                            self.select(id);
+                        }
+                    }
+                }
+                Event::Push(msg) => {
+                    if let Some(note) = self.data.push(&msg, if self.focused { self.selected } else { None }) {
+                        if !note.muted && (!self.focused || self.selected != Some(note.channel_id)) {
+                            let (title, body) = (note.title, note.body);
+                            std::thread::spawn(move || {
+                                let _ = notify_rust::Notification::new().summary(&title).body(&body).appname("Loomagram").show();
+                            });
+                        }
+                    }
+                }
+                Event::Reply { tag, result } => self.reply(tag, result),
+                Event::Bytes { tag, result } => self.bytes(tag, result),
+                Event::KeysChanged => {
+                    self.data.messages.clear();
+                    if let Some(id) = self.selected.take() {
+                        self.select(id);
+                    }
+                }
+                // Ключ создан и сам сохранён на сервере: человеку ничего показывать не нужно, код доступен в меню.
+                Event::NewCode(_) => {}
+                Event::AuthLost => self.logout("Сессия закончилась, войдите снова"),
+            }
+        }
+        self.toasts.retain(|(_, at)| at.elapsed() < Duration::from_secs(5));
+    }
+
+    fn bytes(&mut self, tag: u64, result: Result<Vec<u8>, String>) {
+        if let Some(name) = self.saves.remove(&tag) {
+            match result {
+                Ok(bytes) => {
+                    if let Some(path) = rfd::FileDialog::new().set_file_name(&name).save_file() {
+                        match std::fs::write(&path, bytes) {
+                            Ok(()) => self.toast("Файл сохранён"),
+                            Err(_) => self.toast("Не удалось сохранить файл"),
+                        }
+                    }
+                }
+                Err(error) => self.toast(error),
+            }
+            return;
+        }
+        let Some(id) = self.image_tags.remove(&tag) else { return };
+        match result {
+            Ok(bytes) => {
+                let uri = format!("bytes://file-{id}");
+                self.ctx.include_bytes(uri.clone(), bytes);
+                self.images.insert(id, Img::Ready(uri));
+            }
+            Err(_) => {
+                self.images.insert(id, Img::Failed);
+            }
+        }
+    }
+
+    fn reply(&mut self, tag: u64, result: Result<Value, String>) {
+        let Some(pend) = self.pend.remove(&tag) else { return };
+        let ok = match result {
+            Ok(v) => v,
+            Err(error) => {
+                match pend {
+                    Pend::SendCode | Pend::Login => {
+                        self.forms.busy = false;
+                        self.forms.error = error;
+                    }
+                    Pend::EnterCode => self.dialogs.enter_error = error,
+                    Pend::History { channel, .. } => {
+                        self.data.messages.remove(&channel);
+                        self.toast(error);
+                    }
+                    _ => self.toast(error),
+                }
+                return;
+            }
+        };
+        match pend {
+            Pend::History { channel, older } => {
+                let mut list: Vec<Value> = ok["messages"].as_array().cloned().unwrap_or_default();
+                self.data.more.insert(channel, ok["hasMore"].as_bool().unwrap_or(false));
+                let current = self.data.messages.entry(channel).or_default();
+                if older {
+                    list.append(current);
+                    *current = list;
+                } else {
+                    *current = list;
+                }
+                if !older {
+                    self.stick = true;
+                }
+            }
+            Pend::Send => {
+                if let Some(m) = ok.get("message").filter(|m| m.is_object()) {
+                    self.data.push(&json!({ "t": "message", "message": m }), self.selected);
+                }
+            }
+            Pend::Open => {
+                if let Some(channel) = ok.get("channel").cloned() {
+                    let id = int(&channel, "id");
+                    self.data.upsert_channel(channel);
+                    self.dialogs.find = None;
+                    self.dialogs.direct = None;
+                    self.dialogs.new_chat = None;
+                    self.select(id);
+                }
+            }
+            Pend::Find => self.dialogs.find = Some(ok["chats"].as_array().cloned().unwrap_or_default()),
+            Pend::Users | Pend::Quiet | Pend::Fingerprint | Pend::EnterCode => {
+                if let Some(f) = ok.get("fingerprint").and_then(Value::as_str) {
+                    if let Some((_, slot)) = self.dialogs.security.as_mut() {
+                        *slot = f.to_string();
+                    }
+                }
+                if let Some(code) = ok.get("code").and_then(Value::as_str) {
+                    self.dialogs.new_code = Some(code.to_string());
+                }
+                if matches!(pend, Pend::EnterCode) {
+                    self.dialogs.enter_code = None;
+                    self.dialogs.enter_error.clear();
+                }
+            }
+            Pend::Search => {
+                if let Some((_, found)) = self.dialogs.search.as_mut() {
+                    *found = ok["messages"].as_array().cloned().unwrap_or_default();
+                }
+            }
+            Pend::SendCode => {
+                self.forms.busy = false;
+                self.forms.error.clear();
+                self.step = Step::Code;
+            }
+            Pend::Login => {
+                self.forms.busy = false;
+                if ok.get("needName").and_then(Value::as_bool) == Some(true) {
+                    self.step = Step::Name;
+                    self.forms.error = "Это новый аккаунт: придумайте имя пользователя".into();
+                } else if let Some(token) = ok.get("token").and_then(Value::as_str) {
+                    let (url, invite) = self.server();
+                    let session = config::Session { invite, url, token: token.to_string() };
+                    config::save_session(&session);
+                    self.session = Some(session);
+                    self.screen = Screen::Main;
+                    self.forms.error.clear();
+                    self.connect();
+                }
+            }
+        }
+    }
+
+    // ----- вход: запросы идут по HTTP, ответ приходит тем же путём, что и от сокета -----
+
+    pub fn ask_code(&mut self) {
+        let (url, invite) = self.server();
+        let Ok(parsed) = invite::parse(&invite) else {
+            self.forms.error = "Это не похоже на код приглашения Loomagram".into();
+            return;
+        };
+        let email = self.forms.email.trim().to_lowercase();
+        let tag = self.next_tag();
+        self.pend.insert(tag, Pend::SendCode);
+        self.forms.busy = true;
+        self.forms.error.clear();
+        let sink = self.sink.clone();
+        self.rt.spawn(async move {
+            let result = match api::probe(&url, &parsed.public_key).await {
+                Ok(()) => api::send_code(&url, &parsed.access_token, &email).await.map(|_| json!({})),
+                Err(e) => Err(e),
+            };
+            sink.emit(Event::Reply { tag, result });
+        });
+    }
+
+    pub fn do_login(&mut self) {
+        let (url, invite) = self.server();
+        let Ok(parsed) = invite::parse(&invite) else { return };
+        let email = self.forms.email.trim().to_lowercase();
+        let code = self.forms.code.trim().to_string();
+        let name = self.forms.username.trim().to_string();
+        let tag = self.next_tag();
+        self.pend.insert(tag, Pend::Login);
+        self.forms.busy = true;
+        self.forms.error.clear();
+        let sink = self.sink.clone();
+        self.rt.spawn(async move {
+            let result = api::login(&url, &parsed.access_token, &email, &code, Some(&name)).await.map(|r| match r {
+                api::Login::Done { token } => json!({ "token": token }),
+                api::Login::NeedName => json!({ "needName": true }),
+            });
+            sink.emit(Event::Reply { tag, result });
+        });
+    }
+}
+
+pub fn guess_mime(name: &str) -> String {
+    let ext = name.rsplit('.').next().unwrap_or("").to_lowercase();
+    match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "mp3" => "audio/mpeg",
+        "ogg" | "opus" => "audio/ogg",
+        "mp4" => "video/mp4",
+        "webm" => "video/webm",
+        "pdf" => "application/pdf",
+        "txt" => "text/plain",
+        _ => "application/octet-stream",
+    }
+    .to_string()
+}

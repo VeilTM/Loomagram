@@ -11,6 +11,8 @@ mod http;
 mod hub;
 mod identity;
 mod mail;
+mod menu;
+mod tunnel;
 mod model;
 mod util;
 mod voice;
@@ -97,9 +99,21 @@ async fn run() -> Result<(), String> {
     let data = data_dir();
     std::fs::create_dir_all(&data).map_err(|e| format!("Не удалось создать папку данных {}: {e}", data.display()))?;
     let identity = identity::Identity::load(&data)?;
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    // Меню открывается до базы данных: оно может работать от root и не должно создавать в базе чужие файлы.
+    use std::io::IsTerminal;
+    let want_menu = args.first().map(String::as_str) == Some("menu")
+        || (args.is_empty() && cfg!(target_os = "linux") && std::io::stdin().is_terminal() && std::io::stdout().is_terminal());
+    if want_menu {
+        menu::run(&data, &identity.invite, env!("CARGO_PKG_VERSION")).await;
+        return Ok(());
+    }
+    // Двойной щелчок по программе в Windows: если почта ещё не настроена, сначала короткий мастер настройки.
+    if args.is_empty() && std::io::stdin().is_terminal() && !menu::configured(&data) {
+        menu::first_run(&data, &identity.invite).await;
+    }
     let db_dir = data.join("server");
     let database = db::open(&db_dir).map_err(|e| e.message)?;
-    let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("invite") => {
             println!("{}", identity.invite);
@@ -146,6 +160,10 @@ async fn run() -> Result<(), String> {
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     println!("[loomagram] сервер запущен на порту {port}, данные: {}", data.display());
     println!("[loomagram] приглашение: {}", ctx.identity.invite);
+    tunnel::supervise(data.clone());
+    if std::io::stdin().is_terminal() {
+        println!("[loomagram] настройка (почта, Cloudflare, порт): запустите эту программу с аргументом menu");
+    }
     axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
         .with_graceful_shutdown(shutdown_signal())
         .await

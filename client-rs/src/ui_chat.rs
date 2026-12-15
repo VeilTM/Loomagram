@@ -1,0 +1,550 @@
+//! Переписка: шапка, облачка сообщений, поле ввода.
+use crate::{
+    app::{App, Pend},
+    net::Cmd,
+    state::{flag, int, text},
+    theme,
+    ui_side::{avatar, fmt_time},
+};
+use chrono::{Local, TimeZone};
+use eframe::egui::{self, Align, Key, Layout, Modifiers, RichText, Rounding};
+use serde_json::{json, Value};
+
+pub enum Act {
+    Reply(Value),
+    Edit(i64, String),
+    Delete(i64),
+    React(i64, String),
+    Copy(String),
+    Save(Value),
+    Pin(i64),
+    Vote(i64, usize),
+    OpenDm(i64),
+    Older(i64),
+}
+
+const REACTIONS: [&str; 6] = ["👍", "❤", "😂", "😮", "😢", "🔥"];
+
+fn size_text(bytes: i64) -> String {
+    match bytes {
+        b if b < 1024 => format!("{b} Б"),
+        b if b < 1024 * 1024 => format!("{:.0} КБ", b as f64 / 1024.0),
+        b => format!("{:.1} МБ", b as f64 / 1048576.0),
+    }
+}
+
+fn bubble_rounding(own: bool) -> Rounding {
+    // у «хвостика» угол почти прямой: так видно, чьё сообщение
+    if own { Rounding { nw: 16.0, ne: 16.0, sw: 16.0, se: 5.0 } } else { Rounding { nw: 16.0, ne: 16.0, sw: 5.0, se: 16.0 } }
+}
+
+fn content_width(ui: &egui::Ui, m: &Value, kind: &str, own: bool, max: f32) -> f32 {
+    let measure = |text: &str, size: f32, wrap: f32| ui.fonts(|f| f.layout(text.to_string(), egui::FontId::proportional(size), theme::TEXT, wrap).size().x);
+    let mut w: f32 = 96.0; // время и отметки
+    let body = text(m, "text");
+    if !body.is_empty() {
+        w = w.max(measure(body, 15.0, max));
+    }
+    if !own && kind != "dm" {
+        w = w.max(measure(&format!("{}", text(m, "author")), 13.0, max)).max(90.0);
+    }
+    if let Some(file) = m.get("file").filter(|f| f.is_object()) {
+        w = w.max(if is_image(file) { 300.0 } else { 260.0 });
+    }
+    if let Some(reply) = m.get("replyTo").filter(|r| r.is_object()) {
+        w = w.max(measure(&text(reply, "text").chars().take(90).collect::<String>(), 12.5, max) + 16.0).max(150.0);
+    }
+    if let Some(poll) = m.get("poll").filter(|p| p.is_object()) {
+        w = w.max(240.0).max(measure(text(poll, "question"), 15.0, max));
+    }
+    if let Some(preview) = m.get("preview").filter(|p| p.is_object()) {
+        w = w.max(measure(text(preview, "title"), 13.0, max));
+    }
+    if m["forwardedFrom"].is_object() {
+        w = w.max(200.0);
+    }
+    if let Some(list) = m["reactions"].as_array() {
+        w = w.max(list.len() as f32 * 52.0);
+    }
+    w.min(max)
+}
+
+fn day_of(ms: i64) -> String {
+    Local.timestamp_millis_opt(ms).single().map(|d| d.format("%d.%m.%Y").to_string()).unwrap_or_default()
+}
+
+fn is_image(file: &Value) -> bool {
+    matches!(text(file, "mime"), "image/png" | "image/jpeg" | "image/gif" | "image/webp") && int(file, "size") < 25 * 1024 * 1024
+}
+
+/// Текст с рабочими ссылками.
+fn rich_text(ui: &mut egui::Ui, body: &str) {
+    if !body.contains("http://") && !body.contains("https://") {
+        ui.add(egui::Label::new(RichText::new(body).size(15.0)).wrap());
+        return;
+    }
+    for line in body.split('\n') {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            for (i, word) in line.split(' ').enumerate() {
+                if i > 0 {
+                    ui.label(" ");
+                }
+                if word.starts_with("http://") || word.starts_with("https://") {
+                    ui.hyperlink_to(word, word);
+                } else {
+                    ui.label(RichText::new(word).size(15.0));
+                }
+            }
+        });
+    }
+}
+
+impl App {
+    fn can_post(&self, channel: &Value) -> bool {
+        if text(channel, "kind") != "channel" {
+            return true;
+        }
+        let me = self.data.me_id();
+        int(channel, "createdBy") == me || channel["admins"].as_array().map_or(false, |a| a.iter().any(|x| x.as_i64() == Some(me)))
+    }
+
+    fn can_manage(&self, channel: &Value) -> bool {
+        let me = self.data.me_id();
+        text(channel, "kind") != "dm"
+            && (int(channel, "createdBy") == me || flag(&self.data.me, "isOwner") || channel["admins"].as_array().map_or(false, |a| a.iter().any(|x| x.as_i64() == Some(me))))
+    }
+
+    pub fn show_chat_header(&mut self, ui: &mut egui::Ui, id: i64) {
+        let Some(channel) = self.data.channel(id).cloned() else { return };
+        let kind = text(&channel, "kind").to_string();
+        let title = self.data.title(&channel);
+        let typing = self.data.typing_in(id);
+        let sub = if !typing.is_empty() {
+            format!("{} печатает…", typing.join(", "))
+        } else if kind == "dm" {
+            let peer = self.data.peer(&channel);
+            match self.data.users.get(&peer) {
+                _ if peer == self.data.me_id() => "Сообщения для себя".to_string(),
+                Some(u) if flag(u, "online") => "в сети".into(),
+                Some(u) if int(u, "lastSeen") > 0 => format!("был(а) в сети {}", fmt_time(int(u, "lastSeen"))),
+                _ => String::new(),
+            }
+        } else {
+            let n = int(&channel, "count");
+            format!("{} {}", n, if kind == "channel" { "подписчиков" } else { "участников" })
+        };
+        let voice = self.data.voice.get(&id).copied().unwrap_or(0);
+        ui.horizontal(|ui| {
+            ui.add_space(6.0);
+            let (color, peer) = if kind == "dm" {
+                let p = self.data.peer(&channel);
+                (theme::color(self.data.users.get(&p).and_then(|u| u.get("color")).and_then(Value::as_str)), Some(p))
+            } else {
+                (theme::color(None), None)
+            };
+            let image = peer.and_then(|p| self.avatar_file(p));
+            avatar(ui, 42.0, &title, color, image, false);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.label(RichText::new(&title).size(17.0).family(crate::theme::bold()));
+                let mut line = sub.clone();
+                if voice > 0 {
+                    line = format!("{line}   ·   в звонке: {voice}");
+                }
+                ui.label(RichText::new(line).size(12.5).color(theme::MUTED));
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                use crate::ui_kit::{self, Icon, Look};
+                let more = ui_kit::icon_button(ui, Icon::More, 38.0, Look::Ghost);
+                ui_kit::menu(ui, "chat-menu", &more, |ui| {
+                    if kind == "dm" && self.data.peer(&channel) != self.data.me_id() && ui_kit::item(ui, "Код безопасности") {
+                        self.dialogs.security = Some((id, String::new()));
+                        let tag = self.next_tag();
+                        self.pend.insert(tag, Pend::Fingerprint);
+                        if let Some(cmd) = &self.cmd {
+                            let _ = cmd.send(Cmd::Fingerprint { tag, channel_id: id });
+                        }
+                    }
+                    if kind == "dm" && ui_kit::item(ui, "Доверять текущему ключу") {
+                        if let Some(cmd) = &self.cmd {
+                            let _ = cmd.send(Cmd::Trust { channel_id: id });
+                        }
+                    }
+                    if kind != "dm" && ui_kit::item(ui, "Выйти из чата") {
+                        self.quiet("leave_chat", json!({ "channelId": id }));
+                        self.selected = None;
+                    }
+                    if self.can_manage(&channel) && ui_kit::item_colored(ui, "Удалить чат", theme::DANGER) {
+                        self.dialogs.confirm_delete = Some(id);
+                    }
+                });
+                if ui_kit::icon_button(ui, Icon::Search, 38.0, Look::Ghost).on_hover_text("Поиск в этом чате").clicked() {
+                    self.dialogs.search = Some((String::new(), vec![]));
+                    self.dialogs.search_scope = Some(id);
+                }
+            });
+        });
+    }
+
+    pub fn show_feed(&mut self, ui: &mut egui::Ui, id: i64) {
+        let Some(channel) = self.data.channel(id).cloned() else { return };
+        let kind = text(&channel, "kind").to_string();
+        let peer_read = int(&channel, "peerReadId");
+        let list = self.data.messages.remove(&id).unwrap_or_default();
+        let more = self.data.more.get(&id).copied().unwrap_or(false);
+        let mut acts: Vec<Act> = vec![];
+        egui::ScrollArea::vertical().auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
+            ui.add_space(8.0);
+            if more {
+                ui.vertical_centered(|ui| {
+                    if crate::ui_kit::soft(ui, "Показать более ранние").clicked() {
+                        if let Some(first) = list.first() {
+                            acts.push(Act::Older(int(first, "id")));
+                        }
+                    }
+                });
+            }
+            let mut day = String::new();
+            for message in &list {
+                let this_day = day_of(int(message, "createdAt"));
+                if this_day != day {
+                    day = this_day.clone();
+                    ui.add_space(8.0);
+                    ui.vertical_centered(|ui| {
+                        egui::Frame::none().fill(theme::RAISED).rounding(Rounding::same(12.0)).inner_margin(egui::Margin::symmetric(12.0, 3.0)).show(ui, |ui| {
+                            ui.label(RichText::new(&this_day).size(12.0).color(theme::SOFT));
+                        });
+                    });
+                    ui.add_space(4.0);
+                }
+                self.bubble(ui, message, &kind, peer_read, &channel, &mut acts);
+                ui.add_space(2.0);
+            }
+            if list.is_empty() && self.ready {
+                ui.add_space(40.0);
+                ui.vertical_centered(|ui| ui.label(RichText::new("Сообщений пока нет").color(theme::MUTED)));
+            }
+            ui.add_space(8.0);
+        });
+        self.data.messages.entry(id).or_default().splice(0..0, list);
+        for act in acts {
+            self.apply(act, id);
+        }
+    }
+
+    fn bubble(&mut self, ui: &mut egui::Ui, m: &Value, kind: &str, peer_read: i64, channel: &Value, acts: &mut Vec<Act>) {
+        let me = self.data.me_id();
+        let own = int(m, "userId") == me;
+        let max = (ui.available_width() * 0.72).clamp(180.0, 560.0);
+        let layout = if own { Layout::right_to_left(Align::Min) } else { Layout::left_to_right(Align::Min) };
+        ui.with_layout(layout, |ui| {
+            ui.add_space(0.0);
+            let frame = egui::Frame::none().fill(if own { theme::OWN } else { theme::RAISED }).rounding(bubble_rounding(own)).inner_margin(egui::Margin { left: 13.0, right: 13.0, top: 8.0, bottom: 7.0 });
+            let response = frame
+                .show(ui, |ui| {
+                    // ширину облачка считаем по содержимому: разворачивающиеся строки иначе растягивают его на весь экран
+                    let inner = content_width(ui, m, kind, own, max - 26.0);
+                    ui.set_width(inner);
+                    // внутри выравнивания по правому краю egui разворачивает строки: возвращаем обычный порядок
+                    ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                    if !own && kind != "dm" {
+                        let author = int(m, "userId");
+                        let name = self.data.user_name(author);
+                        let color = theme::color(self.data.users.get(&author).and_then(|u| u.get("color")).and_then(Value::as_str));
+                        let lighter = egui::Color32::from_rgb(color.r().max(120), color.g().max(120), color.b().max(120));
+                        if ui.add(egui::Label::new(RichText::new(name).family(crate::theme::bold()).size(13.0).color(lighter)).sense(egui::Sense::click())).clicked() {
+                            acts.push(Act::OpenDm(author));
+                        }
+                    }
+                    if let Some(from) = m.get("forwardedFrom").filter(|f| !f.is_null()) {
+                        let who = from.get("userId").and_then(Value::as_i64).map(|u| self.data.user_name(u)).unwrap_or_else(|| text(from, "name").to_string());
+                        ui.label(RichText::new(format!("↪ Переслано от {who}")).size(12.0).color(theme::MUTED));
+                    }
+                    if let Some(reply) = m.get("replyTo").filter(|r| r.is_object()) {
+                        egui::Frame::none().fill(egui::Color32::from_white_alpha(10)).rounding(Rounding::same(6.0)).inner_margin(egui::Margin::symmetric(8.0, 4.0)).show(ui, |ui| {
+                            ui.label(RichText::new(self.data.user_name(int(reply, "userId"))).size(12.0).family(crate::theme::bold()).color(theme::SOFT));
+                            let quoted: String = text(reply, "text").chars().take(90).collect();
+                            ui.label(RichText::new(if quoted.is_empty() { "Вложение".to_string() } else { quoted }).size(12.5).color(theme::MUTED));
+                        });
+                    }
+                    if let Some(file) = m.get("file").filter(|f| f.is_object()) {
+                        self.file_view(ui, file, acts);
+                    }
+                    if let Some(sticker) = m.get("sticker").and_then(Value::as_str) {
+                        ui.label(RichText::new(format!("Стикер «{sticker}»")).color(theme::SOFT));
+                    }
+                    if let Some(poll) = m.get("poll").filter(|p| p.is_object()) {
+                        ui.label(RichText::new(text(poll, "question")).family(crate::theme::bold()));
+                        for (i, option) in poll["options"].as_array().into_iter().flatten().enumerate() {
+                            let votes = option["userIds"].as_array().map_or(0, Vec::len);
+                            let mine = option["userIds"].as_array().map_or(false, |a| a.iter().any(|x| x.as_i64() == Some(me)));
+                            let label = format!("{} {}   {}", if mine { "●" } else { "○" }, text(option, "text"), votes);
+                            if ui.add(egui::Button::new(label).min_size(egui::vec2(220.0, 0.0))).clicked() {
+                                acts.push(Act::Vote(int(m, "id"), i));
+                            }
+                        }
+                    }
+                    let body = text(m, "text");
+                    if !body.is_empty() {
+                        if flag(m, "broken") {
+                            ui.label(RichText::new(body).color(theme::MUTED).italics());
+                        } else {
+                            rich_text(ui, body);
+                        }
+                    }
+                    if let Some(preview) = m.get("preview").filter(|p| p.is_object()) {
+                        ui.label(RichText::new(text(preview, "title")).family(crate::theme::bold()).size(13.0));
+                        let d = text(preview, "description");
+                        if !d.is_empty() {
+                            ui.label(RichText::new(d).size(12.5).color(theme::MUTED));
+                        }
+                    }
+                    let mut chips: Vec<(String, usize, bool)> = vec![];
+                    for r in m["reactions"].as_array().into_iter().flatten() {
+                        let users = r["userIds"].as_array().cloned().unwrap_or_default();
+                        if !users.is_empty() {
+                            chips.push((text(r, "emoji").to_string(), users.len(), users.iter().any(|u| u.as_i64() == Some(me))));
+                        }
+                    }
+                    if !chips.is_empty() {
+                        ui.horizontal_wrapped(|ui| {
+                            for (emoji, n, mine) in chips {
+                                let b = egui::Button::new(RichText::new(format!("{emoji} {n}")).size(12.5)).fill(if mine { theme::HOVER } else { theme::DEEP });
+                                if ui.add(b).clicked() {
+                                    acts.push(Act::React(int(m, "id"), emoji));
+                                }
+                            }
+                        });
+                    }
+                    ui.horizontal(|ui| {
+                        use crate::ui_kit::{paint, Icon};
+                        ui.spacing_mut().item_spacing.x = 5.0;
+                        let mut meta = fmt_clock(int(m, "createdAt"));
+                        if !m["editedAt"].is_null() {
+                            meta = format!("изм. {meta}");
+                        }
+                        let faint = if own { egui::Color32::from_rgb(0xa3, 0xa3, 0xa9) } else { theme::MUTED };
+                        if flag(m, "sealed") {
+                            let (rect, _) = ui.allocate_exact_size(egui::vec2(11.0, 13.0), egui::Sense::hover());
+                            paint(ui, rect.center(), 12.0, Icon::Lock, faint);
+                        } else if flag(m, "plain") {
+                            ui.label(RichText::new("не зашифровано").size(11.0).color(theme::DANGER));
+                        }
+                        ui.label(RichText::new(meta).size(11.0).color(faint));
+                        if own && kind == "dm" {
+                            let read = peer_read >= int(m, "id");
+                            let color = if read { egui::Color32::from_rgb(0x9d, 0xc7, 0xff) } else { faint };
+                            let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 13.0), egui::Sense::hover());
+                            paint(ui, rect.center() - egui::vec2(3.0, 0.0), 14.0, Icon::Check, color);
+                            if read {
+                                paint(ui, rect.center() + egui::vec2(3.0, 0.0), 14.0, Icon::Check, color);
+                            }
+                        }
+                    });
+                    });
+                })
+                .response;
+            response.context_menu(|ui| {
+                ui.horizontal(|ui| {
+                    for emoji in REACTIONS {
+                        if ui.button(emoji).clicked() {
+                            acts.push(Act::React(int(m, "id"), emoji.to_string()));
+                            ui.close_menu();
+                        }
+                    }
+                });
+                ui.separator();
+                if ui.button("Ответить").clicked() {
+                    acts.push(Act::Reply(m.clone()));
+                    ui.close_menu();
+                }
+                if !text(m, "text").is_empty() && ui.button("Копировать текст").clicked() {
+                    acts.push(Act::Copy(text(m, "text").to_string()));
+                    ui.close_menu();
+                }
+                if own && !text(m, "text").is_empty() && m.get("poll").map_or(true, Value::is_null) && ui.button("Изменить").clicked() {
+                    acts.push(Act::Edit(int(m, "id"), text(m, "text").to_string()));
+                    ui.close_menu();
+                }
+                if kind != "dm" && self.can_manage(channel) && ui.button("Закрепить").clicked() {
+                    acts.push(Act::Pin(int(m, "id")));
+                    ui.close_menu();
+                }
+                if (own || self.can_manage(channel)) && ui.button(RichText::new("Удалить").color(theme::DANGER)).clicked() {
+                    acts.push(Act::Delete(int(m, "id")));
+                    ui.close_menu();
+                }
+            });
+        });
+    }
+
+    fn file_view(&mut self, ui: &mut egui::Ui, file: &Value, acts: &mut Vec<Act>) {
+        if is_image(file) {
+            match self.image(file) {
+                Some(uri) => {
+                    let response = ui.add(egui::Image::new(uri).max_width(300.0).max_height(300.0).rounding(Rounding::same(10.0)).sense(egui::Sense::click()));
+                    if response.clicked() {
+                        acts.push(Act::Save(file.clone()));
+                    }
+                    response.on_hover_text("Нажмите, чтобы сохранить");
+                }
+                None => {
+                    if matches!(self.images.get(text(file, "id")), Some(crate::app::Img::Failed)) {
+                        ui.label(RichText::new("Не удалось загрузить картинку").color(theme::MUTED));
+                    } else {
+                        ui.spinner();
+                    }
+                }
+            }
+            return;
+        }
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.label(RichText::new(text(file, "name")).family(crate::theme::bold()).size(13.5));
+                ui.label(RichText::new(size_text(int(file, "size"))).size(12.0).color(theme::MUTED));
+            });
+            if crate::ui_kit::soft(ui, "Сохранить").clicked() {
+                acts.push(Act::Save(file.clone()));
+            }
+        });
+    }
+
+    fn apply(&mut self, act: Act, channel: i64) {
+        match act {
+            Act::Reply(m) => self.reply_to = Some(m),
+            Act::Edit(id, body) => {
+                self.editing = Some(id);
+                self.reply_to = None;
+                self.drafts.insert(channel, body);
+            }
+            Act::Delete(id) => self.quiet("delete", json!({ "messageId": id })),
+            Act::React(id, emoji) => self.quiet("react", json!({ "messageId": id, "emoji": emoji })),
+            Act::Pin(id) => self.quiet("pin", json!({ "channelId": channel, "messageId": id })),
+            Act::Vote(id, option) => self.quiet("vote", json!({ "messageId": id, "option": option })),
+            Act::OpenDm(user) => self.request("open_dm", json!({ "userId": user }), Pend::Open),
+            Act::Older(before) => self.load_history(channel, Some(before)),
+            Act::Copy(body) => {
+                if let Ok(mut clipboard) = arboard::Clipboard::new() {
+                    let _ = clipboard.set_text(body);
+                }
+            }
+            Act::Save(file) => {
+                let tag = self.next_tag();
+                self.saves.insert(tag, text(&file, "name").to_string());
+                if let Some(cmd) = &self.cmd {
+                    let _ = cmd.send(Cmd::Download { tag, file });
+                }
+            }
+        }
+    }
+
+    pub fn show_composer(&mut self, ui: &mut egui::Ui, id: i64) {
+        let Some(channel) = self.data.channel(id).cloned() else { return };
+        if !self.can_post(&channel) {
+            ui.add_space(10.0);
+            ui.vertical_centered(|ui| ui.label(RichText::new("В этом канале пишет только его автор").color(theme::MUTED)));
+            ui.add_space(10.0);
+            return;
+        }
+        use crate::ui_kit::{self, Icon, Look};
+        ui.add_space(10.0);
+        let mut close_reply = false;
+        let mut close_edit = false;
+        if let Some(reply) = self.reply_to.clone() {
+            let who = self.data.user_name(int(&reply, "userId"));
+            let quoted: String = text(&reply, "text").chars().take(70).collect();
+            bar(ui, &format!("Ответ для {who}"), &quoted, &mut close_reply);
+        }
+        if self.editing.is_some() {
+            bar(ui, "Изменение сообщения", "", &mut close_edit);
+        }
+        if close_reply {
+            self.reply_to = None;
+        }
+        if close_edit {
+            self.editing = None;
+            self.drafts.remove(&id);
+        }
+        let mut draft = self.drafts.remove(&id).unwrap_or_default();
+        let field = egui::Id::new(("composer", id));
+        let focused = ui.memory(|m| m.has_focus(field));
+        let enter = focused && ui.input_mut(|i| !i.modifiers.shift && i.consume_key(Modifiers::NONE, Key::Enter));
+        let mut attach = false;
+        let mut send = false;
+        egui::Frame::none().fill(theme::RAISED).rounding(Rounding::same(26.0)).inner_margin(egui::Margin { left: 8.0, right: 8.0, top: 6.0, bottom: 6.0 }).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                if ui_kit::icon_button(ui, Icon::Plus, 38.0, Look::Ghost).on_hover_text("Прикрепить файл").clicked() {
+                    attach = true;
+                }
+                let can = !draft.trim().is_empty();
+                let width = ui.available_width() - 38.0 - ui.spacing().item_spacing.x;
+                let edit = egui::TextEdit::multiline(&mut draft)
+                    .id(field)
+                    .hint_text(RichText::new("Сообщение").color(theme::MUTED))
+                    .frame(false)
+                    .desired_rows(1)
+                    .desired_width(width)
+                    .margin(egui::vec2(6.0, 9.0))
+                    .font(egui::FontId::proportional(15.5))
+                    .lock_focus(true);
+                let response = ui.add(edit);
+                if response.changed() && self.last_typing.elapsed().as_secs() >= 3 && !draft.is_empty() {
+                    self.last_typing = std::time::Instant::now();
+                    self.quiet("typing", json!({ "channelId": id }));
+                }
+                ui.add_enabled_ui(can, |ui| {
+                    if ui_kit::icon_button(ui, Icon::Send, 38.0, Look::Solid).clicked() {
+                        send = true;
+                    }
+                });
+            });
+        });
+        if enter && !draft.trim().is_empty() {
+            send = true;
+        }
+        if send {
+            let body = draft.trim().to_string();
+            draft.clear();
+            self.send_text(id, body);
+            ui.memory_mut(|m| m.request_focus(field));
+        }
+        if draft.is_empty() {
+            self.drafts.remove(&id);
+        } else {
+            self.drafts.insert(id, draft);
+        }
+        if attach {
+            if let Some(path) = rfd::FileDialog::new().pick_file() {
+                self.send_file(id, path);
+            }
+        }
+        ui.add_space(12.0);
+    }
+}
+
+/// Полоска над полем ввода: на что отвечаем или что правим.
+fn bar(ui: &mut egui::Ui, title: &str, quote: &str, close: &mut bool) {
+    egui::Frame::none().fill(theme::RAISED).rounding(Rounding::same(14.0)).inner_margin(egui::Margin::symmetric(14.0, 7.0)).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.label(RichText::new(title).size(12.5).family(crate::theme::bold()).color(theme::SOFT));
+                if !quote.is_empty() {
+                    ui.label(RichText::new(quote).size(12.5).color(theme::MUTED));
+                }
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if crate::ui_kit::icon_button(ui, crate::ui_kit::Icon::Close, 26.0, crate::ui_kit::Look::Ghost).clicked() {
+                    *close = true;
+                }
+            });
+        });
+    });
+    ui.add_space(6.0);
+}
+
+fn fmt_clock(ms: i64) -> String {
+    Local.timestamp_millis_opt(ms).single().map(|d| d.format("%H:%M").to_string()).unwrap_or_default()
+}
