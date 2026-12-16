@@ -35,6 +35,8 @@ fn load(paths: &[&str]) -> Option<Vec<u8>> {
 }
 
 pub fn apply(ctx: &egui::Context) {
+    // палитра у программы одна, тёмная: без этого при светлой теме системы egui берёт свой светлый стиль
+    ctx.set_theme(egui::Theme::Dark);
     let mut fonts = FontDefinitions::default();
     // Системные шрифты читаются лучше встроенных. В 1.7 были Segoe UI и Bahnschrift, берём их же; на Linux ищем приличные.
     let regular = load(&[
