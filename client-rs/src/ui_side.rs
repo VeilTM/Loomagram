@@ -36,6 +36,35 @@ pub fn avatar(ui: &mut egui::Ui, size: f32, name: &str, color: Color32, image: O
     response
 }
 
+/// Заголовок группы найденного.
+fn section(ui: &mut egui::Ui, label: &str) {
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.add_space(8.0);
+        ui.label(egui::RichText::new(label).family(theme::bold()).size(theme::SECONDARY).color(theme::MUTED));
+    });
+}
+
+/// Строка найденного: человек или открытый чат с кружком, сообщение без него.
+fn found_row(ui: &mut egui::Ui, id: (&str, i64), title: &str, line: &str, face: Option<(Color32, Option<String>)>) -> bool {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 58.0), Sense::hover());
+    let response = ui.interact(rect, egui::Id::new(id), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let hover = ui.ctx().animate_bool_with_time(response.id, response.hovered(), 0.12);
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect.shrink2(egui::vec2(0.0, 1.0)), 12.0, theme::RAISED.gamma_multiply(hover));
+    let mut left = rect.min.x + 12.0;
+    if let Some((color, image)) = face {
+        let at = egui::Rect::from_min_size(rect.min + egui::vec2(8.0, 7.0), egui::Vec2::splat(44.0));
+        let mut child = ui.child_ui(at, egui::Layout::left_to_right(egui::Align::Min), None);
+        avatar(&mut child, 44.0, title, color, image, false);
+        left = rect.min.x + 62.0;
+    }
+    let painter = painter.with_clip_rect(egui::Rect::from_min_max(rect.min, rect.max - egui::vec2(10.0, 0.0)));
+    painter.text(egui::pos2(left, rect.min.y + 9.0), Align2::LEFT_TOP, title, FontId::new(theme::BODY, theme::bold()), theme::TEXT);
+    painter.text(egui::pos2(left, rect.min.y + 33.0), Align2::LEFT_TOP, line, FontId::proportional(13.5), theme::MUTED);
+    response.clicked()
+}
+
 fn last_line(app: &App, channel: &Value) -> String {
     let Some(last) = channel.get("last").filter(|l| l.is_object()) else { return "Нет сообщений".into() };
     let body = match text(last, "text") {
@@ -76,18 +105,31 @@ impl App {
                 if ui_kit::icon_button(ui, Icon::Menu, theme::TAP, Look::Ghost).on_hover_text("Меню").clicked() {
                     self.drawer = true;
                 }
-                ui.vertical(|ui| crate::ui_kit::search_field(ui, &mut self.filter, "Поиск")).inner
+                // справа столько же воздуха, сколько слева от значка меню
+                let width = ui.available_width() - 10.0;
+                ui.vertical(|ui| {
+                    ui.set_width(width);
+                    crate::ui_kit::search_field(ui, &mut self.filter, "Поиск")
+                })
+                .inner
             })
             .inner;
-        if search.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && self.filter.trim().len() >= 2 {
-            let query = self.filter.trim().to_string();
-            self.dialogs.search = Some((query.clone(), vec![]));
-            self.dialogs.search_scope = None;
-            self.request("search", json!({ "query": query }), Pend::Search);
+        if !self.filter.is_empty() {
+            let at = egui::Rect::from_center_size(search.rect.right_center() - egui::vec2(2.0, 0.0), egui::Vec2::splat(24.0));
+            let clear = ui.interact(at, egui::Id::new("search-clear"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            crate::ui_kit::paint(ui, at.center(), 14.0, crate::ui_kit::Icon::Close, if clear.hovered() { theme::TEXT } else { theme::MUTED });
+            if clear.clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.filter.clear();
+            }
         }
         ui.add_space(2.0);
-        self.folder_tabs(ui);
         let needle = self.filter.trim().to_lowercase();
+        if !needle.is_empty() {
+            self.search_results(ui, &needle);
+            return;
+        }
+        self.lookup = Default::default();
+        self.folder_tabs(ui);
         let rows: Vec<Value> = self
             .data
             .channels
@@ -98,7 +140,6 @@ impl App {
                 (Folder::Groups, k) => k == "group",
                 (Folder::Channels, k) => k == "channel",
             })
-            .filter(|c| needle.is_empty() || self.data.title(c).to_lowercase().contains(&needle))
             .cloned()
             .collect();
         let area = ui.available_rect_before_wrap();
@@ -118,6 +159,101 @@ impl App {
             ui.add_space(76.0); // чтобы круглая кнопка не закрывала последний чат
         });
         self.compose_button(ui, area);
+    }
+
+    /// Всё найденное прямо в списке, как в Telegram: свои чаты, люди, открытые группы и сообщения.
+    fn search_results(&mut self, ui: &mut egui::Ui, needle: &str) {
+        let now = ui.input(|i| i.time);
+        if self.lookup.typed.is_empty() {
+            self.request("find_chats", json!({}), Pend::Browse);
+        }
+        if self.lookup.typed != needle {
+            self.lookup.typed = needle.to_string();
+            self.lookup.since = now;
+            self.lookup.messages.clear();
+        }
+        // сервер спрашиваем, когда печатать перестали
+        if needle.chars().count() >= 2 && self.lookup.asked != needle {
+            if now - self.lookup.since >= 0.35 {
+                self.lookup.asked = needle.to_string();
+                let query = self.filter.trim().to_string();
+                self.request("search", json!({ "query": query }), Pend::Lookup(needle.to_string()));
+            } else {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+            }
+        }
+        let has = |s: &str| s.to_lowercase().contains(needle);
+        let name = needle.trim_start_matches('@');
+        let chats: Vec<Value> = self.data.channels.iter().filter(|c| has(&self.data.title(c))).cloned().collect();
+        let talking: Vec<i64> = self.data.channels.iter().filter(|c| text(c, "kind") == "dm").map(|c| self.data.peer(c)).collect();
+        let me = self.data.me_id();
+        let mut people: Vec<Value> = self
+            .data
+            .users
+            .values()
+            .filter(|u| !flag(u, "banned") && int(u, "id") != me && !talking.contains(&int(u, "id")))
+            .filter(|u| !name.is_empty() && (text(u, "username").to_lowercase().contains(name) || text(u, "displayName").to_lowercase().contains(name)))
+            .cloned()
+            .collect();
+        people.sort_by_key(|u| text(u, "username").to_lowercase());
+        let open: Vec<Value> = self.lookup.open_chats.iter().filter(|c| !flag(c, "joined") && has(text(c, "name"))).cloned().collect();
+        let messages = self.lookup.messages.clone();
+        let waiting = needle.chars().count() >= 2 && self.lookup.asked != needle;
+        let mut done = false;
+        egui::ScrollArea::vertical().id_salt("search-results").auto_shrink([false, false]).show(ui, |ui| {
+            if !chats.is_empty() {
+                section(ui, "Чаты");
+                for channel in &chats {
+                    let before = self.selected;
+                    self.chat_row(ui, channel);
+                    done |= self.selected != before;
+                }
+            }
+            if !people.is_empty() {
+                section(ui, "Люди");
+                for user in people.iter().take(30) {
+                    let username = text(user, "username");
+                    let title = if text(user, "displayName").is_empty() { username } else { text(user, "displayName") };
+                    let color = theme::color(user.get("color").and_then(Value::as_str));
+                    let image = self.avatar_file(int(user, "id"));
+                    if found_row(ui, ("person", int(user, "id")), title, &format!("@{username}"), Some((color, image))) {
+                        self.request("open_dm", json!({ "userId": int(user, "id") }), Pend::Open);
+                        done = true;
+                    }
+                }
+            }
+            if !open.is_empty() {
+                section(ui, "Открытые группы и каналы");
+                for chat in &open {
+                    let kind = if text(chat, "kind") == "channel" { "канал" } else { "группа" };
+                    let line = format!("{kind}, {} чел. Нажмите, чтобы вступить", int(chat, "count"));
+                    if found_row(ui, ("open", int(chat, "id")), text(chat, "name"), &line, Some((theme::color(None), None))) {
+                        self.request("join_chat", json!({ "channelId": int(chat, "id") }), Pend::Open);
+                        done = true;
+                    }
+                }
+            }
+            if !messages.is_empty() {
+                section(ui, "Сообщения");
+                for message in &messages {
+                    let channel = int(message, "channelId");
+                    let title = self.data.channel(channel).map(|c| self.data.title(c)).unwrap_or_default();
+                    let snippet: String = text(message, "text").chars().take(80).collect();
+                    let line = format!("{}: {}", self.data.user_name(int(message, "userId")), snippet.replace('\n', " "));
+                    if found_row(ui, ("message", int(message, "id")), &title, &line, None) {
+                        self.select(channel);
+                        done = true;
+                    }
+                }
+            }
+            if chats.is_empty() && people.is_empty() && open.is_empty() && messages.is_empty() {
+                ui.add_space(20.0);
+                ui.vertical_centered(|ui| ui.label(egui::RichText::new(if waiting { "Ищем…" } else { "Ничего не найдено" }).color(theme::MUTED)));
+            }
+        });
+        if done {
+            self.filter.clear();
+        }
     }
 
     /// Папки вкладками с подчёркиванием и числом чатов с непрочитанным, как в Telegram.
