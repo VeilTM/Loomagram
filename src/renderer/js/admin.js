@@ -166,7 +166,14 @@
           if (!user.banned && !(await VG.confirmDialog(`Заблокировать ${user.displayName}?`,
             'Вход с этого аккаунта и его адреса будет закрыт, сообщения останутся.', 'Заблокировать'))) return;
           run(user.banned ? 'unban' : 'ban', { userId: user.id });
-        }));
+        }),
+      store.me.isOwner && !user.isOwner && !self
+        ? button('Удалить', 'btn-danger', async () => {
+          if (!(await VG.confirmDialog(`Удалить ${user.displayName} насовсем?`,
+            'Пропадут аккаунт, его боты, сообщения и личные чаты. Вернуть это нельзя.', 'Удалить'))) return;
+          run('delete_user', { userId: user.id });
+        })
+        : null);
   }
 
   function paint() {

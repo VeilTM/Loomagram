@@ -58,3 +58,12 @@
 .ios-card ol { margin: 8px 0 0; padding: 16px 16px 16px 36px; border-radius: 16px; background: var(--side, #161617); text-align: left; line-height: 1.6; }
 .ios-share { display: inline-block; width: 14px; height: 18px; vertical-align: -3px; border: 2px solid currentColor; border-top: 0; border-radius: 0 0 3px 3px; position: relative; margin: 0 2px; }
 .ios-share::before { content: ''; position: absolute; left: 4px; top: -8px; width: 2px; height: 12px; background: currentColor; }
+
+/* iPhone, открытый с экрана «Домой»: при прозрачной строке состояния Safari считает 100% и 100dvh
+   высотой без неё, и снизу остаётся пустая полоса. 100vh там равен всему экрану. */
+@supports (-webkit-touch-callout: none) {
+  @media (display-mode: standalone) {
+    html, body { height: 100vh; }
+    .screen { bottom: auto; height: 100vh; }
+  }
+}

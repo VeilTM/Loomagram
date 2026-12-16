@@ -331,6 +331,10 @@ impl App {
                     if may && !banned && ui.button(RichText::new("Заблокировать").color(theme::DANGER)).clicked() {
                         self.staff.confirm = Some((format!("Заблокировать {name}?"), "ban", json!({ "userId": id })));
                     }
+                    if owner && !flag(u, "isOwner") && ui.button(RichText::new("Удалить").color(theme::DANGER)).clicked() {
+                        let ask = format!("Удалить {name} насовсем? Пропадут аккаунт, его боты, сообщения и личные чаты. Вернуть это нельзя.");
+                        self.staff.confirm = Some((ask, "delete_user", json!({ "userId": id })));
+                    }
                     if owner {
                         let admin = flag(u, "isAdmin");
                         if ui.button(if admin { "Снять админа" } else { "Сделать админом" }).clicked() {

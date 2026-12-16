@@ -107,6 +107,12 @@ impl Hub {
         }
     }
 
+    pub fn close_all(&self, code: u16, reason: &'static str) {
+        for conn in self.users.lock().unwrap().values().flatten() {
+            conn.close(code, reason);
+        }
+    }
+
     pub fn send_user(&self, user_id: i64, payload: &Value) {
         self.send_user_except(user_id, payload, None);
     }

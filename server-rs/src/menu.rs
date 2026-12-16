@@ -1,5 +1,7 @@
 //! Меню настройки в терминале: `loomagram-server menu` (на Linux также просто `sudo loomagram-server`).
 //! Всё, что нужно владельцу сервера, выбирается цифрой: приглашение, почта, порт, копия данных, служба.
+use crate::db::Db;
+use crate::p;
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -222,6 +224,166 @@ fn show_logs() {
     let _ = service_tool("journalctl", &["-u"], &["-n", "40", "--no-pager"]).status();
 }
 
+/// Сколько людей сейчас в сети, знает только работающий сервер: он записывает это число в базу.
+pub fn save_online(db: &Db, online: usize) {
+    let value = format!("{online}:{}", crate::util::now_ms());
+    let _ = db.run("INSERT OR REPLACE INTO settings (name, value) VALUES ('online', ?)", p![value]);
+}
+
+fn online_now(db: &Db) -> Option<i64> {
+    let row = db.get("SELECT value FROM settings WHERE name = 'online'", p![]).ok()??;
+    let (count, saved) = row.str("value").split_once(':')?;
+    // запись старше минуты: сервер остановлен
+    (crate::util::now_ms() - saved.parse::<i64>().ok()? < 60_000).then(|| count.parse().ok())?
+}
+
+/// `loomagram-server stats`
+pub fn print_stats(db: &Db) -> Result<(), String> {
+    let day = crate::util::now_ms() - 24 * 60 * 60 * 1000;
+    let count = |sql: &str| db.get(sql, p![]).map(|r| r.map_or(0, |r| r.int("n"))).map_err(|e| e.message);
+    let since = |sql: &str| db.get(sql, p![day]).map(|r| r.map_or(0, |r| r.int("n"))).map_err(|e| e.message);
+    println!("\n--- Статистика ---");
+    println!("Пользователи:        {}", count("SELECT COUNT(*) AS n FROM users WHERE bot_owner IS NULL")?);
+    println!("  новых за сутки:    {}", since("SELECT COUNT(*) AS n FROM users WHERE bot_owner IS NULL AND created_at > ?")?);
+    match online_now(db) {
+        Some(n) => println!("  сейчас в сети:     {n}"),
+        None => println!("  сейчас в сети:     неизвестно (сервер не запущен)"),
+    }
+    println!("  заблокировано:     {}", count("SELECT COUNT(*) AS n FROM users WHERE banned = 1 AND bot_owner IS NULL")?);
+    println!("Боты:                {}", count("SELECT COUNT(*) AS n FROM users WHERE bot_owner > 0")?);
+    println!("Группы и каналы:     {}", count("SELECT COUNT(*) AS n FROM channels WHERE type IS NOT NULL")?);
+    println!("Сообщения:           {}", count("SELECT COUNT(*) AS n FROM messages")?);
+    println!("  за сутки:          {}", since("SELECT COUNT(*) AS n FROM messages WHERE created_at > ?")?);
+    let bytes = count("SELECT COALESCE(SUM(size), 0) AS n FROM files")?;
+    println!("Файлы:               {:.1} МБ", bytes as f64 / 1_048_576.0);
+    println!("Открытые жалобы:     {}", count("SELECT COUNT(*) AS n FROM reports WHERE status = 'open'")?);
+    println!("Открытые обращения:  {}", count("SELECT COUNT(*) AS n FROM support_tickets WHERE status = 'open'")?);
+    Ok(())
+}
+
+/// `loomagram-server users`
+pub fn print_users(db: &Db) -> Result<(), String> {
+    let rows = db
+        .all("SELECT username, display_name, is_owner, is_admin, banned FROM users WHERE bot_owner IS NULL ORDER BY id", p![])
+        .map_err(|e| e.message)?;
+    println!("\n--- Люди ({}) ---", rows.len());
+    for row in &rows {
+        let role = if row.flag("is_owner") {
+            "  [владелец]"
+        } else if row.flag("banned") {
+            "  [заблокирован]"
+        } else if row.flag("is_admin") {
+            "  [администратор]"
+        } else {
+            ""
+        };
+        println!("  @{}  {}{role}", row.str("username"), row.str("display_name"));
+    }
+    Ok(())
+}
+
+/// `loomagram-server admin <юзернейм> on|off`
+pub fn set_admin(db: &Db, username: &str, value: bool) -> Result<(), String> {
+    let name = username.trim().trim_start_matches('@').to_lowercase();
+    let user = db
+        .get("SELECT * FROM users WHERE username_lower = ? AND bot_owner IS NULL", p![&name])
+        .map_err(|e| e.message)?
+        .ok_or_else(|| format!("Пользователя @{name} нет."))?;
+    if user.flag("is_owner") {
+        return Err("Это владелец сервера, у него и так все права.".into());
+    }
+    if value && user.flag("banned") {
+        return Err("Этот аккаунт заблокирован.".into());
+    }
+    db.run("UPDATE users SET is_admin = ? WHERE id = ?", p![value, user.int("id")]).map_err(|e| e.message)?;
+    let what = if value { "теперь администратор" } else { "больше не администратор" };
+    println!("@{} {what}. Чтобы увидеть изменения, ему нужно закрыть и открыть Loomagram.", user.str("username"));
+    Ok(())
+}
+
+fn find(db: &Db, username: &str) -> Result<crate::db::Row, String> {
+    let name = username.trim().trim_start_matches('@').to_lowercase();
+    db.get("SELECT * FROM users WHERE username_lower = ?", p![&name])
+        .map_err(|e| e.message)?
+        .ok_or_else(|| format!("Пользователя @{name} нет."))
+}
+
+/// `loomagram-server owner <юзернейм>`: все права переходят к другому аккаунту.
+pub fn set_owner(db: &Db, username: &str) -> Result<(), String> {
+    let user = find(db, username)?;
+    if !user.is_null("bot_owner") || user.flag("banned") {
+        return Err("Владельцем может быть только обычный незаблокированный аккаунт.".into());
+    }
+    db.tx(|| {
+        db.run("UPDATE users SET is_owner = 0 WHERE is_owner = 1", p![])?;
+        db.run("UPDATE users SET is_owner = 1, is_admin = 0 WHERE id = ?", p![user.int("id")])?;
+        Ok(())
+    })
+    .map_err(|e| e.message)?;
+    println!("@{} теперь владелец сервера.", user.str("username"));
+    Ok(())
+}
+
+/// `loomagram-server delete <юзернейм> yes`
+pub fn delete_user(db: &Db, files_dir: &Path, username: &str) -> Result<(), String> {
+    let user = find(db, username)?;
+    crate::handlers::moderation::erase_user(db, files_dir, user.int("id")).map_err(|e| e.message)?;
+    println!("Аккаунт @{} удалён.", user.str("username"));
+    Ok(())
+}
+
+/// Запуск своей же программы с командой: в пакете она работает от служебного пользователя, и root не трогает базу.
+fn subcommand(args: &[&str]) -> bool {
+    let done = matches!(Command::new(backup_command()).args(args).status(), Ok(s) if s.success());
+    if !done {
+        println!("Не получилось. Если сервер ставился пакетом, запустите меню через sudo.");
+    }
+    done
+}
+
+fn manage_delete() {
+    subcommand(&["users"]);
+    let name = ask("\nКого удалить НАСОВСЕМ (юзернейм, Enter — назад): ");
+    if name.is_empty() {
+        return;
+    }
+    println!("Пропадут аккаунт, его боты, сообщения и личные чаты. Вернуть это нельзя.");
+    if ask("Чтобы подтвердить, введите юзернейм ещё раз: ") != name {
+        println!("Не совпало. Ничего не удалено.");
+    } else if subcommand(&["delete", &name, "yes"]) {
+        restart_service(); // чтобы у всех обновился список людей
+    }
+    pause();
+}
+
+fn manage_owner() {
+    subcommand(&["users"]);
+    let name = ask("\nКому передать права владельца (юзернейм, Enter — назад): ");
+    if name.is_empty() {
+        return;
+    }
+    if ask("Прежний владелец потеряет все права. Продолжить? (д/н): ").to_lowercase() == "д" && subcommand(&["owner", &name]) {
+        restart_service();
+    }
+    pause();
+}
+
+fn manage_admins() {
+    subcommand(&["users"]);
+    let name = ask("\nЮзернейм, кому выдать или снять права (Enter — назад): ");
+    if name.is_empty() {
+        return;
+    }
+    println!("  1. Сделать администратором");
+    println!("  2. Снять права");
+    match ask("Выбор: ").as_str() {
+        "1" => { subcommand(&["admin", &name, "on"]); }
+        "2" => { subcommand(&["admin", &name, "off"]); }
+        _ => return,
+    }
+    pause();
+}
+
 pub async fn run(data: &Path, invite: &str, version: &str) {
     loop {
         println!("\n=== Loomagram Server {version} ===");
@@ -238,6 +400,10 @@ pub async fn run(data: &Path, invite: &str, version: &str) {
         println!("  5. Перезапустить сервер");
         println!("  6. Показать журнал (последние строки)");
         println!("  7. Запустить сервер в этом окне");
+        println!("  8. Статистика");
+        println!("  9. Администраторы (выдать или снять права)");
+        println!("  10. Удалить аккаунт насовсем");
+        println!("  11. Передать права владельца");
         println!("  0. Выйти");
         match ask("\nВыберите пункт: ").as_str() {
             "1" => {
@@ -254,6 +420,10 @@ pub async fn run(data: &Path, invite: &str, version: &str) {
                 let _ = Command::new(backup_command()).arg("serve").status();
                 return;
             }
+            "8" => { subcommand(&["stats"]); pause(); }
+            "9" => manage_admins(),
+            "10" => manage_delete(),
+            "11" => manage_owner(),
             "0" | "q" => return,
             _ => println!("Нет такого пункта."),
         }

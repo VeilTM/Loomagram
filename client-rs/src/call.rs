@@ -1071,13 +1071,15 @@ impl Camera {
 #[cfg(target_os = "android")]
 pub(crate) struct Camera {
     silent_since: Instant,
+    /// Первые кадры тёмные: камера ещё не подобрала яркость.
+    warmup: u8,
 }
 
 #[cfg(target_os = "android")]
 impl Camera {
     pub(crate) fn open() -> Result<Camera, String> {
         crate::platform::android::start_camera();
-        Ok(Camera { silent_since: Instant::now() })
+        Ok(Camera { silent_since: Instant::now(), warmup: 8 })
     }
 
     pub(crate) fn frame(&mut self) -> Result<Option<Frame>, String> {
@@ -1094,7 +1096,12 @@ impl Camera {
             return Ok(None);
         }
         let mut rgba = vec![];
-        i420_to_rgba(&i420, w, h, false, true, &mut rgba);
+        if self.warmup > 0 {
+            self.warmup -= 1;
+            return Ok(None);
+        }
+        // камера Android отдаёт YUV полного диапазона (JFIF): иначе лицо краснеет, а тени уходят в чёрное
+        i420_to_rgba(&i420, w, h, true, true, &mut rgba);
         Ok(Some(rotate(rgba, w, h, rotation)))
     }
 }

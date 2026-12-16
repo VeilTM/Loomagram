@@ -10,8 +10,8 @@ android {
         applicationId "app.vibegram.mobile"
         minSdk 26
         targetSdk 35
-        versionCode 11104
-        versionName "1.11.4"
+        versionCode 11105
+        versionName "1.11.5"
         if (project.hasProperty("abis")) ndk { abiFilters(*project.property("abis").split(",")) }
         if (project.hasProperty("abis")) ndk { abiFilters(*project.property("abis").split(",")) }
     }

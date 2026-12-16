@@ -102,7 +102,7 @@ impl Ctx {
             } else {
                 self.site_index.get_or_init(|| std::fs::read(site.join("index.html")).unwrap_or_default())
             };
-            return Some(send(method, StatusCode::OK, html.clone(), "text/html; charset=utf-8", "no-cache"));
+            return Some(send(method, StatusCode::OK, html.clone(), "text/html; charset=utf-8", "private, no-cache"));
         }
         if pathname == "/web.json" {
             // код доступа и так есть в каждой раздаваемой программе: веб-версии он нужен для входа
@@ -116,7 +116,7 @@ impl Ctx {
         if let Some(rest) = pathname.strip_prefix("/rust/") {
             let file = inside(&self.assets.join("webapp"), if rest.is_empty() { "index.html" } else { rest })?;
             let bytes = std::fs::read(&file).ok()?;
-            return Some(send(method, StatusCode::OK, bytes, content_type(&file), "no-cache"));
+            return Some(send(method, StatusCode::OK, bytes, content_type(&file), "private, no-cache"));
         }
         let pathname = if pathname == "/manifest.webmanifest" { "/phone/manifest.webmanifest" } else { pathname };
         let file = if let Some(rest) = pathname.strip_prefix("/site/") {
@@ -129,6 +129,6 @@ impl Ctx {
             None
         }?;
         let bytes = std::fs::read(&file).ok()?;
-        Some(send(method, StatusCode::OK, bytes, content_type(&file), "no-cache"))
+        Some(send(method, StatusCode::OK, bytes, content_type(&file), "private, no-cache"))
     }
 }

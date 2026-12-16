@@ -296,11 +296,14 @@ impl App {
     fn bubble(&mut self, ui: &mut egui::Ui, m: &Value, kind: &str, peer_read: i64, channel: &Value, acts: &mut Vec<Act>) {
         let me = self.data.me_id();
         let own = int(m, "userId") == me;
+        // кружок рисуется без облачка; `paper` — тёмный текст на светлом облачке своего сообщения
+        let bare = text(m, "media") == "circle" && m.get("file").map_or(false, |f| f.is_object());
+        let paper = own && !bare;
         let max = (ui.available_width() * 0.72).clamp(180.0, 560.0);
         let layout = if own { Layout::right_to_left(Align::Min) } else { Layout::left_to_right(Align::Min) };
         ui.with_layout(layout, |ui| {
             ui.add_space(0.0);
-            let frame = egui::Frame::none().fill(if own { theme::OWN } else { theme::RAISED }).rounding(bubble_rounding(own)).inner_margin(egui::Margin { left: 13.0, right: 13.0, top: 8.0, bottom: 7.0 });
+            let frame = egui::Frame::none().fill(if bare { egui::Color32::TRANSPARENT } else if own { theme::OWN } else { theme::RAISED }).rounding(bubble_rounding(own)).inner_margin(egui::Margin { left: 13.0, right: 13.0, top: 8.0, bottom: 7.0 });
             let backdrop = with_backdrop(ui, egui::Id::new(("bubble", int(m, "id"))), |ui| frame
                 .show(ui, |ui| {
                     // ширину облачка считаем по содержимому: разворачивающиеся строки иначе растягивают его на весь экран
@@ -314,13 +317,13 @@ impl App {
                             line
                         };
                     }
-                    let faint = if own { theme::PAPER_MUTED } else { theme::MUTED };
-                    let soft = if own { theme::ACCENT_INK } else { theme::SOFT };
+                    let faint = if paper { theme::PAPER_MUTED } else { theme::MUTED };
+                    let soft = if paper { theme::ACCENT_INK } else { theme::SOFT };
                     ui.set_width(inner);
                     // внутри выравнивания по правому краю egui разворачивает строки: возвращаем обычный порядок
                     ui.with_layout(Layout::top_down(Align::Min), |ui| {
                     ui.spacing_mut().item_spacing.y = 4.0;
-                    if own {
+                    if paper {
                         theme::paper(ui);
                     }
                     if !own && kind != "dm" {
@@ -410,7 +413,7 @@ impl App {
                         ui.spacing_mut().item_spacing.x = 5.0;
                         if own && kind == "dm" {
                             let read = peer_read >= int(m, "id");
-                            let color = if read { theme::ACCENT_INK } else { faint };
+                            let color = if !read { faint } else if paper { theme::ACCENT_INK } else { theme::TEXT };
                             let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 13.0), egui::Sense::hover());
                             paint(ui, rect.center() - egui::vec2(3.0, 0.0), 14.0, Icon::Check, color);
                             if read {

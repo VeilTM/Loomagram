@@ -122,6 +122,25 @@ async fn run() -> Result<(), String> {
             let target = args.get(1).ok_or("Использование: loomagram-server backup <папка>")?;
             return backup(&database, &db_dir, std::path::Path::new(target));
         }
+        Some("stats") => return menu::print_stats(&database),
+        Some("users") => return menu::print_users(&database),
+        Some("admin") => {
+            let usage = "Использование: loomagram-server admin <юзернейм> on|off";
+            let value = match args.get(2).map(String::as_str) {
+                Some("on") => true,
+                Some("off") => false,
+                _ => return Err(usage.into()),
+            };
+            return menu::set_admin(&database, args.get(1).ok_or(usage)?, value);
+        }
+        Some("owner") => return menu::set_owner(&database, args.get(1).ok_or("Использование: loomagram-server owner <юзернейм>")?),
+        Some("delete") => {
+            let usage = "Использование: loomagram-server delete <юзернейм> yes (вернуть аккаунт будет нельзя)";
+            if args.get(2).map(String::as_str) != Some("yes") {
+                return Err(usage.into());
+            }
+            return menu::delete_user(&database, &db_dir.join("files"), args.get(1).ok_or(usage)?);
+        }
         Some("--version") | Some("version") => {
             println!("loomagram-server {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
@@ -140,8 +159,13 @@ async fn run() -> Result<(), String> {
     let ticker = ctx.clone();
     tokio::spawn(async move {
         let mut every = tokio::time::interval(std::time::Duration::from_secs(1));
+        let mut seconds = 0u32;
         loop {
             every.tick().await;
+            if seconds % 10 == 0 {
+                menu::save_online(&ticker.db, ticker.hub.online_users());
+            }
+            seconds = seconds.wrapping_add(1);
             if let Err(e) = ticker.tick() {
                 eprintln!("[loomagram] tick {}", e.message);
             }
