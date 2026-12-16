@@ -2,7 +2,7 @@
 use crate::{
     app::{App, Screen, Step},
     invite, theme,
-    ui_kit::{self, caption, error_box, field, primary, text_link},
+    ui_kit::{caption, error_box, field, primary, text_link},
 };
 use eframe::egui::{self, Align, Key, Layout, RichText, Rounding};
 

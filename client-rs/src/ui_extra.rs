@@ -1,0 +1,469 @@
+//! Функции чата и аккаунта, перенесённые из веб-версии: приглашения, участники, боты,
+//! отложенные и исчезающие сообщения, пересылка, блокировка, быстрый переход по Ctrl+K.
+use crate::{
+    app::{App, Pend},
+    state::{flag, int, text},
+    theme,
+    ui_dialogs::modal,
+    ui_kit::{self, Icon, Look},
+    ui_side::avatar,
+};
+use chrono::{Duration, Local, NaiveDateTime, TimeZone};
+use eframe::egui::{self, Key, RichText};
+use serde_json::{json, Value};
+
+/// Сроки исчезающих сообщений: те же, что принимает сервер.
+pub const TTL: [(i64, &str); 6] = [(0, "Не удалять"), (5, "5 секунд"), (60, "1 минута"), (3600, "1 час"), (86400, "1 день"), (604800, "1 неделя")];
+
+pub enum Extra {
+    Members(i64),
+    Invite { channel: i64, code: String },
+    Bots { list: Vec<Value>, name: String, handle: String },
+    BotKey { handle: String, token: String },
+    AddBot(i64),
+    Ttl(i64),
+    Schedule { channel: i64, when: String },
+    Scheduled { channel: i64, items: Vec<Value> },
+    Forward(i64),
+    Switcher(String),
+    ClearDm(i64),
+    Block(i64),
+    Look,
+    /// Громкость участников звонка.
+    Volumes,
+}
+
+pub fn ttl_label(ttl: i64) -> &'static str {
+    TTL.iter().find(|(v, _)| *v == ttl).map_or("", |(_, l)| l)
+}
+
+pub fn fmt_full(ms: i64) -> String {
+    Local.timestamp_millis_opt(ms).single().map(|d| d.format("%d.%m.%Y в %H:%M").to_string()).unwrap_or_default()
+}
+
+/// «дд.мм.гггг чч:мм» по местному времени -> миллисекунды.
+fn parse_when(input: &str) -> Option<i64> {
+    let naive = NaiveDateTime::parse_from_str(input.trim(), "%d.%m.%Y %H:%M").ok()?;
+    Local.from_local_datetime(&naive).earliest().map(|d| d.timestamp_millis())
+}
+
+/// Строка списка с аватаркой; возвращает нажатие по ней.
+fn person(ui: &mut egui::Ui, name: &str, note: &str, color: egui::Color32) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 48.0), egui::Sense::click());
+    if response.hovered() {
+        ui.painter().rect_filled(rect, 10.0, theme::HOVER);
+    }
+    let square = egui::Rect::from_min_size(rect.min + egui::vec2(6.0, 4.0), egui::vec2(40.0, 40.0));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(square));
+    avatar(&mut child, 40.0, name, color, None, false);
+    let painter = ui.painter().with_clip_rect(rect);
+    let y = if note.is_empty() { 15.0 } else { 6.0 };
+    painter.text(rect.min + egui::vec2(56.0, y), egui::Align2::LEFT_TOP, name, egui::FontId::new(14.5, theme::bold()), theme::TEXT);
+    if !note.is_empty() {
+        painter.text(rect.min + egui::vec2(56.0, 26.0), egui::Align2::LEFT_TOP, note, egui::FontId::proportional(12.5), theme::MUTED);
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+impl App {
+    /// Добавляет к отправляемому срок жизни и время отправки, выбранные для чата.
+    pub fn send_options(&mut self, channel: i64, data: &mut Value) {
+        if let Some(ttl) = self.ttl.get(&channel) {
+            data["ttl"] = json!(ttl);
+        }
+        if let Some((target, at)) = self.send_at {
+            if target == channel {
+                data["sendAt"] = json!(at);
+                self.send_at = None;
+            }
+        }
+    }
+
+    pub fn open_bots(&mut self) {
+        self.dialogs.extra = Some(Extra::Bots { list: vec![], name: String::new(), handle: String::new() });
+        self.request("my_bots", json!({}), Pend::Bots);
+    }
+
+    pub fn open_invite(&mut self, channel: i64, reset: bool) {
+        self.request("chat_invite", json!({ "channelId": channel, "reset": reset }), Pend::Invite(channel));
+    }
+
+    pub fn open_scheduled(&mut self, channel: i64) {
+        self.dialogs.extra = Some(Extra::Scheduled { channel, items: vec![] });
+        self.request("scheduled", json!({ "channelId": channel }), Pend::Scheduled);
+    }
+
+    /// Пункты меню шапки чата, перенесённые из веб-версии.
+    pub fn chat_extra_menu(&mut self, ui: &mut egui::Ui, channel: &Value) {
+        let id = int(channel, "id");
+        let kind = text(channel, "kind");
+        let me = self.data.me_id();
+        let owner = int(channel, "createdBy") == me || flag(&self.data.me, "isOwner");
+        let manage = owner || channel["admins"].as_array().map_or(false, |a| a.iter().any(|x| x.as_i64() == Some(me)));
+        if kind != "dm" {
+            if ui_kit::row(ui, Icon::Users, "Участники", theme::TEXT) {
+                self.dialogs.extra = Some(Extra::Members(id));
+            }
+            if manage {
+                if ui_kit::row(ui, Icon::UserPlus, "Приглашение", theme::TEXT) {
+                    self.open_invite(id, false);
+                }
+                if ui_kit::row(ui, Icon::Smile, "Добавить бота", theme::TEXT) {
+                    self.dialogs.extra = Some(Extra::AddBot(id));
+                }
+            }
+            if owner {
+                let private = flag(channel, "private");
+                if ui_kit::row(ui, Icon::Lock, if private { "Сделать открытым" } else { "Сделать закрытым" }, theme::TEXT) {
+                    self.quiet("set_private", json!({ "channelId": id, "value": !private }));
+                    self.toast(if private { "Чат снова виден в поиске" } else { "Чат скрыт из поиска: войти можно по приглашению" });
+                }
+            }
+        } else {
+            let peer = self.data.peer(channel);
+            if peer != me {
+                let blocked = self.data.blocked.contains(&peer);
+                if ui_kit::row(ui, Icon::Flag, if blocked { "Разблокировать" } else { "Заблокировать" }, theme::TEXT) {
+                    if blocked {
+                        self.quiet("set_block", json!({ "userId": peer, "value": false }));
+                    } else {
+                        self.dialogs.extra = Some(Extra::Block(peer));
+                    }
+                }
+                if ui_kit::row(ui, Icon::Trash, "Удалить чат у себя", theme::DANGER) {
+                    self.dialogs.extra = Some(Extra::ClearDm(id));
+                }
+            }
+        }
+    }
+
+    pub fn shortcuts(&mut self, ctx: &egui::Context) {
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::K)) {
+            self.dialogs.extra = Some(Extra::Switcher(String::new()));
+        }
+    }
+
+    pub fn show_extra(&mut self, ctx: &egui::Context) {
+        let Some(mut state) = self.dialogs.extra.take() else { return };
+        let mut open = true;
+        // действие, выбранное в окне, выполняется после отрисовки; оно может открыть другое окно
+        let mut then: Option<Box<dyn FnOnce(&mut App)>> = None;
+        match &mut state {
+            Extra::Members(id) => {
+                let id = *id;
+                let Some(channel) = self.data.channel(id).cloned() else { return };
+                let me = self.data.me_id();
+                let creator = int(&channel, "createdBy");
+                let can_assign = creator == me || flag(&self.data.me, "isOwner");
+                modal(ctx, "Участники", &mut open, |ui| {
+                    egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
+                        for user in channel["members"].as_array().into_iter().flatten().filter_map(Value::as_i64) {
+                            let admin = channel["admins"].as_array().map_or(false, |a| a.iter().any(|x| x.as_i64() == Some(user)));
+                            let role = if user == creator { "создатель" } else if admin { "администратор" } else { "" };
+                            let color = theme::color(self.data.users.get(&user).and_then(|u| u.get("color")).and_then(Value::as_str));
+                            let response = person(ui, &self.data.user_name(user), role, color);
+                            if response.clicked() && user != me {
+                                then = Some(Box::new(move |app| app.request("open_dm", json!({ "userId": user }), Pend::Open)));
+                            }
+                            if can_assign && user != creator {
+                                response.context_menu(|ui| {
+                                    let label = if admin { "Снять администратора" } else { "Сделать администратором" };
+                                    if ui_kit::row(ui, Icon::Shield, label, theme::TEXT) {
+                                        then = Some(Box::new(move |app| app.quiet("set_chat_admin", json!({ "channelId": id, "userId": user, "value": !admin }))));
+                                        ui.close_menu();
+                                    }
+                                });
+                            }
+                        }
+                    });
+                    if can_assign {
+                        ui_kit::caption(ui, "Правая кнопка или долгое нажатие по участнику — назначить администратором");
+                    }
+                });
+            }
+            Extra::Invite { channel, code } => {
+                let id = *channel;
+                let full = format!("vg+{code}");
+                modal(ctx, "Приглашение", &mut open, |ui| {
+                    ui.label(RichText::new("Отправьте этот код человеку: он вставит его в «Найти группы и каналы».").color(theme::SOFT));
+                    ui.label(RichText::new(&full).monospace().size(17.0));
+                    if ui_kit::primary(ui, "Скопировать", true) {
+                        crate::platform::copy(&full);
+                        then = Some(Box::new(|app| app.toast("Код скопирован")));
+                    }
+                    if ui_kit::text_link(ui, "Отозвать и выдать новый") {
+                        then = Some(Box::new(move |app| app.open_invite(id, true)));
+                    }
+                });
+            }
+            Extra::Bots { list, name, handle } => {
+                modal(ctx, "Мои боты", &mut open, |ui| {
+                    ui.label(RichText::new("Бот отвечает в чатах. Напишите ему лично или добавьте в группу через меню чата.").color(theme::SOFT));
+                    egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+                        for bot in list.iter() {
+                            let (id, username) = (int(bot, "id"), text(bot, "username").to_string());
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(format!("@{username}")).family(theme::bold()));
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if ui_kit::icon_button(ui, Icon::Trash, 34.0, Look::Ghost).on_hover_text("Удалить бота").clicked() {
+                                        then = Some(Box::new(move |app| {
+                                            app.request("delete_bot", json!({ "botId": id }), Pend::Quiet);
+                                            app.open_bots();
+                                        }));
+                                    }
+                                    if ui_kit::icon_button(ui, Icon::Key, 34.0, Look::Ghost).on_hover_text("Новый ключ (старый перестанет работать)").clicked() {
+                                        let username = username.clone();
+                                        then = Some(Box::new(move |app| app.request("bot_token", json!({ "botId": id }), Pend::BotKey(username))));
+                                    }
+                                });
+                            });
+                        }
+                    });
+                    ui_kit::field(ui, name, "Имя, например Погода");
+                    ui_kit::field(ui, handle, "Юзернейм, например weather_bot");
+                    let ready = !name.trim().is_empty() && !handle.trim().is_empty();
+                    if ui_kit::primary(ui, "Создать бота", ready) {
+                        let data = json!({ "name": name.trim(), "username": handle.trim().trim_start_matches('@') });
+                        let username = handle.trim().trim_start_matches('@').to_string();
+                        then = Some(Box::new(move |app| app.request("create_bot", data, Pend::BotKey(username))));
+                    }
+                });
+            }
+            Extra::BotKey { handle, token } => {
+                let title = format!("Ключ @{handle}");
+                modal(ctx, &title, &mut open, |ui| {
+                    ui.label(RichText::new("Показывается один раз. С этим ключом бот входит на сервер, никому его не передавайте.").color(theme::SOFT));
+                    ui.add(egui::Label::new(RichText::new(token.as_str()).monospace().size(13.0)).wrap());
+                    if ui_kit::primary(ui, "Скопировать", true) {
+                        crate::platform::copy(token);
+                        then = Some(Box::new(|app| app.toast("Ключ скопирован")));
+                    }
+                });
+            }
+            Extra::AddBot(channel) => {
+                let id = *channel;
+                let mut bots: Vec<(i64, String, String)> = self.data.users.values().filter(|u| flag(u, "isBot") && !flag(u, "banned")).map(|u| (int(u, "id"), text(u, "displayName").to_string(), text(u, "username").to_string())).collect();
+                bots.sort_by(|a, b| a.2.cmp(&b.2));
+                modal(ctx, "Добавить бота", &mut open, |ui| {
+                    if bots.is_empty() {
+                        ui.label(RichText::new("Ботов пока нет. Создать своего можно в меню «Мои боты».").color(theme::MUTED));
+                    }
+                    egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                        for (user, name, username) in &bots {
+                            let user = *user;
+                            if person(ui, name, &format!("@{username}"), theme::color(None)).clicked() {
+                                then = Some(Box::new(move |app| {
+                                    app.quiet("add_bot", json!({ "channelId": id, "userId": user }));
+                                    app.dialogs.extra = None;
+                                }));
+                            }
+                        }
+                    });
+                });
+            }
+            Extra::Ttl(channel) => {
+                let id = *channel;
+                let current = self.ttl.get(&id).copied().unwrap_or(0);
+                modal(ctx, "Исчезающие сообщения", &mut open, |ui| {
+                    ui.label(RichText::new("Новые сообщения сами удалятся у всех через выбранное время.").color(theme::SOFT));
+                    for (value, label) in TTL {
+                        if ui_kit::row(ui, if value == current { Icon::Check } else { Icon::Trash }, label, theme::TEXT) {
+                            then = Some(Box::new(move |app| {
+                                if value == 0 {
+                                    app.ttl.remove(&id);
+                                } else {
+                                    app.ttl.insert(id, value);
+                                }
+                                app.dialogs.extra = None;
+                            }));
+                        }
+                    }
+                });
+            }
+            Extra::Schedule { channel, when } => {
+                let id = *channel;
+                modal(ctx, "Отправить позже", &mut open, |ui| {
+                    ui.label(RichText::new("Сообщение уйдёт в указанное время, даже если вы закроете приложение.").color(theme::SOFT));
+                    ui.horizontal_wrapped(|ui| {
+                        for (label, ahead) in [("Через час", Duration::hours(1)), ("Через 3 часа", Duration::hours(3)), ("Через сутки", Duration::days(1))] {
+                            if ui_kit::soft(ui, label).clicked() {
+                                *when = (Local::now() + ahead).format("%d.%m.%Y %H:%M").to_string();
+                            }
+                        }
+                    });
+                    ui_kit::field(ui, when, "дд.мм.гггг чч:мм");
+                    let at = parse_when(when).filter(|at| *at > Local::now().timestamp_millis());
+                    if ui_kit::primary(ui, "Выбрать это время", at.is_some()) {
+                        then = Some(Box::new(move |app| {
+                            app.send_at = at.map(|at| (id, at));
+                            app.dialogs.extra = None;
+                            app.toast("Напишите сообщение и отправьте: оно уйдёт в выбранное время");
+                        }));
+                    }
+                });
+            }
+            Extra::Scheduled { channel, items } => {
+                let id = *channel;
+                modal(ctx, "Отложенные сообщения", &mut open, |ui| {
+                    if items.is_empty() {
+                        ui.label(RichText::new("Отложенных сообщений нет").color(theme::MUTED));
+                    }
+                    egui::ScrollArea::vertical().max_height(340.0).show(ui, |ui| {
+                        for item in items.iter() {
+                            let item_id = int(item, "id");
+                            ui.horizontal(|ui| {
+                                ui.vertical(|ui| {
+                                    ui.set_max_width(280.0);
+                                    let body = text(item, "text");
+                                    ui.add(egui::Label::new(if body.is_empty() { "Вложение" } else { body }).truncate());
+                                    ui.label(RichText::new(fmt_full(int(item, "sendAt"))).size(12.5).color(theme::MUTED));
+                                });
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if ui_kit::icon_button(ui, Icon::Trash, 34.0, Look::Ghost).on_hover_text("Отменить отправку").clicked() {
+                                        then = Some(Box::new(move |app| {
+                                            app.quiet("unschedule", json!({ "id": item_id }));
+                                            app.open_scheduled(id);
+                                        }));
+                                    }
+                                });
+                            });
+                        }
+                    });
+                });
+            }
+            Extra::Forward(message) => {
+                let message = *message;
+                let chats: Vec<(i64, String)> = self.data.channels.iter().filter(|c| self.can_post(c)).map(|c| (int(c, "id"), self.data.title(c))).collect();
+                modal(ctx, "Переслать", &mut open, |ui| {
+                    egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
+                        for (id, title) in &chats {
+                            let id = *id;
+                            if person(ui, title, "", theme::color(None)).clicked() {
+                                then = Some(Box::new(move |app| {
+                                    app.request("forward", json!({ "messageId": message, "channelId": id }), Pend::Send);
+                                    app.dialogs.extra = None;
+                                    app.select(id);
+                                }));
+                            }
+                        }
+                    });
+                });
+            }
+            Extra::Switcher(query) => {
+                let needle = query.trim().to_lowercase();
+                let chats: Vec<(i64, String)> = self.data.channels.iter().map(|c| (int(c, "id"), self.data.title(c))).filter(|(_, t)| t.to_lowercase().contains(&needle)).take(12).collect();
+                modal(ctx, "Перейти к чату", &mut open, |ui| {
+                    let field = ui_kit::field(ui, query, "Название или имя");
+                    let mut pick = (field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))).then(|| chats.first().map(|c| c.0)).flatten();
+                    field.request_focus();
+                    for (id, title) in &chats {
+                        if person(ui, title, "", theme::color(None)).clicked() {
+                            pick = Some(*id);
+                        }
+                    }
+                    if let Some(id) = pick {
+                        then = Some(Box::new(move |app| {
+                            app.dialogs.extra = None;
+                            app.select(id);
+                        }));
+                    }
+                });
+            }
+            Extra::ClearDm(channel) => {
+                let id = *channel;
+                modal(ctx, "Удалить чат у себя?", &mut open, |ui| {
+                    ui.label("Переписка пропадёт только у вас, у собеседника она останется. Вернуть её нельзя.");
+                    if ui_kit::primary(ui, "Удалить", true) {
+                        then = Some(Box::new(move |app| {
+                            app.quiet("clear_dm", json!({ "channelId": id }));
+                            app.selected = None;
+                            app.dialogs.extra = None;
+                        }));
+                    }
+                });
+            }
+            Extra::Look => {
+                let mut settings = self.settings.clone();
+                modal(ctx, "Оформление и звук", &mut open, |ui| {
+                    ui_kit::caption(ui, "Фон переписки");
+                    ui.horizontal_wrapped(|ui| {
+                        for (value, label) in [(0, "Без фона"), (1, "Значки"), (2, "Точки"), (3, "Клетка")] {
+                            if ui_kit::pill(ui, label, settings.wall == value) {
+                                settings.wall = value;
+                            }
+                        }
+                    });
+                    ui_kit::caption(ui, "Размер интерфейса");
+                    ui.horizontal_wrapped(|ui| {
+                        for (value, label) in [(0.9, "Мелкий"), (1.0, "Обычный"), (1.15, "Крупный"), (1.3, "Очень крупный")] {
+                            if ui_kit::pill(ui, label, (settings.scale - value).abs() < 0.01) {
+                                settings.scale = value;
+                            }
+                        }
+                    });
+                    ui_kit::caption(ui, "Звонки");
+                    ui_kit::toggle(ui, &mut settings.denoise, "Шумоподавление");
+                    if cfg!(windows) {
+                        ui_kit::toggle(ui, &mut settings.ptt, "Говорить, пока зажата клавиша F9");
+                    }
+                });
+                if settings.scale != self.settings.scale {
+                    ctx.set_zoom_factor(settings.scale);
+                }
+                if let Some(call) = &self.call {
+                    call.set_denoise(settings.denoise);
+                }
+                crate::settings::save(&settings);
+                self.settings = settings;
+            }
+            Extra::Volumes => {
+                let Some(call) = &self.call else { return };
+                let me = self.data.me_id();
+                let people: Vec<(i64, String)> = self.data.rooms.get(&call.channel_id).into_iter().flatten().map(|p| int(p, "userId")).filter(|u| *u != me).map(|u| (u, self.data.user_name(u))).collect();
+                modal(ctx, "Громкость участников", &mut open, |ui| {
+                    if people.is_empty() {
+                        ui.label(RichText::new("Пока вы здесь одни").color(theme::MUTED));
+                    }
+                    for (user, name) in &people {
+                        ui_kit::caption(ui, name);
+                        let mut percent = (call.volume(*user) * 100.0).round();
+                        if ui.add(egui::Slider::new(&mut percent, 0.0..=200.0).suffix(" %")).changed() {
+                            call.set_volume(*user, percent / 100.0);
+                        }
+                    }
+                });
+            }
+            Extra::Block(user) => {
+                let user = *user;
+                let title = format!("Заблокировать {}?", self.data.user_name(user));
+                modal(ctx, &title, &mut open, |ui| {
+                    ui.label("Этот человек не сможет писать вам в личку и звонить. В общих группах всё останется как есть.");
+                    if ui_kit::primary(ui, "Заблокировать", true) {
+                        then = Some(Box::new(move |app| {
+                            app.quiet("set_block", json!({ "userId": user, "value": true }));
+                            app.dialogs.extra = None;
+                        }));
+                    }
+                });
+            }
+        }
+        if open && !(matches!(state, Extra::Volumes) && self.call.is_none()) {
+            self.dialogs.extra = Some(state);
+        }
+        if let Some(action) = then {
+            action(self);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn when_is_parsed_in_local_time() {
+        let at = parse_when("16.12.2026 14:05").expect("время разбирается");
+        assert_eq!(fmt_full(at), "16.12.2026 в 14:05");
+        assert!(parse_when("завтра").is_none());
+    }
+}

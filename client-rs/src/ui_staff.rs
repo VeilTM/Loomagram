@@ -4,7 +4,7 @@ use crate::{
     state::{flag, int, text},
     theme,
 };
-use eframe::egui::{self, vec2, Align2, RichText};
+use eframe::egui::{self, vec2, RichText};
 use serde_json::{json, Value};
 
 const REASONS: [(&str, &str); 4] = [("spam", "Спам или реклама"), ("insult", "Оскорбления"), ("illegal", "Запрещённый контент"), ("other", "Другое")];
@@ -118,7 +118,7 @@ impl App {
         let Some(mut report) = self.staff.report.take() else { return };
         let (mut open, mut send) = (true, false);
         let name = self.data.user_name(report.user);
-        window("Жалоба", ctx).open(&mut open).show(ctx, |ui| {
+        crate::ui_dialogs::modal(ctx, "Жалоба", &mut open, |ui| {
             ui.label(RichText::new(format!("На кого: {name}")).family(theme::bold()));
             if report.message.is_some() {
                 ui.label(RichText::new(report.quote.chars().take(200).collect::<String>()).color(theme::MUTED));
@@ -147,7 +147,7 @@ impl App {
         let Some(mut thread) = self.staff.support.take() else { return };
         let mut open = true;
         let mut send = None;
-        window("Поддержка", ctx).open(&mut open).show(ctx, |ui| {
+        crate::ui_dialogs::modal(ctx, "Поддержка", &mut open, |ui| {
             ui.set_width(400f32.min(ui.ctx().screen_rect().width() - 48.0));
             send = conversation(ui, &mut thread, false, "Напишите, что случилось. Ответ придёт сюда.");
         });
@@ -168,7 +168,7 @@ impl App {
             return;
         }
         let mut open = true;
-        window("Панель команды", ctx).open(&mut open).show(ctx, |ui| {
+        crate::ui_dialogs::modal(ctx, "Панель команды", &mut open, |ui| {
             ui.set_width(520f32.min(ui.ctx().screen_rect().width() - 48.0));
             ui.horizontal(|ui| {
                 for (tab, label) in [(Tab::Reports, "Жалобы"), (Tab::Support, "Поддержка"), (Tab::People, "Люди"), (Tab::Stats, "Сводка")] {
@@ -189,7 +189,29 @@ impl App {
         self.staff.panel = open;
     }
 
+    /// Выключатель нейронки и причина, если она не работает. Сервер без неё этого поля не присылает.
+    fn assistant_bar(&mut self, ui: &mut egui::Ui) {
+        let state = &self.staff.overview["assistant"];
+        if !state.is_object() {
+            return;
+        }
+        let error = text(state, "error").to_string();
+        let mut on = flag(state, "enabled");
+        let was = on;
+        ui.add_enabled_ui(flag(&self.data.me, "isOwner"), |ui| {
+            crate::ui_kit::toggle(ui, &mut on, "Нейронка разбирает жалобы и отвечает в поддержку");
+        });
+        if was && !error.is_empty() {
+            ui.label(RichText::new(error).color(theme::DANGER).size(12.5));
+        }
+        if on != was {
+            self.quiet("set_assistant", json!({ "value": on }));
+            self.staff.overview["assistant"]["enabled"] = json!(on);
+        }
+    }
+
     fn tab_reports(&mut self, ui: &mut egui::Ui) {
+        self.assistant_bar(ui);
         let reports = self.staff.overview["reports"].as_array().cloned().unwrap_or_default();
         if reports.is_empty() {
             ui.label(RichText::new("Жалоб нет").color(theme::MUTED));
@@ -237,6 +259,7 @@ impl App {
     }
 
     fn tab_support(&mut self, ui: &mut egui::Ui) {
+        self.assistant_bar(ui);
         if let Some(mut thread) = self.staff.ticket.take() {
             let user = thread.user;
             let mut back = false;
@@ -339,7 +362,8 @@ impl App {
     fn dialog_sure(&mut self, ctx: &egui::Context) {
         let Some((question, request, data)) = self.staff.confirm.clone() else { return };
         let (mut yes, mut no) = (false, false);
-        window("Подтвердите", ctx).order(egui::Order::Foreground).show(ctx, |ui| {
+        let mut open = true;
+        crate::ui_dialogs::modal(ctx, "Подтвердите", &mut open, |ui| {
             ui.label(question);
             ui.horizontal(|ui| {
                 yes = ui.button(RichText::new("Да").color(theme::DANGER)).clicked();
@@ -349,20 +373,10 @@ impl App {
         if yes {
             self.quiet(request, data);
         }
-        if yes || no {
+        if yes || no || !open {
             self.staff.confirm = None;
         }
     }
-}
-
-fn window<'a>(title: &str, ctx: &egui::Context) -> egui::Window<'a> {
-    egui::Window::new(RichText::new(title.to_string()).family(theme::bold()))
-        .id(egui::Id::new(("staff", title.to_string())))
-        .collapsible(false)
-        .resizable(false)
-        .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-        .min_width(340f32.min(ctx.screen_rect().width() - 32.0))
-        .frame(egui::Frame::window(&ctx.style()))
 }
 
 fn card(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {

@@ -112,3 +112,10 @@ h1, h2, h3 { font-family: var(--display); margin: 0; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
   html { scroll-behavior: auto; }
 }
+
+/* знак: два сцепленных кольца */
+.mark { gap: 0; height: auto; }
+.mark i, .mark i:nth-child(1), .mark i:nth-child(2) { box-sizing: border-box; width: 20px; height: 20px; border: 5px solid currentColor; border-radius: 50%; background: none; }
+.mark i:nth-child(2) { margin-left: -10px; opacity: .72; }
+.mark i:nth-child(n+3) { display: none; }
+.top .mark i, .top .mark i:nth-child(n) { animation: none; }

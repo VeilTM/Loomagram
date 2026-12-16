@@ -1,13 +1,20 @@
 //! Весь клиент: на компьютере его запускает main.rs, на Android — Java-оболочка из android/.
 mod api;
 mod app;
+#[cfg_attr(target_arch = "wasm32", path = "web/call.rs")]
 mod call;
+#[cfg_attr(target_arch = "wasm32", path = "web/circle.rs")]
+mod circle;
 mod config;
 mod desktop;
 mod e2e;
 mod invite;
 mod net;
 mod platform;
+mod preview;
+mod rt;
+mod socket;
+mod settings;
 mod state;
 mod stickers;
 mod theme;
@@ -15,12 +22,16 @@ mod ui_call;
 mod ui_chat;
 mod ui_kit;
 mod ui_dialogs;
+mod ui_extra;
 mod ui_login;
 mod ui_side;
 mod ui_staff;
+mod ui_voice;
 mod update;
 mod vault;
-#[cfg(test)]
+#[cfg_attr(target_arch = "wasm32", path = "web/voice_note.rs")]
+mod voice_note;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod selftest;
 
 use app::{App, Screen};
@@ -73,9 +84,18 @@ impl App {
         if !matches!(self.conn, net::Conn::Online) {
             return;
         }
-        let Some(path) = platform::take_picked() else { return };
-        if let Some(id) = self.picking.take() {
-            self.send_file(id, path);
+        self.voice_errors();
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(path) = platform::take_picked() {
+            if let Some(id) = self.picking.take() {
+                self.send_file(id, path);
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        if let Some((name, bytes)) = platform::take_picked() {
+            if let Some(id) = self.picking.take() {
+                self.send_bytes(id, name, bytes);
+            }
         }
     }
 
@@ -104,14 +124,15 @@ impl App {
         let list = self.narrow && selected.is_none();
         self.call_tick(ctx);
         if self.show_call_screen(ctx) {
+            self.show_extra(ctx);
             return;
         }
         if self.call.is_some() {
             egui::TopBottomPanel::top("call").frame(egui::Frame::none()).show(ctx, |ui| self.show_call_bar(ui));
         }
-        let side = egui::Frame::none().fill(theme::SIDE).inner_margin(egui::Margin { left: 12.0, right: 12.0, top: 14.0, bottom: 8.0 });
+        let side = egui::Frame::none().fill(theme::SIDE).inner_margin(egui::Margin { left: 8.0, right: 8.0, top: 10.0, bottom: 4.0 });
         if !self.narrow {
-            egui::SidePanel::left("side").exact_width(344.0).resizable(false).frame(side).show(ctx, |ui| self.show_side(ui));
+            egui::SidePanel::left("side").exact_width(352.0).resizable(false).frame(side).show(ctx, |ui| self.show_side(ui));
         }
         if let Some(info) = self.update.clone() {
             egui::TopBottomPanel::top("update")
@@ -141,7 +162,10 @@ impl App {
             egui::CentralPanel::default().frame(side).show(ctx, |ui| self.show_side(ui));
         } else {
             egui::CentralPanel::default().frame(egui::Frame::none().fill(theme::MAIN).inner_margin(egui::Margin::symmetric(if self.narrow { 8.0 } else { 18.0 }, 0.0))).show(ctx, |ui| match selected {
-                Some(id) => self.show_feed(ui, id),
+                Some(id) => {
+                    ui_kit::wallpaper(ui, ui.max_rect().expand2(egui::vec2(18.0, 0.0)), self.settings.wall);
+                    self.show_feed(ui, id);
+                }
                 None => {
                     ui.vertical_centered(|ui| {
                         ui.add_space(ui.available_height() * 0.42);
@@ -158,6 +182,9 @@ impl App {
                 self.send_file(id, path);
             }
         }
+        self.show_drawer(ctx);
+        self.shortcuts(ctx);
+        self.show_extra(ctx);
         self.show_dialogs(ctx);
         self.show_staff(ctx);
     }
@@ -187,7 +214,7 @@ impl App {
     }
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
 pub fn run() -> eframe::Result {
     if !desktop::single_instance() {
         return Ok(());
@@ -227,4 +254,21 @@ fn android_main(activity: winit::platform::android::activity::AndroidApp) {
     );
     // eframe не умеет открыться во второй раз в том же процессе
     std::process::exit(0);
+}
+
+/// Вход веб-версии: спрашиваем у сервера ключ и код доступа и рисуем программу на всю страницу.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(start)]
+pub async fn web_main() -> Result<(), wasm_bindgen::JsValue> {
+    use wasm_bindgen::JsCast;
+    let window = web_sys::window().ok_or("нет окна")?;
+    let origin = window.location().origin()?;
+    let invite = async {
+        let value: serde_json::Value = reqwest::get(format!("{origin}/web.json")).await.ok()?.json().await.ok()?;
+        Some(format!("vgw.{}.{}", value["publicKey"].as_str()?, value["accessToken"].as_str()?))
+    }
+    .await;
+    config::set_web(origin, invite);
+    let canvas = window.document().and_then(|d| d.get_element_by_id("app")).ok_or("нет холста")?.dyn_into::<web_sys::HtmlCanvasElement>()?;
+    eframe::WebRunner::new().start(canvas, eframe::WebOptions::default(), Box::new(|cc| Ok(Box::new(App::new(cc))))).await
 }

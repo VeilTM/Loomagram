@@ -22,7 +22,9 @@ struct Client {
 impl Client {
     fn connect(rt: &tokio::runtime::Runtime, url: &str, token: &str, public_key: &str) -> Client {
         let (tx, rx) = channel();
-        let cmd = net::spawn(rt.handle(), Link { url: url.into(), token: token.into(), public_key: public_key.into() }, Sink { tx, repaint: Arc::new(|| {}) });
+        let _ = rt;
+        // свой исполнитель на каждое соединение; живёт до конца проверки
+        let cmd = net::spawn(Box::leak(Box::new(crate::rt::Rt::new())), Link { url: url.into(), token: token.into(), public_key: public_key.into() }, Sink { tx, repaint: Arc::new(|| {}) });
         let mut client = Client { cmd, rx, pushes: vec![], tag: 0, me: 0 };
         let ready = client.until(|e| matches!(e, Event::Ready(_)), 15);
         let Event::Ready(msg) = ready else { unreachable!() };
@@ -130,7 +132,7 @@ fn live_server() {
     let payload: Vec<u8> = (0..5000u32).map(|i| (i * 7 % 251) as u8).collect();
     a.tag += 1;
     let tag = a.tag;
-    a.cmd.send(Cmd::Upload { tag, channel_id: channel, name: "тест.bin".into(), mime: "application/octet-stream".into(), bytes: payload.clone(), text: String::new(), reply_to: None }).unwrap();
+    a.cmd.send(Cmd::Upload { tag, channel_id: channel, name: "тест.bin".into(), mime: "application/octet-stream".into(), bytes: payload.clone(), text: String::new(), extra: serde_json::json!({}) }).unwrap();
     let Event::Reply { result, .. } = a.until(|e| matches!(e, Event::Reply { tag: x, .. } if *x == tag), 20) else { unreachable!() };
     let message = result.unwrap()["message"].clone();
     assert_eq!(message["file"]["name"], "тест.bin", "имя файла в личном чате берётся из шифрованного описания");

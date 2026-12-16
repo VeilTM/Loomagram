@@ -8,8 +8,40 @@ use crate::{
 use eframe::egui::{self, Align2, RichText};
 use serde_json::{json, Value};
 
-fn window<'a>(title: &str, ctx: &egui::Context) -> egui::Window<'a> {
-    egui::Window::new(RichText::new(title.to_string()).family(crate::theme::bold())).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).min_width(340f32.min(ctx.screen_rect().width() - 32.0)).max_width(420f32.min(ctx.screen_rect().width() - 32.0)).title_bar(true).id(egui::Id::new(title.to_string())).frame(egui::Frame::window(&ctx.style()))
+/// Окно поверх экрана: затемнение, карточка с заголовком и крестиком.
+pub(crate) fn modal(ctx: &egui::Context, title: &str, open: &mut bool, body: impl FnOnce(&mut egui::Ui)) {
+    let screen = ctx.screen_rect();
+    let width = 400f32.min(screen.width() - 48.0);
+    egui::Area::new(egui::Id::new(("shade", title))).fixed_pos(screen.min).order(egui::Order::Middle).show(ctx, |ui| {
+        if ui.allocate_response(screen.size(), egui::Sense::click()).clicked() {
+            *open = false;
+        }
+        ui.painter().rect_filled(screen, 0.0, egui::Color32::from_black_alpha(140));
+    });
+    egui::Area::new(egui::Id::new(("modal", title))).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).order(egui::Order::Foreground).show(ctx, |ui| {
+        egui::Frame::none()
+            .fill(theme::SIDE)
+            .stroke(egui::Stroke::new(1.0_f32, theme::LINE))
+            .rounding(18.0)
+            .inner_margin(egui::Margin::same(20.0))
+            .shadow(egui::epaint::Shadow { offset: egui::vec2(0.0, 14.0), blur: 40.0, spread: 0.0, color: egui::Color32::from_black_alpha(160) })
+            .show(ui, |ui| {
+                ui.set_width(width - 40.0);
+                ui.spacing_mut().item_spacing.y = 10.0;
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(title).size(18.0).family(theme::bold()));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if crate::ui_kit::icon_button(ui, crate::ui_kit::Icon::Close, 32.0, crate::ui_kit::Look::Ghost).clicked() {
+                            *open = false;
+                        }
+                    });
+                });
+                body(ui);
+            });
+    });
+    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        *open = false;
+    }
 }
 
 fn primary(label: &str) -> egui::Button<'_> {
@@ -19,6 +51,7 @@ fn primary(label: &str) -> egui::Button<'_> {
 impl App {
     pub fn show_dialogs(&mut self, ctx: &egui::Context) {
         self.dialog_new_chat(ctx);
+        self.dialog_poll(ctx);
         self.dialog_find(ctx);
         self.dialog_direct(ctx);
         self.dialog_profile(ctx);
@@ -32,10 +65,10 @@ impl App {
     fn dialog_new_chat(&mut self, ctx: &egui::Context) {
         let Some((is_channel, mut name)) = self.dialogs.new_chat.clone() else { return };
         let (mut open, mut create, mut cancel) = (true, false, false);
-        window(if is_channel { "Новый канал" } else { "Новая группа" }, ctx).open(&mut open).show(ctx, |ui| {
+        modal(ctx, if is_channel { "Новый канал" } else { "Новая группа" }, &mut open, |ui| {
             ui.label(RichText::new(if is_channel { "В канале пишете только вы, остальные читают." } else { "В группе пишут все участники." }).color(theme::SOFT));
             ui.add_space(6.0);
-            ui.add(egui::TextEdit::singleline(&mut name).hint_text("Название").desired_width(f32::INFINITY));
+            crate::ui_kit::field(ui, &mut name, "Название");
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 if ui.add_enabled(!name.trim().is_empty(), primary("Создать")).clicked() {
@@ -55,15 +88,43 @@ impl App {
         }
     }
 
+    fn dialog_poll(&mut self, ctx: &egui::Context) {
+        let Some((channel, mut question, mut options, mut multi)) = self.dialogs.poll.clone() else { return };
+        let (mut open, mut create) = (true, false);
+        modal(ctx, "Новый опрос", &mut open, |ui| {
+            crate::ui_kit::field(ui, &mut question, "Вопрос");
+            crate::ui_kit::caption(ui, "Варианты ответа");
+            egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                for (i, option) in options.iter_mut().enumerate() {
+                    crate::ui_kit::field(ui, option, &format!("Вариант {}", i + 1));
+                }
+            });
+            if options.len() < 10 && crate::ui_kit::text_link(ui, "Добавить вариант") {
+                options.push(String::new());
+            }
+            crate::ui_kit::toggle(ui, &mut multi, "Можно выбрать несколько");
+            let ready = !question.trim().is_empty() && options.iter().filter(|o| !o.trim().is_empty()).count() >= 2;
+            create = crate::ui_kit::primary(ui, "Отправить опрос", ready);
+        });
+        if create {
+            let filled: Vec<&str> = options.iter().map(|o| o.trim()).filter(|o| !o.is_empty()).collect();
+            self.stick = true;
+            let mut data = json!({ "channelId": channel, "poll": { "question": question.trim(), "options": filled, "multi": multi } });
+            self.send_options(channel, &mut data);
+            self.request("send", data, Pend::Send);
+        }
+        self.dialogs.poll = if open && !create { Some((channel, question, options, multi)) } else { None };
+    }
+
     fn dialog_find(&mut self, ctx: &egui::Context) {
         let Some(chats) = self.dialogs.find.clone() else { return };
         let (mut open, mut join_code) = (true, None::<String>);
         let mut join: Option<i64> = None;
         let mut code = ctx.data_mut(|d| d.get_temp::<String>(egui::Id::new("invite_code")).unwrap_or_default());
-        window("Группы и каналы", ctx).open(&mut open).show(ctx, |ui| {
+        modal(ctx, "Группы и каналы", &mut open, |ui| {
             ui.label(RichText::new("Есть код приглашения?").color(theme::SOFT));
             ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut code).hint_text("vg+…").desired_width(220.0));
+                ui.add(egui::TextEdit::singleline(&mut code).hint_text("vg+…").desired_width(240.0).margin(egui::vec2(10.0, 9.0)));
                 if ui.add_enabled(code.trim().len() > 3, primary("Войти")).clicked() {
                     join_code = Some(code.trim().trim_start_matches("vg+").to_string());
                 }
@@ -107,8 +168,8 @@ impl App {
         let Some(mut query) = self.dialogs.direct.clone() else { return };
         let mut open = true;
         let mut pick = None;
-        window("Написать человеку", ctx).open(&mut open).show(ctx, |ui| {
-            ui.add(egui::TextEdit::singleline(&mut query).hint_text("Имя или @username").desired_width(f32::INFINITY));
+        modal(ctx, "Написать человеку", &mut open, |ui| {
+            crate::ui_kit::field(ui, &mut query, "Имя или @username");
             ui.add_space(4.0);
             let needle = query.trim().trim_start_matches('@').to_lowercase();
             let mut users: Vec<&Value> = self.data.users.values().filter(|u| !flag(u, "banned")).collect();
@@ -137,11 +198,11 @@ impl App {
     fn dialog_profile(&mut self, ctx: &egui::Context) {
         let Some((mut name, mut status)) = self.dialogs.profile.clone() else { return };
         let (mut open, mut save) = (true, false);
-        window("Профиль", ctx).open(&mut open).show(ctx, |ui| {
+        modal(ctx, "Профиль", &mut open, |ui| {
             ui.label(RichText::new("Имя").color(theme::MUTED).size(12.0));
-            ui.add(egui::TextEdit::singleline(&mut name).desired_width(f32::INFINITY));
+            crate::ui_kit::field(ui, &mut name, "Имя");
             ui.label(RichText::new("Статус").color(theme::MUTED).size(12.0));
-            ui.add(egui::TextEdit::singleline(&mut status).hint_text("Расскажите о себе").desired_width(f32::INFINITY));
+            crate::ui_kit::field(ui, &mut status, "Расскажите о себе");
             ui.add_space(8.0);
             if ui.add_enabled(!name.trim().is_empty(), primary("Сохранить")).clicked() {
                 save = true;
@@ -158,7 +219,7 @@ impl App {
     fn dialog_code(&mut self, ctx: &egui::Context) {
         let Some(code) = self.dialogs.new_code.clone() else { return };
         let (mut open, mut other) = (true, false);
-        window("Код восстановления", ctx).open(&mut open).show(ctx, |ui| {
+        modal(ctx, "Код восстановления", &mut open, |ui| {
             ui.label(RichText::new("Личные чаты зашифрованы. Ключ привязан к вашему аккаунту и хранится на сервере, поэтому на новом устройстве ничего вводить не нужно. Этот код пригодится, если ключ на сервере потеряется.").color(theme::SOFT));
             ui.add_space(8.0);
             ui.label(RichText::new(&code).monospace().size(15.0).color(theme::TEXT));
@@ -183,9 +244,9 @@ impl App {
     fn dialog_enter_code(&mut self, ctx: &egui::Context) {
         let Some(mut code) = self.dialogs.enter_code.clone() else { return };
         let (mut open, mut apply, mut over) = (true, false, false);
-        window("Ввести код восстановления", ctx).open(&mut open).show(ctx, |ui| {
+        modal(ctx, "Ввести код восстановления", &mut open, |ui| {
             ui.label(RichText::new("Код нужен, если переписка не открывается: например, ключ на сервере удалили.").color(theme::SOFT));
-            ui.add(egui::TextEdit::singleline(&mut code).hint_text("XXXX-XXXX-…").desired_width(f32::INFINITY));
+            crate::ui_kit::field(ui, &mut code, "XXXX-XXXX-…");
             if !self.dialogs.enter_error.is_empty() {
                 ui.label(RichText::new(&self.dialogs.enter_error).color(theme::DANGER));
             }
@@ -221,7 +282,7 @@ impl App {
     fn dialog_security(&mut self, ctx: &egui::Context) {
         let Some((_, digits)) = self.dialogs.security.clone() else { return };
         let mut open = true;
-        window("Код безопасности", ctx).open(&mut open).show(ctx, |ui| {
+        modal(ctx, "Код безопасности", &mut open, |ui| {
             ui.label(RichText::new("Сверьте эти числа с собеседником (лично или по телефону). Если они одинаковые, переписку никто не подменил.").color(theme::SOFT));
             ui.add_space(8.0);
             ui.label(RichText::new(if digits.is_empty() { "…" } else { &digits }).monospace().size(17.0).family(crate::theme::bold()));
@@ -235,8 +296,8 @@ impl App {
         let Some((mut query, results)) = self.dialogs.search.clone() else { return };
         let scope = self.dialogs.search_scope;
         let (mut open, mut go, mut jump) = (true, false, None);
-        window("Поиск по сообщениям", ctx).open(&mut open).show(ctx, |ui| {
-            let field = ui.add(egui::TextEdit::singleline(&mut query).hint_text("Что искать").desired_width(f32::INFINITY));
+        modal(ctx, "Поиск по сообщениям", &mut open, |ui| {
+            let field = crate::ui_kit::field(ui, &mut query, "Что искать");
             if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && query.trim().len() >= 2 {
                 go = true;
             }
@@ -270,8 +331,8 @@ impl App {
 
     fn dialog_confirm(&mut self, ctx: &egui::Context) {
         if let Some(id) = self.dialogs.confirm_delete {
-            let (mut yes, mut no) = (false, false);
-            window("Удалить чат?", ctx).show(ctx, |ui| {
+            let (mut yes, mut no, mut open) = (false, false, true);
+            modal(ctx, "Удалить чат?", &mut open, |ui| {
                 ui.label("Чат и вся переписка удалятся у всех участников. Это нельзя отменить.");
                 ui.horizontal(|ui| {
                     if ui.button(RichText::new("Удалить").color(theme::DANGER)).clicked() {
@@ -286,13 +347,13 @@ impl App {
                 self.quiet("delete_channel", json!({ "channelId": id }));
                 self.selected = None;
             }
-            if yes || no {
+            if yes || no || !open {
                 self.dialogs.confirm_delete = None;
             }
         }
         if self.dialogs.confirm_logout {
-            let (mut yes, mut no) = (false, false);
-            window("Выйти из аккаунта?", ctx).show(ctx, |ui| {
+            let (mut yes, mut no, mut open) = (false, false, true);
+            modal(ctx, "Выйти из аккаунта?", &mut open, |ui| {
                 ui.label("Придётся снова войти по коду из письма. Переписка останется на сервере.");
                 ui.horizontal(|ui| {
                     if ui.button("Выйти").clicked() {
@@ -306,7 +367,7 @@ impl App {
             if yes {
                 self.logout("");
             }
-            if yes || no {
+            if yes || no || !open {
                 self.dialogs.confirm_logout = false;
             }
         }

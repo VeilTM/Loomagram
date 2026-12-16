@@ -1,6 +1,7 @@
 //! Данные, которые показывает интерфейс: пользователи, чаты, сообщения. Всё в виде JSON сервера.
 use serde_json::{json, Value};
-use std::{collections::HashMap, time::Instant};
+use crate::rt::Instant;
+use std::collections::HashMap;
 
 pub fn int(v: &Value, key: &str) -> i64 {
     v.get(key).and_then(Value::as_i64).unwrap_or(0)
@@ -237,6 +238,10 @@ impl Data {
                     }
                 }
                 self.sort();
+                None
+            }
+            "blocks" => {
+                self.blocked = msg["users"].as_array().map(|a| a.iter().filter_map(Value::as_i64).collect()).unwrap_or_default();
                 None
             }
             "voice_state" => {

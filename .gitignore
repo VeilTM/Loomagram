@@ -19,3 +19,4 @@ host.json
 *.log
 .env
 .claude/
+src/webapp/

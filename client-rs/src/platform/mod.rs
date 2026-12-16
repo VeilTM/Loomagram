@@ -4,7 +4,13 @@ pub mod android;
 #[cfg(target_os = "android")]
 pub use android::{copy, notify, pick_file, save_file, take_picked};
 
-#[cfg(not(target_os = "android"))]
+#[cfg(target_arch = "wasm32")]
+#[path = "../web/platform.rs"]
+mod web;
+#[cfg(target_arch = "wasm32")]
+pub use web::{copy, notify, pick_file, save_file, take_picked};
+
+#[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
 mod computer {
     use std::{path::PathBuf, sync::Mutex};
 
@@ -33,5 +39,18 @@ mod computer {
         Some(std::fs::write(path, bytes).is_ok())
     }
 }
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
 pub use computer::{copy, notify, pick_file, save_file, take_picked};
+
+/// Зажата ли клавиша «говорить по нажатию» (F9). Следим только за ней.
+#[cfg(windows)]
+pub fn talk_key_down() -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_F9};
+    // старший бит: клавиша зажата сейчас
+    unsafe { (GetAsyncKeyState(VK_F9 as i32) as u16) & 0x8000 != 0 }
+}
+
+#[cfg(not(windows))]
+pub fn talk_key_down() -> bool {
+    false
+}

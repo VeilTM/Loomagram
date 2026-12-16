@@ -6,6 +6,9 @@ use serde_json::{json, Value};
 use std::time::Duration;
 
 static HTTP: Lazy<reqwest::Client> = Lazy::new(|| {
+    #[cfg(target_arch = "wasm32")]
+    return reqwest::Client::new();
+    #[cfg(not(target_arch = "wasm32"))]
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(8))

@@ -187,7 +187,7 @@ mod imp {
     }
 }
 
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", target_arch = "wasm32"))]
 mod imp {
     pub struct Tray;
 

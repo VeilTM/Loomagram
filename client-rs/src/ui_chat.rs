@@ -14,6 +14,7 @@ pub enum Act {
     Reply(Value),
     Edit(i64, String),
     Delete(i64),
+    Forward(i64),
     React(i64, String),
     Copy(String),
     Save(Value),
@@ -105,7 +106,7 @@ fn rich_text(ui: &mut egui::Ui, body: &str) {
 }
 
 impl App {
-    fn can_post(&self, channel: &Value) -> bool {
+    pub fn can_post(&self, channel: &Value) -> bool {
         if text(channel, "kind") != "channel" {
             return true;
         }
@@ -142,7 +143,7 @@ impl App {
         let voice = self.data.voice.get(&id).copied().unwrap_or(0);
         ui.horizontal(|ui| {
             if self.narrow {
-                if ui.add(egui::Button::new(RichText::new("‹").size(30.0)).frame(false).min_size(egui::vec2(32.0, 40.0))).clicked() {
+                if crate::ui_kit::icon_button(ui, crate::ui_kit::Icon::Back, theme::TAP, crate::ui_kit::Look::Ghost).clicked() {
                     self.selected = None;
                 }
             } else {
@@ -167,9 +168,14 @@ impl App {
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 use crate::ui_kit::{self, Icon, Look};
-                let more = ui_kit::icon_button(ui, Icon::More, 38.0, Look::Ghost);
+                let more = ui_kit::icon_button(ui, Icon::More, theme::TAP, Look::Ghost);
                 ui_kit::menu(ui, "chat-menu", &more, |ui| {
-                    if kind == "dm" && self.data.peer(&channel) != self.data.me_id() && ui_kit::item(ui, "Код безопасности") {
+                    self.chat_extra_menu(ui, &channel);
+                    let muted = flag(&channel, "muted");
+                    if ui_kit::row(ui, if muted { Icon::Bell } else { Icon::BellOff }, if muted { "Включить уведомления" } else { "Без уведомлений" }, theme::TEXT) {
+                        self.quiet("set_prefs", json!({ "channelId": id, "muted": !muted }));
+                    }
+                    if kind == "dm" && self.data.peer(&channel) != self.data.me_id() && ui_kit::row(ui, Icon::Shield, "Код безопасности", theme::TEXT) {
                         self.dialogs.security = Some((id, String::new()));
                         let tag = self.next_tag();
                         self.pend.insert(tag, Pend::Fingerprint);
@@ -177,31 +183,29 @@ impl App {
                             let _ = cmd.send(Cmd::Fingerprint { tag, channel_id: id });
                         }
                     }
-                    if kind == "dm" && ui_kit::item(ui, "Доверять текущему ключу") {
+                    if kind == "dm" && ui_kit::row(ui, Icon::Key, "Доверять новому ключу", theme::TEXT) {
                         if let Some(cmd) = &self.cmd {
                             let _ = cmd.send(Cmd::Trust { channel_id: id });
                         }
                     }
-                    if kind != "dm" && ui_kit::item(ui, "Выйти из чата") {
+                    if kind != "dm" && ui_kit::row(ui, Icon::Logout, "Выйти из чата", theme::DANGER) {
                         self.quiet("leave_chat", json!({ "channelId": id }));
                         self.selected = None;
                     }
-                    if self.can_manage(&channel) && ui_kit::item_colored(ui, "Удалить чат", theme::DANGER) {
+                    if self.can_manage(&channel) && ui_kit::row(ui, Icon::Trash, "Удалить чат", theme::DANGER) {
                         self.dialogs.confirm_delete = Some(id);
                     }
                 });
-                if ui_kit::icon_button(ui, Icon::Search, 38.0, Look::Ghost).on_hover_text("Поиск в этом чате").clicked() {
+                if ui_kit::icon_button(ui, Icon::Search, theme::TAP, Look::Ghost).on_hover_text("Поиск в этом чате").clicked() {
                     self.dialogs.search = Some((String::new(), vec![]));
                     self.dialogs.search_scope = Some(id);
                 }
                 let callable = kind == "group" || (kind == "dm" && self.data.peer(&channel) != self.data.me_id());
                 if callable && !self.in_call(id) {
-                    let label = if voice > 0 { "Присоединиться" } else { "Позвонить" };
-                    let clicked = if self.narrow {
-                        // на телефоне подписи некуда поместиться: значок трубки, как в Telegram
-                        ui_kit::icon_button(ui, Icon::Phone, 38.0, if voice > 0 { Look::Solid } else { Look::Ghost }).clicked()
+                    let clicked = if voice > 0 && !self.narrow {
+                        ui.add(egui::Button::new(RichText::new("Присоединиться").size(14.0).color(theme::ACCENT_INK).family(theme::bold())).fill(theme::ACCENT).min_size(egui::vec2(0.0, 34.0)).rounding(17.0)).clicked()
                     } else {
-                        ui.add(egui::Button::new(RichText::new(label).size(14.0)).min_size(egui::vec2(0.0, 36.0)).rounding(18.0)).clicked()
+                        ui_kit::icon_button(ui, Icon::Phone, theme::TAP, if voice > 0 { Look::Solid } else { Look::Ghost }).on_hover_text("Позвонить").clicked()
                     };
                     if clicked {
                         self.start_call(id);
@@ -235,11 +239,7 @@ impl App {
                 if this_day != day {
                     day = this_day.clone();
                     ui.add_space(8.0);
-                    ui.vertical_centered(|ui| {
-                        egui::Frame::none().fill(theme::RAISED).rounding(Rounding::same(12.0)).inner_margin(egui::Margin::symmetric(12.0, 3.0)).show(ui, |ui| {
-                            ui.label(RichText::new(&this_day).size(12.0).color(theme::SOFT));
-                        });
-                    });
+                    crate::ui_kit::day_pill(ui, &this_day);
                     ui.add_space(4.0);
                 }
                 self.bubble(ui, message, &kind, peer_read, &channel, &mut acts);
@@ -269,9 +269,15 @@ impl App {
                 .show(ui, |ui| {
                     // ширину облачка считаем по содержимому: разворачивающиеся строки иначе растягивают его на весь экран
                     let inner = content_width(ui, m, kind, own, max - 26.0);
+                    let faint = if own { theme::PAPER_MUTED } else { theme::MUTED };
+                    let soft = if own { theme::ACCENT_INK } else { theme::SOFT };
                     ui.set_width(inner);
                     // внутри выравнивания по правому краю egui разворачивает строки: возвращаем обычный порядок
                     ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    if own {
+                        theme::paper(ui);
+                    }
                     if !own && kind != "dm" {
                         let author = int(m, "userId");
                         let name = self.data.user_name(author);
@@ -283,17 +289,23 @@ impl App {
                     }
                     if let Some(from) = m.get("forwardedFrom").filter(|f| !f.is_null()) {
                         let who = from.get("userId").and_then(Value::as_i64).map(|u| self.data.user_name(u)).unwrap_or_else(|| text(from, "name").to_string());
-                        ui.label(RichText::new(format!("↪ Переслано от {who}")).size(12.0).color(theme::MUTED));
+                        ui.label(RichText::new(format!("↪ Переслано от {who}")).size(12.5).color(faint));
                     }
                     if let Some(reply) = m.get("replyTo").filter(|r| r.is_object()) {
-                        egui::Frame::none().fill(egui::Color32::from_white_alpha(10)).rounding(Rounding::same(6.0)).inner_margin(egui::Margin::symmetric(8.0, 4.0)).show(ui, |ui| {
-                            ui.label(RichText::new(self.data.user_name(int(reply, "userId"))).size(12.0).family(crate::theme::bold()).color(theme::SOFT));
+                        egui::Frame::none().fill(if own { egui::Color32::from_black_alpha(20) } else { egui::Color32::from_white_alpha(14) }).rounding(Rounding::same(6.0)).inner_margin(egui::Margin::symmetric(8.0, 4.0)).show(ui, |ui| {
+                            ui.label(RichText::new(self.data.user_name(int(reply, "userId"))).size(13.0).family(crate::theme::bold()).color(soft));
                             let quoted: String = text(reply, "text").chars().take(90).collect();
-                            ui.label(RichText::new(if quoted.is_empty() { "Вложение".to_string() } else { quoted }).size(12.5).color(theme::MUTED));
+                            ui.label(RichText::new(if quoted.is_empty() { "Вложение".to_string() } else { quoted }).size(13.5).color(faint));
                         });
                     }
                     if let Some(file) = m.get("file").filter(|f| f.is_object()) {
-                        self.file_view(ui, file, acts);
+                        if text(m, "media") == "circle" {
+                            self.circle_view(ui, m, faint);
+                        } else if text(m, "media") == "voice" {
+                            self.voice_view(ui, m, if own { theme::ACCENT_INK } else { theme::ACCENT }, faint);
+                        } else {
+                            self.file_view(ui, file, acts);
+                        }
                     }
                     if let Some(sticker) = m.get("sticker").and_then(Value::as_str) {
                         crate::stickers::show(ui, sticker);
@@ -312,7 +324,7 @@ impl App {
                     let body = text(m, "text");
                     if !body.is_empty() {
                         if flag(m, "broken") {
-                            ui.label(RichText::new(body).color(theme::MUTED).italics());
+                            ui.label(RichText::new(body).color(faint).italics());
                         } else {
                             rich_text(ui, body);
                         }
@@ -321,7 +333,7 @@ impl App {
                         ui.label(RichText::new(text(preview, "title")).family(crate::theme::bold()).size(13.0));
                         let d = text(preview, "description");
                         if !d.is_empty() {
-                            ui.label(RichText::new(d).size(12.5).color(theme::MUTED));
+                            ui.label(RichText::new(d).size(13.0).color(faint));
                         }
                     }
                     let mut chips: Vec<(String, usize, bool)> = vec![];
@@ -334,36 +346,45 @@ impl App {
                     if !chips.is_empty() {
                         ui.horizontal_wrapped(|ui| {
                             for (emoji, n, mine) in chips {
-                                let b = egui::Button::new(RichText::new(format!("{emoji} {n}")).size(12.5)).fill(if mine { theme::HOVER } else { theme::DEEP });
+                                let (fill, ink) = match (own, mine) {
+                                    (_, true) if own => (theme::ACCENT_INK, theme::ACCENT),
+                                    (_, true) => (theme::ACCENT, theme::ACCENT_INK),
+                                    (true, false) => (egui::Color32::from_black_alpha(22), theme::ACCENT_INK),
+                                    (false, false) => (theme::HOVER, theme::TEXT),
+                                };
+                                let b = egui::Button::new(RichText::new(format!("{emoji} {n}")).size(13.5).color(ink)).fill(fill).rounding(14.0).min_size(egui::vec2(0.0, 28.0));
                                 if ui.add(b).clicked() {
                                     acts.push(Act::React(int(m, "id"), emoji));
                                 }
                             }
                         });
                     }
-                    ui.horizontal(|ui| {
+                    // время и отметки — в правом нижнем углу облачка; в обратной раскладке первым идёт самое правое
+                    ui.allocate_ui_with_layout(egui::vec2(inner, 16.0), Layout::right_to_left(Align::Center), |ui| {
                         use crate::ui_kit::{paint, Icon};
                         ui.spacing_mut().item_spacing.x = 5.0;
-                        let mut meta = fmt_clock(int(m, "createdAt"));
-                        if !m["editedAt"].is_null() {
-                            meta = format!("изм. {meta}");
-                        }
-                        let faint = if own { egui::Color32::from_rgb(0xa3, 0xa3, 0xa9) } else { theme::MUTED };
-                        if flag(m, "sealed") {
-                            let (rect, _) = ui.allocate_exact_size(egui::vec2(11.0, 13.0), egui::Sense::hover());
-                            paint(ui, rect.center(), 12.0, Icon::Lock, faint);
-                        } else if flag(m, "plain") {
-                            ui.label(RichText::new("не зашифровано").size(11.0).color(theme::DANGER));
-                        }
-                        ui.label(RichText::new(meta).size(11.0).color(faint));
                         if own && kind == "dm" {
                             let read = peer_read >= int(m, "id");
-                            let color = if read { egui::Color32::from_rgb(0x9d, 0xc7, 0xff) } else { faint };
+                            let color = if read { theme::ACCENT_INK } else { faint };
                             let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 13.0), egui::Sense::hover());
                             paint(ui, rect.center() - egui::vec2(3.0, 0.0), 14.0, Icon::Check, color);
                             if read {
                                 paint(ui, rect.center() + egui::vec2(3.0, 0.0), 14.0, Icon::Check, color);
                             }
+                        }
+                        let mut meta = fmt_clock(int(m, "createdAt"));
+                        if !m["editedAt"].is_null() {
+                            meta = format!("изм. {meta}");
+                        }
+                        if !m["expiresAt"].is_null() {
+                            meta = format!("исчезнет · {meta}");
+                        }
+                        ui.label(RichText::new(meta).size(12.0).color(faint));
+                        if flag(m, "sealed") {
+                            let (rect, _) = ui.allocate_exact_size(egui::vec2(11.0, 13.0), egui::Sense::hover());
+                            paint(ui, rect.center(), 12.0, Icon::Lock, faint);
+                        } else if flag(m, "plain") {
+                            ui.label(RichText::new("не зашифровано").size(12.0).color(theme::DANGER));
                         }
                     });
                     });
@@ -371,37 +392,48 @@ impl App {
                 .response
                 .rect);
             backdrop.context_menu(|ui| {
+                use crate::ui_kit::{self, Icon};
+                ui.set_min_width(250.0);
                 ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
                     for emoji in REACTIONS {
-                        if ui.button(emoji).clicked() {
+                        if ui.add(egui::Button::new(RichText::new(emoji).size(20.0)).frame(false).min_size(egui::vec2(34.0, 34.0))).clicked() {
                             acts.push(Act::React(int(m, "id"), emoji.to_string()));
                             ui.close_menu();
                         }
                     }
                 });
                 ui.separator();
-                if ui.button("Ответить").clicked() {
+                let mut done = false;
+                if ui_kit::row(ui, Icon::Reply, "Ответить", theme::TEXT) {
                     acts.push(Act::Reply(m.clone()));
-                    ui.close_menu();
+                    done = true;
                 }
-                if !text(m, "text").is_empty() && ui.button("Копировать текст").clicked() {
+                if !text(m, "text").is_empty() && ui_kit::row(ui, Icon::Copy, "Копировать текст", theme::TEXT) {
                     acts.push(Act::Copy(text(m, "text").to_string()));
-                    ui.close_menu();
+                    done = true;
                 }
-                if own && !text(m, "text").is_empty() && m.get("poll").map_or(true, Value::is_null) && ui.button("Изменить").clicked() {
+                if own && !text(m, "text").is_empty() && m.get("poll").map_or(true, Value::is_null) && ui_kit::row(ui, Icon::Pencil, "Изменить", theme::TEXT) {
                     acts.push(Act::Edit(int(m, "id"), text(m, "text").to_string()));
-                    ui.close_menu();
+                    done = true;
                 }
-                if kind != "dm" && self.can_manage(channel) && ui.button("Закрепить").clicked() {
+                if m.get("poll").map_or(true, Value::is_null) && m["expiresAt"].is_null() && ui_kit::row(ui, Icon::Send, "Переслать", theme::TEXT) {
+                    acts.push(Act::Forward(int(m, "id")));
+                    done = true;
+                }
+                if kind != "dm" && self.can_manage(channel) && ui_kit::row(ui, Icon::Pin, "Закрепить", theme::TEXT) {
                     acts.push(Act::Pin(int(m, "id")));
-                    ui.close_menu();
+                    done = true;
                 }
-                if !own && ui.button("Пожаловаться").clicked() {
+                if !own && ui_kit::row(ui, Icon::Flag, "Пожаловаться", theme::TEXT) {
                     acts.push(Act::Report(m.clone()));
-                    ui.close_menu();
+                    done = true;
                 }
-                if (own || self.can_manage(channel)) && ui.button(RichText::new("Удалить").color(theme::DANGER)).clicked() {
+                if (own || self.can_manage(channel)) && ui_kit::row(ui, Icon::Trash, "Удалить", theme::DANGER) {
                     acts.push(Act::Delete(int(m, "id")));
+                    done = true;
+                }
+                if done {
                     ui.close_menu();
                 }
             });
@@ -431,8 +463,8 @@ impl App {
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
-                ui.label(RichText::new(text(file, "name")).family(crate::theme::bold()).size(13.5));
-                ui.label(RichText::new(size_text(int(file, "size"))).size(12.0).color(theme::MUTED));
+                ui.label(RichText::new(text(file, "name")).family(crate::theme::bold()).size(14.0));
+                ui.label(RichText::new(size_text(int(file, "size"))).size(13.0));
             });
             if crate::ui_kit::soft(ui, "Сохранить").clicked() {
                 acts.push(Act::Save(file.clone()));
@@ -448,6 +480,7 @@ impl App {
                 self.reply_to = None;
                 self.drafts.insert(channel, body);
             }
+            Act::Forward(id) => self.dialogs.extra = Some(crate::ui_extra::Extra::Forward(id)),
             Act::Delete(id) => self.quiet("delete", json!({ "messageId": id })),
             Act::React(id, emoji) => self.quiet("react", json!({ "messageId": id, "emoji": emoji })),
             Act::Pin(id) => self.quiet("pin", json!({ "channelId": channel, "messageId": id })),
@@ -478,12 +511,34 @@ impl App {
         }
         use crate::ui_kit::{self, Icon, Look};
         ui.add_space(10.0);
+        let peer = self.data.peer(&channel);
+        if text(&channel, "kind") == "dm" && self.data.blocked.contains(&peer) {
+            if ui_kit::primary(ui, "Разблокировать", true) {
+                self.quiet("set_block", json!({ "userId": peer, "value": false }));
+            }
+            ui.add_space(10.0);
+            return;
+        }
         let mut close_reply = false;
         let mut close_edit = false;
         if let Some(reply) = self.reply_to.clone() {
             let who = self.data.user_name(int(&reply, "userId"));
             let quoted: String = text(&reply, "text").chars().take(70).collect();
             bar(ui, &format!("Ответ для {who}"), &quoted, &mut close_reply);
+        }
+        if let Some(ttl) = self.ttl.get(&id).copied() {
+            let mut off = false;
+            bar(ui, "Исчезающие сообщения", crate::ui_extra::ttl_label(ttl), &mut off);
+            if off {
+                self.ttl.remove(&id);
+            }
+        }
+        if let Some((_, at)) = self.send_at.filter(|(channel, _)| *channel == id) {
+            let mut off = false;
+            bar(ui, "Отложенная отправка", &crate::ui_extra::fmt_full(at), &mut off);
+            if off {
+                self.send_at = None;
+            }
         }
         if self.editing.is_some() {
             bar(ui, "Изменение сообщения", "", &mut close_edit);
@@ -495,20 +550,62 @@ impl App {
             self.editing = None;
             self.drafts.remove(&id);
         }
+        if self.voices.recording(id) {
+            self.record_bar(ui);
+            ui.add_space(10.0);
+            return;
+        }
         let mut draft = self.drafts.remove(&id).unwrap_or_default();
         let field = egui::Id::new(("composer", id));
         let focused = ui.memory(|m| m.has_focus(field));
         let enter = focused && ui.input_mut(|i| !i.modifiers.shift && i.consume_key(Modifiers::NONE, Key::Enter));
         let mut attach = false;
         let mut send = false;
+        let mut poll = false;
         let mut sticker = None;
-        egui::Frame::none().fill(theme::RAISED).rounding(Rounding::same(26.0)).inner_margin(egui::Margin { left: 8.0, right: 8.0, top: 6.0, bottom: 6.0 }).show(ui, |ui| {
+        ui.horizontal(|ui| {
+        let recordable = draft.trim().is_empty() && self.editing.is_none();
+        let buttons = if recordable { 2.0 } else { 1.0 };
+        let room = ui.available_width() - (48.0 + ui.spacing().item_spacing.x) * buttons;
+        egui::Frame::none().fill(theme::RAISED).rounding(Rounding::same(24.0)).inner_margin(egui::Margin { left: 4.0, right: 4.0, top: 4.0, bottom: 4.0 }).show(ui, |ui| {
+            ui.set_width(room - 8.0);
             ui.horizontal(|ui| {
-                if ui_kit::icon_button(ui, Icon::Plus, 38.0, Look::Ghost).on_hover_text("Прикрепить файл").clicked() {
-                    attach = true;
+                let clip = ui_kit::icon_button(ui, Icon::Clip, theme::TAP, Look::Ghost).on_hover_text("Прикрепить");
+                ui_kit::menu_above(ui, "attach-menu", &clip, |ui| {
+                    if ui_kit::row(ui, Icon::File, "Фото или файл", theme::TEXT) {
+                        attach = true;
+                    }
+                    if ui_kit::row(ui, Icon::Check, "Опрос", theme::TEXT) {
+                        poll = true;
+                    }
+                    if ui_kit::row(ui, Icon::Send, "Отправить позже", theme::TEXT) {
+                        let when = (Local::now() + chrono::Duration::hours(1)).format("%d.%m.%Y %H:%M").to_string();
+                        self.dialogs.extra = Some(crate::ui_extra::Extra::Schedule { channel: id, when });
+                    }
+                    if ui_kit::row(ui, Icon::Trash, "Исчезающие сообщения", theme::TEXT) {
+                        self.dialogs.extra = Some(crate::ui_extra::Extra::Ttl(id));
+                    }
+                    if ui_kit::row(ui, Icon::File, "Отложенные", theme::TEXT) {
+                        self.open_scheduled(id);
+                    }
+                });
+                // поля самого ввода (по 6 с боков) в ширину не входят
+                let width = ui.available_width() - theme::TAP - ui.spacing().item_spacing.x - 12.0;
+                let edit = egui::TextEdit::multiline(&mut draft)
+                    .id(field)
+                    .hint_text(RichText::new("Сообщение").color(theme::MUTED))
+                    .frame(false)
+                    .desired_rows(1)
+                    .desired_width(width)
+                    .margin(egui::vec2(6.0, 9.0))
+                    .font(egui::FontId::proportional(theme::BODY))
+                    .lock_focus(true);
+                let response = ui.add(edit);
+                if response.changed() && self.last_typing.elapsed().as_secs() >= 3 && !draft.is_empty() {
+                    self.last_typing = crate::rt::Instant::now();
+                    self.quiet("typing", json!({ "channelId": id }));
                 }
-                let can = !draft.trim().is_empty();
-                let smile = ui_kit::icon_button(ui, Icon::Smile, 38.0, Look::Ghost).on_hover_text("Стикеры");
+                let smile = ui_kit::icon_button(ui, Icon::Smile, theme::TAP, Look::Ghost).on_hover_text("Стикеры");
                 let popup = egui::Id::new("sticker-popup");
                 if smile.clicked() {
                     ui.memory_mut(|m| m.toggle_popup(popup));
@@ -517,29 +614,22 @@ impl App {
                     ui.set_min_width(310.0);
                     sticker = crate::stickers::picker(ui);
                 });
-                // поля самого ввода (по 6 с боков) в ширину не входят
-                let width = ui.available_width() - 38.0 - ui.spacing().item_spacing.x - 12.0;
-                let edit = egui::TextEdit::multiline(&mut draft)
-                    .id(field)
-                    .hint_text(RichText::new("Сообщение").color(theme::MUTED))
-                    .frame(false)
-                    .desired_rows(1)
-                    .desired_width(width)
-                    .margin(egui::vec2(6.0, 9.0))
-                    .font(egui::FontId::proportional(15.5))
-                    .lock_focus(true);
-                let response = ui.add(edit);
-                if response.changed() && self.last_typing.elapsed().as_secs() >= 3 && !draft.is_empty() {
-                    self.last_typing = std::time::Instant::now();
-                    self.quiet("typing", json!({ "channelId": id }));
-                }
-                ui.add_enabled_ui(can, |ui| {
-                    if ui_kit::icon_button(ui, Icon::Send, 38.0, Look::Solid).clicked() {
-                        send = true;
-                    }
-                });
             });
         });
+        if recordable && draft.trim().is_empty() {
+            if ui_kit::icon_button(ui, Icon::Camera, 48.0, Look::Ghost).on_hover_text("Записать кружок").clicked() {
+                self.start_circle(id);
+            }
+            if ui_kit::icon_button(ui, Icon::Mic, 48.0, Look::Solid).on_hover_text("Записать голосовое").clicked() {
+                self.start_voice(id);
+            }
+        } else if ui_kit::icon_button(ui, Icon::Send, 48.0, Look::Solid).on_hover_text("Отправить").clicked() {
+            send = true;
+        }
+        });
+        if poll {
+            self.dialogs.poll = Some((id, String::new(), vec![String::new(), String::new()], false));
+        }
         if let Some(name) = sticker {
             self.send_sticker(id, name);
         }
@@ -561,7 +651,7 @@ impl App {
             self.picking = Some(id);
             crate::platform::pick_file();
         }
-        ui.add_space(12.0);
+        ui.add_space(10.0);
     }
 }
 

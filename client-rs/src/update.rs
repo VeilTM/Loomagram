@@ -15,6 +15,9 @@ pub struct Info {
 }
 
 static HTTP: Lazy<reqwest::Client> = Lazy::new(|| {
+    #[cfg(target_arch = "wasm32")]
+    return reqwest::Client::new(); // веб-версию обновляет сервер, этим клиентом там не пользуются
+    #[cfg(not(target_arch = "wasm32"))]
     reqwest::Client::builder().connect_timeout(Duration::from_secs(8)).timeout(Duration::from_secs(120)).user_agent("Loomagram-desktop").build().expect("http")
 });
 
@@ -43,6 +46,10 @@ pub fn current() -> &'static str {
 
 /// Новее ли выпуск на GitHub, чем эта программа. Любая ошибка сети — просто «нет».
 pub async fn check() -> Option<Info> {
+    // веб-версия всегда та, что отдаёт сервер
+    if cfg!(target_arch = "wasm32") {
+        return None;
+    }
     let release: Value = HTTP.get(latest_url()).header("Accept", "application/vnd.github+json").send().await.ok()?.error_for_status().ok()?.json().await.ok()?;
     let version = release.get("tag_name")?.as_str()?.trim_start_matches('v').to_string();
     if !newer(&version, current()) {

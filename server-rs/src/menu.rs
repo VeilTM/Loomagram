@@ -114,11 +114,29 @@ fn systemd() -> bool {
     cfg!(target_os = "linux") && Path::new("/run/systemd/system").is_dir()
 }
 
+/// Служба, поставленная в домашнюю папку без sudo (`systemctl --user`).
+fn user_service() -> bool {
+    std::env::var("HOME").map_or(false, |home| Path::new(&home).join(".config/systemd/user/loomagram.service").is_file())
+}
+
+/// systemctl или journalctl, нацеленные на нашу службу: из пакета или пользовательскую.
+fn service_tool(program: &str, before: &[&str], after: &[&str]) -> Command {
+    let mut command = Command::new(program);
+    let unit = if user_service() {
+        command.arg("--user");
+        "loomagram"
+    } else {
+        "loomagram-server"
+    };
+    command.args(before).arg(unit).args(after);
+    command
+}
+
 fn service_state() -> String {
     if !systemd() {
         return "служба systemd не найдена (сервер запускается вручную)".into();
     }
-    let out = Command::new("systemctl").args(["is-active", "loomagram-server"]).output();
+    let out = service_tool("systemctl", &["is-active"], &[]).output();
     match out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()) {
         Ok(s) if s == "active" => "работает".into(),
         Ok(s) if !s.is_empty() => format!("не работает ({s})"),
@@ -131,7 +149,7 @@ fn restart_service() {
         println!("Службы systemd здесь нет. Остановите сервер и запустите его заново.");
         return;
     }
-    match Command::new("systemctl").args(["restart", "loomagram-server"]).status() {
+    match service_tool("systemctl", &["restart"], &[]).status() {
         Ok(s) if s.success() => println!("Сервер перезапущен."),
         _ => println!("Не удалось перезапустить службу. Запустите меню через sudo."),
     }
@@ -212,7 +230,13 @@ fn setup_port(data: &Path) {
 }
 
 fn make_backup(data: &Path) {
-    let default = if cfg!(windows) { "backup".to_string() } else { "/var/backups/loomagram".to_string() };
+    let default = if cfg!(windows) {
+        "backup".to_string()
+    } else if user_service() {
+        format!("{}/loomagram-backups", std::env::var("HOME").unwrap_or_default())
+    } else {
+        "/var/backups/loomagram".to_string()
+    };
     let answer = ask(&format!("Куда сохранить копию (Enter — {default}): "));
     let target = if answer.is_empty() { default } else { answer };
     let _ = std::fs::create_dir_all(&target);
@@ -236,7 +260,7 @@ fn show_logs() {
         println!("Журнал есть только у службы systemd.");
         return;
     }
-    let _ = Command::new("journalctl").args(["-u", "loomagram-server", "-n", "40", "--no-pager"]).status();
+    let _ = service_tool("journalctl", &["-u"], &["-n", "40", "--no-pager"]).status();
 }
 
 pub async fn run(data: &Path, invite: &str, version: &str) {

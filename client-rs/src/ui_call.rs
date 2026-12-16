@@ -29,13 +29,13 @@ pub struct CallUi {
     /// Экран звонка убран, человек читает переписку.
     pub minimized: bool,
     /// Когда в звонке появился собеседник: отсюда идёт время разговора.
-    since: Option<std::time::Instant>,
+    since: Option<crate::rt::Instant>,
     last_count: usize,
     silent_share: bool,
     sent_camera: bool,
     sent_screen: bool,
     #[cfg(debug_assertions)]
-    debug_ring: Option<std::time::Instant>,
+    debug_ring: Option<crate::rt::Instant>,
 }
 
 impl App {
@@ -154,6 +154,14 @@ impl App {
             }
             ctx.request_repaint_after(Duration::from_millis(60));
         }
+        if let Some(call) = &self.call {
+            call.set_denoise(self.settings.denoise);
+            // «говорить по нажатию»: клавиша работает и когда открыта игра
+            if self.settings.ptt && cfg!(windows) {
+                call.set_muted(call.deafened() || !crate::platform::talk_key_down());
+                ctx.request_repaint_after(Duration::from_millis(30));
+            }
+        }
         let ringing = self.ringing();
         self.callui.notified.retain(|id| ringing.contains(id));
         match (ringing.first(), self.callui.ring.is_some()) {
@@ -169,7 +177,7 @@ impl App {
         #[cfg(debug_assertions)]
         if let (Some(&id), Ok(wait)) = (ringing.first(), std::env::var("LOOMAGRAM_DEBUG_ACCEPT")) {
             let wait: u64 = wait.parse().unwrap_or(4);
-            let since = *self.callui.debug_ring.get_or_insert_with(std::time::Instant::now);
+            let since = *self.callui.debug_ring.get_or_insert_with(crate::rt::Instant::now);
             if since.elapsed().as_secs() >= wait {
                 self.select(id);
                 self.start_call(id);
@@ -270,7 +278,7 @@ impl App {
         let title = channel.as_ref().map(|c| self.data.title(c)).unwrap_or_default();
         let joined = self.callui.joined;
         if room.len() >= 2 && self.callui.since.is_none() {
-            self.callui.since = Some(std::time::Instant::now());
+            self.callui.since = Some(crate::rt::Instant::now());
         }
 
         // чужие экраны и камеры, своя камера — чтобы видеть, что уходит собеседникам
@@ -465,6 +473,11 @@ impl App {
             leave = true;
         }
 
+        let corner = egui::Rect::from_min_size(screen.right_top() + vec2(-52.0, 12.0), vec2(40.0, 40.0));
+        let mut top = ui.new_child(egui::UiBuilder::new().max_rect(corner));
+        if joined && ui_kit::icon_button(&mut top, Icon::Headphones, 40.0, ui_kit::Look::Ghost).on_hover_text("Громкость участников").clicked() {
+            self.dialogs.extra = Some(crate::ui_extra::Extra::Volumes);
+        }
         if minimize {
             self.callui.minimized = true;
             // в свёрнутом виде открываем чат, из которого идёт звонок

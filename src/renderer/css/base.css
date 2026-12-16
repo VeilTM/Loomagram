@@ -179,3 +179,11 @@ input[type="color"]::-webkit-color-swatch { border: 2px solid var(--side); borde
 
 .steps { margin: 0; padding-left: 18px; }
 .modal-body > * { flex: none; }
+
+/* знак: два сцепленных кольца */
+.mark { gap: 0; height: auto; }
+.mark i, .mark i:nth-child(n) { box-sizing: border-box; width: 18px; height: 18px; border: 4px solid var(--amber); border-radius: 50%; background: none; }
+.mark i:nth-child(2) { margin-left: -9px; opacity: .72; }
+.mark i:nth-child(n+3) { display: none; }
+.mark-live i, .mark-live i:nth-child(n) { width: 44px; height: 44px !important; border-width: 11px; animation: none; }
+.mark-live i:nth-child(2) { margin-left: -22px; }

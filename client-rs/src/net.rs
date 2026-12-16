@@ -1,18 +1,17 @@
 //! Соединение с сервером: WebSocket, запросы с rid, переподключение и шифрование на границе.
 use crate::{api, e2e};
-use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
     sync::{atomic::{AtomicUsize, Ordering}, mpsc::Sender, Arc},
     time::Duration,
 };
-use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
-use tokio_tungstenite::tungstenite::Message as Frame;
+use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender, WeakUnboundedSender};
+use crate::{rt, socket::{self, Incoming as Frame}};
 
 pub enum Cmd {
     Request { tag: u64, t: String, data: Value },
-    Upload { tag: u64, channel_id: i64, name: String, mime: String, bytes: Vec<u8>, text: String, reply_to: Option<i64> },
+    Upload { tag: u64, channel_id: i64, name: String, mime: String, bytes: Vec<u8>, text: String, extra: Value },
     Download { tag: u64, file: Value },
     EnterCode { tag: u64, code: String },
     StartOver { tag: u64 },
@@ -61,6 +60,8 @@ type Pending = HashMap<u64, Waiting>;
 
 struct Waiting {
     tag: Option<u64>,
+    /// Чат запроса: нужен, чтобы расшифровать отложенные сообщения.
+    channel: i64,
     t: String,
     internal: Option<Internal>,
 }
@@ -71,7 +72,7 @@ enum Internal {
 }
 
 enum Done {
-    Upload { tag: u64, channel_id: i64, text: String, reply_to: Option<i64>, meta: Option<Value>, result: Result<Value, String> },
+    Upload { tag: u64, channel_id: i64, text: String, extra: Value, meta: Option<Value>, result: Result<Value, String> },
 }
 
 /// Куда складывать события для интерфейса и как его разбудить.
@@ -88,19 +89,20 @@ impl Sink {
     }
 }
 
-pub fn spawn(rt: &tokio::runtime::Handle, link: Link, sink: Sink) -> UnboundedSender<Cmd> {
+pub fn spawn(rt: &rt::Rt, link: Link, sink: Sink) -> UnboundedSender<Cmd> {
     let (tx, rx) = unbounded_channel();
-    rt.spawn(run(link, rx, sink));
+    let again = tx.downgrade(); // чтобы вернуть себе запрос после подготовки
+    rt.spawn(run(link, rx, sink, again));
     tx
 }
 
-async fn run(link: Link, mut cmds: UnboundedReceiver<Cmd>, sink: Sink) {
+async fn run(link: Link, mut cmds: UnboundedReceiver<Cmd>, sink: Sink, again: WeakUnboundedSender<Cmd>) {
     let emit = |event: Event| sink.emit(event);
     let mut session = e2e::Session::new();
     let mut backoff = 1u64;
     loop {
         emit(Event::Conn(Conn::Connecting));
-        match connect(&link, &mut session, &mut cmds, &sink).await {
+        match connect(&link, &mut session, &mut cmds, &sink, &again).await {
             Outcome::Stop => return,
             Outcome::AuthLost => {
                 emit(Event::AuthLost);
@@ -109,7 +111,7 @@ async fn run(link: Link, mut cmds: UnboundedReceiver<Cmd>, sink: Sink) {
             Outcome::Lost(reason) => {
                 emit(Event::Conn(Conn::Offline(reason)));
                 // запросы, пришедшие пока нет связи, получают отказ сразу
-                let wait = tokio::time::sleep(Duration::from_secs(backoff));
+                let wait = rt::sleep(Duration::from_secs(backoff));
                 tokio::pin!(wait);
                 loop {
                     tokio::select! {
@@ -135,17 +137,15 @@ enum Outcome {
     Lost(String),
 }
 
-async fn connect(link: &Link, session: &mut e2e::Session, cmds: &mut UnboundedReceiver<Cmd>, sink: &Sink) -> Outcome {
+async fn connect(link: &Link, session: &mut e2e::Session, cmds: &mut UnboundedReceiver<Cmd>, sink: &Sink, again: &WeakUnboundedSender<Cmd>) -> Outcome {
     let emit = |event: Event| sink.emit(event);
     if let Err(error) = api::probe(&link.url, &link.public_key).await {
         return Outcome::Lost(error);
     }
-    let (socket, _) = match tokio_tungstenite::connect_async(api::ws_url(&link.url)).await {
-        Ok(ok) => ok,
-        Err(_) => return Outcome::Lost("Не удалось подключиться к серверу".into()),
+    let Some((mut write, mut read)) = socket::connect(&api::ws_url(&link.url)).await else {
+        return Outcome::Lost("Не удалось подключиться к серверу".into());
     };
-    let (mut write, mut read) = socket.split();
-    if write.send(Frame::text(json!({ "t": "auth", "token": link.token, "media": 1, "camera": 1 }).to_string())).await.is_err() {
+    if !write.text(json!({ "t": "auth", "token": link.token, "media": 1, "camera": 1 }).to_string()).await {
         return Outcome::Lost("Связь оборвалась".into());
     }
     let (done_tx, mut done_rx) = unbounded_channel::<Done>();
@@ -154,26 +154,29 @@ async fn connect(link: &Link, session: &mut e2e::Session, cmds: &mut UnboundedRe
     let mut online = false;
     let mut voice_channel: Option<i64> = None;
     let mut route: Option<std::sync::mpsc::Sender<Vec<u8>>> = None;
-    let mut ticker = tokio::time::interval(Duration::from_secs(25));
-    let mut last_seen = tokio::time::Instant::now();
+    let mut last_seen = rt::Instant::now();
+    let mut next_ping = Box::pin(rt::sleep(Duration::from_secs(25)));
 
     macro_rules! send_request {
         ($tag:expr, $t:expr, $data:expr, $internal:expr) => {{
             rid += 1;
+            let mut channel = 0;
             let frame = {
                 let mut body = $data;
+                channel = body.get("channelId").and_then(Value::as_i64).unwrap_or(0);
                 body["t"] = json!($t);
                 body["rid"] = json!(rid);
                 body.to_string()
             };
-            pending.insert(rid, Waiting { tag: $tag, t: $t.to_string(), internal: $internal });
-            write.send(Frame::text(frame)).await.is_ok()
+            pending.insert(rid, Waiting { tag: $tag, channel, t: $t.to_string(), internal: $internal });
+            write.text(frame).await
         }};
     }
 
     loop {
         tokio::select! {
-            _ = ticker.tick() => {
+            _ = &mut next_ping => {
+                next_ping = Box::pin(rt::sleep(Duration::from_secs(25)));
                 if last_seen.elapsed() > Duration::from_secs(75) {
                     return Outcome::Lost("Сервер перестал отвечать".into());
                 }
@@ -182,16 +185,12 @@ async fn connect(link: &Link, session: &mut e2e::Session, cmds: &mut UnboundedRe
                 }
             }
             frame = read.next() => {
-                last_seen = tokio::time::Instant::now();
+                last_seen = rt::Instant::now();
                 let text = match frame {
-                    Some(Ok(Frame::Text(text))) => text,
-                    Some(Ok(Frame::Close(close))) => {
-                        if close.map_or(false, |c| u16::from(c.code) == 4001) {
-                            return Outcome::AuthLost;
-                        }
-                        return Outcome::Lost("Сервер закрыл соединение".into());
-                    }
-                    Some(Ok(Frame::Binary(bytes))) => {
+                    Some(Frame::Text(text)) => text,
+                    Some(Frame::Closed(Some(4001))) => return Outcome::AuthLost,
+                    Some(Frame::Closed(_)) => return Outcome::Lost("Сервер закрыл соединение".into()),
+                    Some(Frame::Binary(bytes)) => {
                         if let (Some(channel), Some(route)) = (voice_channel, &route) {
                             if let Some(open) = session.open_frame(channel, &bytes) {
                                 let _ = route.send(open);
@@ -199,8 +198,8 @@ async fn connect(link: &Link, session: &mut e2e::Session, cmds: &mut UnboundedRe
                         }
                         continue;
                     }
-                    Some(Ok(_)) => continue, // пинги
-                    _ => return Outcome::Lost("Связь оборвалась".into()),
+                    Some(Frame::Other) => continue, // пинги
+                    None => return Outcome::Lost("Связь оборвалась".into()),
                 };
                 let Ok(mut msg) = serde_json::from_str::<Value>(&text) else { continue };
                 let kind = msg.get("t").and_then(Value::as_str).unwrap_or("").to_string();
@@ -250,6 +249,9 @@ async fn connect(link: &Link, session: &mut e2e::Session, cmds: &mut UnboundedRe
                         }
                         continue;
                     }
+                    if w.t == "scheduled" {
+                        session.open_scheduled(w.channel, &mut msg);
+                    }
                     if let Some(tag) = w.tag {
                         emit(Event::Reply { tag, result: Ok(msg) });
                     }
@@ -258,7 +260,7 @@ async fn connect(link: &Link, session: &mut e2e::Session, cmds: &mut UnboundedRe
                 emit(Event::Push(msg));
             }
             done = done_rx.recv() => {
-                let Some(Done::Upload { tag, channel_id, text, reply_to, meta, result }) = done else { continue };
+                let Some(Done::Upload { tag, channel_id, text, extra, meta, result }) = done else { continue };
                 match result {
                     Err(error) => emit(Event::Reply { tag, result: Err(error) }),
                     Ok(file) => {
@@ -267,8 +269,9 @@ async fn connect(link: &Link, session: &mut e2e::Session, cmds: &mut UnboundedRe
                             session.uploaded(&id, meta);
                         }
                         let mut request = json!({ "channelId": channel_id, "text": text, "fileId": id });
-                        if let Some(r) = reply_to {
-                            request["replyTo"] = json!(r);
+                        // ответ, срок жизни, время отправки, вид вложения
+                        for (key, value) in extra.as_object().into_iter().flatten() {
+                            request[key] = value.clone();
                         }
                         match session.outgoing("send", request) {
                             Ok((t, data)) => {
@@ -285,8 +288,18 @@ async fn connect(link: &Link, session: &mut e2e::Session, cmds: &mut UnboundedRe
                 let Some(cmd) = cmd else { return Outcome::Stop };
                 match cmd {
                     Cmd::Stop => {
-                        let _ = write.close().await;
+                        write.close().await;
                         return Outcome::Stop;
+                    }
+                    // сообщение со ссылкой сначала получает карточку страницы и возвращается сюда же
+                    Cmd::Request { tag, t, data } if t == "send" && data.get("preview").is_none() && data["text"].as_str().and_then(crate::preview::first_link).is_some() => {
+                        let url = data["text"].as_str().and_then(crate::preview::first_link).unwrap_or_default().to_string();
+                        let Some(back) = again.upgrade() else { continue };
+                        rt::detach(async move {
+                            let mut data = data;
+                            data["preview"] = crate::preview::fetch(url).await.unwrap_or(Value::Null);
+                            let _ = back.send(Cmd::Request { tag, t, data });
+                        });
                     }
                     Cmd::Request { tag, t, data } => match session.outgoing(&t, data) {
                         Ok((t, data)) => {
@@ -296,23 +309,23 @@ async fn connect(link: &Link, session: &mut e2e::Session, cmds: &mut UnboundedRe
                         }
                         Err(error) => emit(Event::Reply { tag, result: Err(error) }),
                     },
-                    Cmd::Upload { tag, channel_id, name, mime, bytes, text, reply_to } => {
+                    Cmd::Upload { tag, channel_id, name, mime, bytes, text, extra } => {
                         let (name, mime, bytes, meta) = match session.seal_file(channel_id, &name, &mime, &bytes) {
                             Ok(Some((sealed, meta))) => ("file.bin".to_string(), "application/octet-stream".to_string(), sealed, Some(meta)),
                             Ok(None) => (name, mime, bytes, None),
                             Err(error) => { emit(Event::Reply { tag, result: Err(error) }); continue; }
                         };
                         let (url, token, tx) = (link.url.clone(), link.token.clone(), done_tx.clone());
-                        tokio::spawn(async move {
+                        rt::detach(async move {
                             let result = api::upload(&url, &token, &name, &mime, bytes).await;
-                            let _ = tx.send(Done::Upload { tag, channel_id, text, reply_to, meta, result });
+                            let _ = tx.send(Done::Upload { tag, channel_id, text, extra, meta, result });
                         });
                     }
                     Cmd::Download { tag, file } => {
                         let url = link.url.clone();
                         let sink = sink.clone();
                         let id = file.get("id").and_then(Value::as_str).unwrap_or("").to_string();
-                        tokio::spawn(async move {
+                        rt::detach(async move {
                             let result = match api::download(&url, &id).await {
                                 Ok(bytes) if file.get("e2e").is_some() => e2e::Session::open_file(&file, &bytes).ok_or_else(|| "Файл не расшифровался".to_string()),
                                 other => other,
@@ -344,7 +357,7 @@ async fn connect(link: &Link, session: &mut e2e::Session, cmds: &mut UnboundedRe
                     Cmd::Media { packet, backlog } => {
                         backlog.fetch_sub(packet.len().min(backlog.load(Ordering::Relaxed)), Ordering::Relaxed);
                         if let Some(sealed) = voice_channel.and_then(|c| session.seal_frame(c, &packet)) {
-                            if write.send(Frame::binary(sealed)).await.is_err() {
+                            if !write.binary(sealed).await {
                                 return Outcome::Lost("Связь оборвалась".into());
                             }
                         }

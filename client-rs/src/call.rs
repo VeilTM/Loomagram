@@ -57,6 +57,9 @@ pub struct Shared {
     backlog: Arc<AtomicUsize>,
     started: Instant,
     speaking: Mutex<HashMap<u32, Instant>>,
+    /// Громкость участников: 1.0 — как пришло, 0 — не слышно.
+    volumes: Mutex<HashMap<u32, f32>>,
+    denoise: AtomicBool,
     voices: Mutex<HashMap<(u32, u8), Voice>>,
     videos: Mutex<HashMap<(u32, u8), Arc<Mutex<Picture>>>>,
     error: Mutex<Option<String>>,
@@ -106,6 +109,8 @@ impl Call {
             backlog: Arc::new(AtomicUsize::new(0)),
             started: Instant::now(),
             speaking: Mutex::new(HashMap::new()),
+            volumes: Mutex::new(HashMap::new()),
+            denoise: AtomicBool::new(true),
             voices: Mutex::new(HashMap::new()),
             videos: Mutex::new(HashMap::new()),
             error: Mutex::new(None),
@@ -140,6 +145,18 @@ impl Call {
         let shared = self.shared.clone();
         thread::spawn(move || receiver_thread(shared, route_rx));
         self.shared.want_key.store(true, Ordering::Relaxed);
+    }
+
+    pub fn set_volume(&self, user_id: i64, volume: f32) {
+        self.shared.volumes.lock().unwrap().insert(user_id as u32, volume.clamp(0.0, 2.0));
+    }
+
+    pub fn volume(&self, user_id: i64) -> f32 {
+        self.shared.volumes.lock().unwrap().get(&(user_id as u32)).copied().unwrap_or(1.0)
+    }
+
+    pub fn set_denoise(&self, on: bool) {
+        self.shared.denoise.store(on, Ordering::Relaxed);
     }
 
     pub fn muted(&self) -> bool {
@@ -357,7 +374,7 @@ fn level(pcm: &[f32]) -> f32 {
 
 // ---------- перевод частоты ----------
 
-struct Resampler {
+pub(crate) struct Resampler {
     channels: usize,
     step: f64,
     pos: f64,
@@ -365,11 +382,11 @@ struct Resampler {
 }
 
 impl Resampler {
-    fn new(channels: usize, from: u32, to: u32) -> Self {
+    pub(crate) fn new(channels: usize, from: u32, to: u32) -> Self {
         Self { channels, step: from as f64 / to as f64, pos: 0.0, last: vec![0.0; channels] }
     }
 
-    fn push(&mut self, input: &[f32], out: &mut Vec<f32>) {
+    pub(crate) fn push(&mut self, input: &[f32], out: &mut Vec<f32>) {
         let ch = self.channels;
         let n = input.len() / ch;
         if n == 0 {
@@ -399,7 +416,7 @@ fn fail(shared: &Shared, text: impl Into<String>) {
     }
 }
 
-fn build_input<T>(device: &cpal::Device, config: &cpal::StreamConfig, mut on_pcm: impl FnMut(&[f32]) + Send + 'static) -> Result<cpal::Stream, cpal::BuildStreamError>
+pub(crate) fn build_input<T>(device: &cpal::Device, config: &cpal::StreamConfig, mut on_pcm: impl FnMut(&[f32]) + Send + 'static) -> Result<cpal::Stream, cpal::BuildStreamError>
 where
     T: SizedSample,
     f32: FromSample<T>,
@@ -417,7 +434,7 @@ where
     )
 }
 
-fn build_output<T>(device: &cpal::Device, config: &cpal::StreamConfig, mut fill: impl FnMut(&mut [f32], usize) + Send + 'static) -> Result<cpal::Stream, cpal::BuildStreamError>
+pub(crate) fn build_output<T>(device: &cpal::Device, config: &cpal::StreamConfig, mut fill: impl FnMut(&mut [f32], usize) + Send + 'static) -> Result<cpal::Stream, cpal::BuildStreamError>
 where
     T: SizedSample + FromSample<f32>,
 {
@@ -449,6 +466,7 @@ macro_rules! by_format {
         }
     };
 }
+pub(crate) use by_format;
 
 /// Держит открытыми микрофон и динамики, пока идёт звонок (потоки cpal нельзя передавать между потоками).
 fn audio_thread(shared: Arc<Shared>, pcm_tx: mpsc::SyncSender<Vec<f32>>) {
@@ -506,7 +524,9 @@ fn audio_thread(shared: Arc<Shared>, pcm_tx: mpsc::SyncSender<Vec<f32>>) {
                     let mut mixed = vec![0.0f32; FRAME];
                     if !state.deafened.load(Ordering::Relaxed) {
                         let mut voices = state.voices.lock().unwrap();
-                        for voice in voices.values_mut() {
+                        let volumes = state.volumes.lock().unwrap();
+                        for (key, voice) in voices.iter_mut() {
+                            let volume = volumes.get(&key.0).copied().unwrap_or(1.0);
                             if !voice.ready && voice.queue.len() >= PREBUFFER {
                                 voice.ready = true;
                             }
@@ -515,7 +535,7 @@ fn audio_thread(shared: Arc<Shared>, pcm_tx: mpsc::SyncSender<Vec<f32>>) {
                             }
                             for slot in mixed.iter_mut() {
                                 match voice.queue.pop_front() {
-                                    Some(s) => *slot += s,
+                                    Some(s) => *slot += s * volume,
                                     None => {
                                         voice.ready = false;
                                         break;
@@ -568,14 +588,34 @@ fn audio_thread(shared: Arc<Shared>, pcm_tx: mpsc::SyncSender<Vec<f32>>) {
 
 // ---------- отправка звука ----------
 
+/// Убирает шум (вентилятор, клавиатуру, улицу). Сеть обучена на кусках по 480 отсчётов в диапазоне 16-битного звука.
+fn denoise(state: &mut nnnoiseless::DenoiseState, pcm: &mut [f32]) {
+    let size = nnnoiseless::DenoiseState::FRAME_SIZE;
+    let mut input = [0.0f32; nnnoiseless::DenoiseState::FRAME_SIZE];
+    let mut output = [0.0f32; nnnoiseless::DenoiseState::FRAME_SIZE];
+    for chunk in pcm.chunks_exact_mut(size) {
+        for (to, from) in input.iter_mut().zip(chunk.iter()) {
+            *to = from * 32767.0;
+        }
+        state.process_frame(&mut output, &input);
+        for (to, from) in chunk.iter_mut().zip(output.iter()) {
+            *to = from / 32767.0;
+        }
+    }
+}
+
 fn encoder_thread(shared: Arc<Shared>, pcm_rx: mpsc::Receiver<Vec<f32>>, tx: UnboundedSender<Cmd>) {
     let Ok(mut encoder) = opus::Encoder::new(RATE, opus::Channels::Mono, opus::Application::Voip) else { return };
     let _ = encoder.set_bitrate(opus::Bitrate::Bits(40_000));
     let mut out = vec![0u8; 1500];
+    let mut suppressor = nnnoiseless::DenoiseState::new();
     while shared.running.load(Ordering::Relaxed) {
-        let Ok(pcm) = pcm_rx.recv_timeout(Duration::from_millis(200)) else { continue };
+        let Ok(mut pcm) = pcm_rx.recv_timeout(Duration::from_millis(200)) else { continue };
         if shared.muted.load(Ordering::Relaxed) || shared.deafened.load(Ordering::Relaxed) {
             continue;
+        }
+        if shared.denoise.load(Ordering::Relaxed) {
+            denoise(&mut suppressor, &mut pcm);
         }
         if level(&pcm) > SPEAKING_LEVEL {
             shared.speaking.lock().unwrap().insert(shared.me, Instant::now());
@@ -1009,19 +1049,19 @@ fn open_camera() -> Result<nokhwa::Camera, nokhwa::NokhwaError> {
 }
 
 /// Кадр камеры, уже переведённый в RGBA: ширина, высота, точки.
-type Frame = (usize, usize, Vec<u8>);
+pub(crate) type Frame = (usize, usize, Vec<u8>);
 
 #[cfg(not(target_os = "android"))]
-struct Camera(nokhwa::Camera);
+pub(crate) struct Camera(nokhwa::Camera);
 
 #[cfg(not(target_os = "android"))]
 impl Camera {
-    fn open() -> Result<Camera, String> {
+    pub(crate) fn open() -> Result<Camera, String> {
         open_camera().map(Camera).map_err(|e| e.to_string())
     }
 
     /// Ждёт следующий кадр; `None` — кадр не разобрался, берём следующий.
-    fn frame(&mut self) -> Result<Option<Frame>, String> {
+    pub(crate) fn frame(&mut self) -> Result<Option<Frame>, String> {
         let frame = self.0.frame().map_err(|e| e.to_string())?;
         let size = frame.resolution();
         Ok(camera_rgba(frame.source_frame_format(), frame.buffer(), size.width() as usize, size.height() as usize))
@@ -1029,18 +1069,18 @@ impl Camera {
 }
 
 #[cfg(target_os = "android")]
-struct Camera {
+pub(crate) struct Camera {
     silent_since: Instant,
 }
 
 #[cfg(target_os = "android")]
 impl Camera {
-    fn open() -> Result<Camera, String> {
+    pub(crate) fn open() -> Result<Camera, String> {
         crate::platform::android::start_camera();
         Ok(Camera { silent_since: Instant::now() })
     }
 
-    fn frame(&mut self) -> Result<Option<Frame>, String> {
+    pub(crate) fn frame(&mut self) -> Result<Option<Frame>, String> {
         thread::sleep(Duration::from_millis(15));
         let Some((i420, w, h, rotation)) = crate::platform::android::take_frame() else {
             // первые секунды человек может отвечать на вопрос о доступе к камере

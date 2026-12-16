@@ -3,17 +3,23 @@ use eframe::egui::{self, Color32, FontData, FontDefinitions, FontFamily, Roundin
 
 pub const CANVAS: Color32 = Color32::from_rgb(0x0b, 0x0b, 0x0c);
 pub const DEEP: Color32 = Color32::from_rgb(0x11, 0x11, 0x12);
-pub const SIDE: Color32 = Color32::from_rgb(0x16, 0x16, 0x17);
-pub const MAIN: Color32 = Color32::from_rgb(0x13, 0x13, 0x14);
-pub const RAISED: Color32 = Color32::from_rgb(0x1f, 0x1f, 0x21);
-pub const HOVER: Color32 = Color32::from_rgb(0x28, 0x28, 0x2b);
+pub const SIDE: Color32 = Color32::from_rgb(0x18, 0x18, 0x1a);
+pub const MAIN: Color32 = Color32::from_rgb(0x0e, 0x0e, 0x10);
+pub const RAISED: Color32 = Color32::from_rgb(0x23, 0x23, 0x26);
+pub const HOVER: Color32 = Color32::from_rgb(0x2e, 0x2e, 0x32);
 pub const LINE: Color32 = Color32::from_rgb(0x2b, 0x2b, 0x2e);
 pub const TEXT: Color32 = Color32::from_rgb(0xf1, 0xf1, 0xf2);
 pub const SOFT: Color32 = Color32::from_rgb(0xc9, 0xc9, 0xcc);
-pub const MUTED: Color32 = Color32::from_rgb(0x8b, 0x8b, 0x91);
+pub const MUTED: Color32 = Color32::from_rgb(0x9a, 0x9a, 0xa1);
 pub const ACCENT: Color32 = Color32::from_rgb(0xed, 0xed, 0xee);
 pub const ACCENT_INK: Color32 = Color32::from_rgb(0x0b, 0x0b, 0x0c);
-pub const OWN: Color32 = Color32::from_rgb(0x2d, 0x2d, 0x30);
+pub const OWN: Color32 = Color32::from_rgb(0xe9, 0xe9, 0xec);
+/// Приглушённый текст на своём (светлом) облачке.
+pub const PAPER_MUTED: Color32 = Color32::from_rgb(0x66, 0x66, 0x6d);
+/// Размеры, общие для всех экранов: кнопка-значок, основной и второстепенный текст.
+pub const TAP: f32 = 40.0;
+pub const BODY: f32 = 15.5;
+pub const SECONDARY: f32 = 13.5;
 pub const DANGER: Color32 = Color32::from_rgb(0xe2, 0x70, 0x6a);
 
 pub fn bold() -> FontFamily {
@@ -113,13 +119,13 @@ pub fn apply(ctx: &egui::Context) {
     let mut style: Style = (*ctx.style()).clone();
     style.spacing.item_spacing = egui::vec2(8.0, 8.0);
     style.spacing.button_padding = egui::vec2(14.0, 8.0);
-    style.spacing.interact_size.y = 34.0;
+    style.spacing.interact_size.y = 36.0;
     style.spacing.menu_margin = egui::Margin::same(8.0);
     style.spacing.window_margin = egui::Margin::same(20.0);
     style.spacing.scroll = egui::style::ScrollStyle::floating();
     style.spacing.scroll.bar_width = 6.0;
-    style.text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(15.0));
-    style.text_styles.insert(egui::TextStyle::Button, egui::FontId::proportional(14.5));
+    style.text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(BODY));
+    style.text_styles.insert(egui::TextStyle::Button, egui::FontId::proportional(15.0));
     style.text_styles.insert(egui::TextStyle::Small, egui::FontId::proportional(12.0));
     style.text_styles.insert(egui::TextStyle::Heading, egui::FontId::new(22.0, bold()));
     style.visuals = visuals;
@@ -141,4 +147,18 @@ pub fn color(text: Option<&str>) -> Color32 {
 pub fn ink_on(bg: Color32) -> Color32 {
     let l = 0.299 * bg.r() as f32 + 0.587 * bg.g() as f32 + 0.114 * bg.b() as f32;
     if l > 150.0 { ACCENT_INK } else { Color32::WHITE }
+}
+
+/// Внутри своего облачка всё рисуется тёмным по светлому.
+pub fn paper(ui: &mut egui::Ui) {
+    let v = ui.visuals_mut();
+    v.override_text_color = Some(ACCENT_INK);
+    v.hyperlink_color = Color32::from_rgb(0x1f, 0x4f, 0x9c);
+    for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active] {
+        w.bg_fill = Color32::from_black_alpha(20);
+        w.weak_bg_fill = Color32::from_black_alpha(20);
+        w.fg_stroke = Stroke::new(1.0_f32, ACCENT_INK);
+    }
+    v.widgets.hovered.weak_bg_fill = Color32::from_black_alpha(36);
+    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, ACCENT_INK);
 }

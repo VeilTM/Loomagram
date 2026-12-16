@@ -13,6 +13,10 @@ pub fn parse(text: &str) -> Result<Invite, String> {
     let clean: String = text.split_whitespace().collect();
     let parts: Vec<&str> = clean.split('.').collect();
     let bad = || "Это не похоже на код приглашения Loomagram. Скопируйте код целиком.".to_string();
+    // веб-версия получает от своего сервера не приглашение, а сразу ключ и код доступа
+    if let ["vgw", public_key, access_token] = parts[..] {
+        return Ok(Invite { public_key: public_key.into(), access_token: access_token.into() });
+    }
     if parts.len() != 3 || parts[0] != "vg1" {
         return Err(bad());
     }

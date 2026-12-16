@@ -414,6 +414,15 @@ impl Session {
         }
     }
 
+    /// Отложенные сообщения личного чата сервер хранит зашифрованными: для списка читаем их здесь.
+    pub fn open_scheduled(&mut self, channel_id: i64, reply: &mut Value) {
+        let me = self.me;
+        for item in reply["items"].as_array_mut().into_iter().flatten() {
+            let Some(enc) = item.get("enc").and_then(Value::as_str).map(String::from) else { continue };
+            item["text"] = json!(self.unseal(channel_id, me, &enc).map(|p| summary(&p)).unwrap_or_else(|| BROKEN.into()));
+        }
+    }
+
     pub fn open_message(&mut self, message: &mut Value) {
         let Some(channel_id) = id_of(message, "channelId") else { return };
         if self.channels.get(&channel_id).map(|c| c.0.as_str()) != Some("dm") {
@@ -436,6 +445,15 @@ impl Session {
                     message["preview"] = p.get("l").cloned().unwrap_or(Value::Null);
                     message["media"] = p.get("m").cloned().unwrap_or(Value::Null);
                     message["duration"] = p.get("d").cloned().unwrap_or(Value::Null);
+                    // вопрос и варианты опроса сервер не видит: возвращаем их из шифра
+                    if let (Some(question), Some(options)) = (p.pointer("/p/question").cloned(), p.pointer("/p/options").and_then(Value::as_array)) {
+                        if message["poll"].is_object() {
+                            message["poll"]["question"] = question;
+                            for (i, option) in message["poll"]["options"].as_array_mut().into_iter().flatten().enumerate() {
+                                option["text"] = options.get(i).cloned().unwrap_or(json!(""));
+                            }
+                        }
+                    }
                     if message.get("file").map_or(false, |f| !f.is_null()) {
                         if let Some(f) = p.get("f") {
                             message["file"] = json!({
@@ -631,15 +649,22 @@ impl Session {
                     return Ok((t.into(), request));
                 }
                 let file_id = request.get("fileId").and_then(Value::as_str).map(String::from);
-                let payload = json!({
-                    "x": request.get("text").and_then(Value::as_str).filter(|x| !x.is_empty()),
-                    "f": file_id.as_ref().and_then(|f| self.pending.get(f)),
-                });
+                // всё содержимое уходит внутрь шифра: открытыми сервер такие поля не принимает
+                let mut payload = serde_json::Map::new();
                 let mut sent = request.clone();
-                if let Some(o) = sent.as_object_mut() {
-                    o.remove("text");
-                    o.remove("preview");
+                let o = sent.as_object_mut().ok_or("нет данных")?;
+                for (field, key) in [("text", "x"), ("sticker", "s"), ("poll", "p"), ("media", "m"), ("duration", "d"), ("preview", "l")] {
+                    if let Some(value) = o.remove(field).filter(|v| !v.is_null() && v.as_str() != Some("")) {
+                        payload.insert(key.into(), value);
+                    }
                 }
+                if let Some(f) = file_id.as_ref().and_then(|f| self.pending.get(f)) {
+                    payload.insert("f".into(), json!(f));
+                }
+                if let Some(poll) = payload.get("p") {
+                    sent["poll"] = json!({ "n": poll["options"].as_array().map_or(0, Vec::len), "multi": poll["multi"] == json!(true) });
+                }
+                let payload = Value::Object(payload);
                 sent["enc"] = json!(self.seal(channel_id, &payload)?);
                 Ok((t.into(), sent))
             }
@@ -759,6 +784,11 @@ mod tests {
         assert_eq!(message["sealed"], true);
 
         // и обратно: то, что запечатали мы, читается тем же способом
+        // стикер и опрос не должны уезжать открытыми
+        let (_, sticker) = session.outgoing("send", json!({ "channelId": 5, "sticker": "ok" })).unwrap();
+        assert!(sticker.get("sticker").is_none() && sticker["enc"].is_string());
+        let (_, poll) = session.outgoing("send", json!({ "channelId": 5, "poll": { "question": "Когда?", "options": ["Сейчас", "Потом"], "multi": false } })).unwrap();
+        assert_eq!(poll["poll"], json!({ "n": 2, "multi": false }));
         let (t, sent) = session.outgoing("send", json!({ "channelId": 5, "text": "Ответ из Rust" })).unwrap();
         assert_eq!(t, "send");
         assert!(sent["enc"].as_str().unwrap().starts_with("e2e1."));

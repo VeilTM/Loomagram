@@ -77,6 +77,40 @@ pub fn open(data: &[u8]) -> Option<Vec<u8>> {
     cipher.decrypt(Nonce::from_slice(&data[..12]), &data[12..]).ok()
 }
 
+#[cfg(target_arch = "wasm32")]
+fn storage() -> Option<web_sys::Storage> {
+    web_sys::window()?.local_storage().ok()?
+}
+
+/// В браузере то же, что и в веб-версии раньше: хранилище страницы, доступное только этому сайту.
+#[cfg(target_arch = "wasm32")]
+pub fn write(name: &str, data: &[u8]) {
+    use base64::Engine;
+    if let Some(storage) = storage() {
+        let _ = storage.set_item(&format!("loomagram:{name}"), &base64::engine::general_purpose::STANDARD.encode(data));
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn read(name: &str) -> Option<Vec<u8>> {
+    use base64::Engine;
+    let text = storage()?.get_item(&format!("loomagram:{name}")).ok()??;
+    base64::engine::general_purpose::STANDARD.decode(text).ok()
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn remove(name: &str) {
+    if let Some(storage) = storage() {
+        let _ = storage.remove_item(&format!("loomagram:{name}"));
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn remove(name: &str) {
+    let _ = std::fs::remove_file(crate::config::dir().join(name));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub fn write(name: &str, data: &[u8]) {
     let file = crate::config::dir().join(name);
     let sealed = seal(data);
@@ -89,6 +123,7 @@ pub fn write(name: &str, data: &[u8]) {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn read(name: &str) -> Option<Vec<u8>> {
     open(&std::fs::read(crate::config::dir().join(name)).ok()?)
 }

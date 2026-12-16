@@ -10,6 +10,22 @@ pub struct Build {
     pub admin: bool,
 }
 
+#[cfg(target_arch = "wasm32")]
+static WEB: std::sync::OnceLock<(String, Option<String>)> = std::sync::OnceLock::new();
+
+/// Веб-версия берёт адрес из своей страницы, а ключ и код доступа — у сервера.
+#[cfg(target_arch = "wasm32")]
+pub fn set_web(origin: String, invite: Option<String>) {
+    let _ = WEB.set((origin, invite));
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn build() -> Build {
+    let (url, invite) = WEB.get().cloned().unwrap_or_default();
+    Build { invite, url: Some(url), admin: false }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub fn build() -> Build {
     serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/client.json"))).unwrap_or_default()
 }
@@ -22,7 +38,14 @@ pub fn set_dir(dir: PathBuf) {
     let _ = DIR.set(dir);
 }
 
+/// В браузере папок нет: всё лежит в хранилище страницы (см. vault).
+#[cfg(target_arch = "wasm32")]
+pub fn dir() -> PathBuf {
+    PathBuf::new()
+}
+
 /// Папка данных: свой каталог, чтобы не мешать клиенту на Electron.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn dir() -> PathBuf {
     let dir = DIR
         .get()
@@ -49,5 +72,5 @@ pub fn save_session(session: &Session) {
 }
 
 pub fn clear_session() {
-    let _ = std::fs::remove_file(dir().join("session.bin"));
+    crate::vault::remove("session.bin");
 }

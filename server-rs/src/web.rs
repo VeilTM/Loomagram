@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 fn content_type(path: &Path) -> &'static str {
     match path.extension().and_then(|e| e.to_str()).unwrap_or("") {
         "html" => "text/html; charset=utf-8",
+        "wasm" => "application/wasm",
         "js" => "text/javascript; charset=utf-8",
         "css" => "text/css; charset=utf-8",
         "png" => "image/png",
@@ -105,8 +106,17 @@ impl Ctx {
         }
         if pathname == "/web.json" {
             // код доступа и так есть в каждой раздаваемой программе: веб-версии он нужен для входа
-            let body = serde_json::json!({"accessToken": self.identity.access_token}).to_string().into_bytes();
+            let body = serde_json::json!({"accessToken": self.identity.access_token, "publicKey": self.identity.public_key}).to_string().into_bytes();
             return Some(send(method, StatusCode::OK, body, "application/json; charset=utf-8", "no-store"));
+        }
+        // веб-версия на Rust: пока рядом со старой, по своему адресу
+        if pathname == "/rust" {
+            return Some(Response::builder().status(StatusCode::MOVED_PERMANENTLY).header(header::LOCATION, "/rust/").body(Body::empty()).unwrap());
+        }
+        if let Some(rest) = pathname.strip_prefix("/rust/") {
+            let file = inside(&self.assets.join("webapp"), if rest.is_empty() { "index.html" } else { rest })?;
+            let bytes = std::fs::read(&file).ok()?;
+            return Some(send(method, StatusCode::OK, bytes, content_type(&file), "no-cache"));
         }
         let pathname = if pathname == "/manifest.webmanifest" { "/phone/manifest.webmanifest" } else { pathname };
         let file = if let Some(rest) = pathname.strip_prefix("/site/") {

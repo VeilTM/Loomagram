@@ -21,14 +21,38 @@ pub enum Icon {
     Smile,
     Phone,
     PhoneDown,
+    Menu,
+    Clip,
+    Pencil,
+    Users,
+    Megaphone,
+    UserPlus,
+    Bookmark,
+    Help,
+    Shield,
+    Logout,
+    Reply,
+    Copy,
+    Pin,
+    Trash,
+    Flag,
+    Download,
+    File,
+    Bell,
+    BellOff,
+    Key,
+    Power,
 }
 
 /// Значок рисуется на сетке 24x24, масштабируется до `size`.
 pub fn paint(ui: &Ui, center: Pos2, size: f32, icon: Icon, color: Color32) {
+    paint_on(ui.painter(), center, size, icon, color);
+}
+
+pub fn paint_on(painter: &egui::Painter, center: Pos2, size: f32, icon: Icon, color: Color32) {
     let u = size / 24.0;
     let p = |x: f32, y: f32| center + vec2(x - 12.0, y - 12.0) * u;
     let stroke = Stroke::new(2.0 * u.max(0.75), color);
-    let painter = ui.painter();
     let line = |points: Vec<Pos2>, width: f32| {
         painter.add(Shape::line(points, Stroke::new(width * u.max(0.75), color)));
     };
@@ -105,6 +129,94 @@ pub fn paint(ui: &Ui, center: Pos2, size: f32, icon: Icon, color: Color32) {
             for side in [-1.0f32, 1.0] {
                 line(vec![at(side * 8.2, -0.8), at(side * 7.4, 3.0)], 4.6);
             }
+        }
+        Icon::Menu => {
+            for y in [6.5, 12.0, 17.5] {
+                line(vec![p(4.0, y), p(20.0, y)], 2.0);
+            }
+        }
+        Icon::Clip => line(vec![p(18.5, 11.0), p(11.0, 18.5), p(7.0, 18.5), p(4.5, 15.0), p(5.5, 12.0), p(14.0, 3.8), p(17.0, 3.8), p(19.0, 6.5), p(18.0, 9.0), p(10.5, 16.0), p(8.5, 16.0), p(8.0, 14.0), p(14.5, 7.5)], 1.9),
+        Icon::Pencil => {
+            line(vec![p(4.5, 19.5), p(5.5, 14.5), p(15.5, 4.5), p(19.5, 8.5), p(9.5, 18.5), p(4.5, 19.5)], 2.0);
+            line(vec![p(13.0, 7.0), p(17.0, 11.0)], 2.0);
+        }
+        Icon::Users => {
+            painter.circle_stroke(p(9.0, 8.5), 3.5 * u, stroke);
+            painter.circle_stroke(p(17.0, 9.5), 2.5 * u, stroke);
+            line(vec![p(3.0, 19.5), p(3.8, 16.0), p(6.0, 14.5), p(12.0, 14.5), p(14.2, 16.0), p(15.0, 19.5)], 2.0);
+            line(vec![p(17.0, 14.5), p(19.5, 15.5), p(21.0, 19.0)], 2.0);
+        }
+        Icon::Megaphone => {
+            line(vec![p(4.0, 9.5), p(9.0, 9.5), p(18.0, 4.5), p(18.0, 18.5), p(9.0, 14.0), p(4.0, 14.0), p(4.0, 9.5)], 2.0);
+            line(vec![p(7.0, 14.5), p(8.5, 20.0), p(11.0, 20.0)], 2.0);
+        }
+        Icon::UserPlus => {
+            painter.circle_stroke(p(10.0, 8.0), 4.0 * u, stroke);
+            line(vec![p(3.0, 20.0), p(4.0, 16.0), p(7.0, 14.5), p(13.0, 14.5), p(16.0, 16.0)], 2.0);
+            line(vec![p(18.5, 8.0), p(18.5, 14.0)], 2.0);
+            line(vec![p(15.5, 11.0), p(21.5, 11.0)], 2.0);
+        }
+        Icon::Bookmark => line(vec![p(6.0, 4.0), p(18.0, 4.0), p(18.0, 20.0), p(12.0, 15.5), p(6.0, 20.0), p(6.0, 4.0)], 2.0),
+        Icon::Help => {
+            painter.circle_stroke(p(12.0, 12.0), 8.5 * u, stroke);
+            line(vec![p(9.5, 9.5), p(10.5, 7.8), p(12.0, 7.3), p(13.8, 8.0), p(14.5, 9.7), p(12.0, 12.2), p(12.0, 13.5)], 1.9);
+            painter.circle_filled(p(12.0, 16.5), 1.2 * u, color);
+        }
+        Icon::Shield => {
+            line(vec![p(12.0, 3.0), p(19.5, 6.0), p(19.0, 13.0), p(16.0, 18.0), p(12.0, 21.0), p(8.0, 18.0), p(5.0, 13.0), p(4.5, 6.0), p(12.0, 3.0)], 2.0);
+            line(vec![p(8.8, 12.0), p(11.0, 14.2), p(15.3, 9.8)], 2.0);
+        }
+        Icon::Logout => {
+            line(vec![p(10.0, 4.0), p(5.0, 4.0), p(5.0, 20.0), p(10.0, 20.0)], 2.0);
+            line(vec![p(9.5, 12.0), p(19.5, 12.0)], 2.0);
+            line(vec![p(15.5, 8.0), p(19.5, 12.0), p(15.5, 16.0)], 2.0);
+        }
+        Icon::Reply => {
+            line(vec![p(9.0, 6.0), p(4.0, 11.0), p(9.0, 16.0)], 2.0);
+            line(vec![p(4.5, 11.0), p(14.0, 11.0), p(18.0, 13.0), p(19.5, 18.0)], 2.0);
+        }
+        Icon::Copy => {
+            painter.rect_stroke(Rect::from_min_max(p(8.5, 8.5), p(19.5, 20.0)), Rounding::same(2.5 * u), stroke);
+            line(vec![p(15.0, 5.0), p(14.0, 4.0), p(5.5, 4.0), p(4.5, 5.0), p(4.5, 14.5), p(5.8, 15.5)], 2.0);
+        }
+        Icon::Pin => {
+            line(vec![p(9.0, 4.0), p(15.0, 4.0), p(14.3, 10.0), p(17.5, 14.0), p(6.5, 14.0), p(9.7, 10.0), p(9.0, 4.0)], 2.0);
+            line(vec![p(12.0, 14.0), p(12.0, 21.0)], 2.0);
+        }
+        Icon::Trash => {
+            line(vec![p(4.0, 7.0), p(20.0, 7.0)], 2.0);
+            line(vec![p(9.0, 7.0), p(9.5, 4.0), p(14.5, 4.0), p(15.0, 7.0)], 2.0);
+            line(vec![p(6.0, 7.0), p(7.0, 20.0), p(17.0, 20.0), p(18.0, 7.0)], 2.0);
+            line(vec![p(10.0, 11.0), p(10.2, 16.0)], 1.8);
+            line(vec![p(14.0, 11.0), p(13.8, 16.0)], 1.8);
+        }
+        Icon::Flag => {
+            line(vec![p(5.5, 21.0), p(5.5, 4.0)], 2.0);
+            line(vec![p(5.5, 4.5), p(18.5, 4.5), p(15.5, 9.0), p(18.5, 13.5), p(5.5, 13.5)], 2.0);
+        }
+        Icon::Download => {
+            line(vec![p(12.0, 4.0), p(12.0, 15.0)], 2.2);
+            line(vec![p(7.0, 10.5), p(12.0, 15.5), p(17.0, 10.5)], 2.2);
+            line(vec![p(5.0, 20.0), p(19.0, 20.0)], 2.2);
+        }
+        Icon::File => {
+            line(vec![p(13.5, 3.5), p(6.0, 3.5), p(6.0, 20.5), p(18.0, 20.5), p(18.0, 8.0), p(13.5, 3.5), p(13.5, 8.0), p(18.0, 8.0)], 2.0);
+        }
+        Icon::Bell | Icon::BellOff => {
+            line(vec![p(4.5, 17.0), p(6.5, 14.5), p(6.5, 10.0), p(8.0, 6.5), p(12.0, 5.0), p(16.0, 6.5), p(17.5, 10.0), p(17.5, 14.5), p(19.5, 17.0), p(4.5, 17.0)], 2.0);
+            line(vec![p(10.0, 20.0), p(14.0, 20.0)], 2.0);
+            if icon == Icon::BellOff {
+                line(vec![p(4.0, 4.0), p(20.0, 20.0)], 2.4);
+            }
+        }
+        Icon::Key => {
+            painter.circle_stroke(p(8.0, 12.0), 4.5 * u, stroke);
+            line(vec![p(12.5, 12.0), p(21.0, 12.0), p(21.0, 16.0)], 2.0);
+            line(vec![p(17.0, 12.0), p(17.0, 15.0)], 2.0);
+        }
+        Icon::Power => {
+            line(vec![p(12.0, 3.5), p(12.0, 11.0)], 2.2);
+            line(vec![p(8.0, 6.5), p(5.3, 10.0), p(5.0, 13.5), p(6.5, 17.0), p(9.5, 19.5), p(12.0, 20.0), p(14.5, 19.5), p(17.5, 17.0), p(19.0, 13.5), p(18.7, 10.0), p(16.0, 6.5)], 2.0);
         }
         Icon::Smile => {
             painter.circle_stroke(p(12.0, 12.0), 8.5 * u, stroke);
@@ -234,6 +346,64 @@ pub fn menu(ui: &mut Ui, id: &str, anchor: &Response, content: impl FnOnce(&mut 
     });
 }
 
+/// Всплывающее меню над значком (для кнопок у нижнего края).
+pub fn menu_above(ui: &mut Ui, id: &str, anchor: &Response, content: impl FnOnce(&mut Ui)) {
+    let id = egui::Id::new(id);
+    if anchor.clicked() {
+        ui.memory_mut(|m| m.toggle_popup(id));
+    }
+    egui::popup::popup_above_or_below_widget(ui, id, anchor, egui::AboveOrBelow::Above, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+        ui.set_min_width(220.0);
+        content(ui);
+    });
+}
+
+/// Узор на фоне переписки: редкие бледные значки, как обои в Telegram.
+pub fn wallpaper(ui: &Ui, area: Rect, style: u8) {
+    const ICONS: [Icon; 8] = [Icon::Send, Icon::Smile, Icon::Lock, Icon::Phone, Icon::Camera, Icon::Bell, Icon::Bookmark, Icon::Key];
+    const STEP: f32 = 92.0;
+    let ink = Color32::from_rgb(0x1c, 0x1c, 0x20);
+    let painter = ui.painter().with_clip_rect(area);
+    if style == 0 {
+        return;
+    }
+    if style >= 2 {
+        let step = if style == 2 { 22.0 } else { 36.0 };
+        let mut y = area.top();
+        while y < area.bottom() {
+            if style == 3 {
+                painter.hline(area.x_range(), y, Stroke::new(1.0_f32, ink));
+            } else {
+                let mut x = area.left() + step / 2.0;
+                while x < area.right() {
+                    painter.circle_filled(pos2(x, y), 1.4, ink);
+                    x += step;
+                }
+            }
+            y += step;
+        }
+        let mut x = area.left();
+        while style == 3 && x < area.right() {
+            painter.vline(x, area.y_range(), Stroke::new(1.0_f32, ink));
+            x += step;
+        }
+        return;
+    }
+    let mut row = 0;
+    let mut y = area.top() + 30.0;
+    while y < area.bottom() + STEP / 2.0 {
+        let mut column = 0;
+        let mut x = area.left() + if row % 2 == 0 { 30.0 } else { 30.0 + STEP / 2.0 };
+        while x < area.right() + STEP / 2.0 {
+            paint_on(&painter, pos2(x, y), 30.0, ICONS[(row * 3 + column) % ICONS.len()], ink);
+            x += STEP;
+            column += 1;
+        }
+        y += STEP * 0.8;
+        row += 1;
+    }
+}
+
 /// Пункт меню: плоский, на всю ширину.
 pub fn item(ui: &mut Ui, label: &str) -> bool {
     item_colored(ui, label, theme::TEXT)
@@ -247,6 +417,42 @@ pub fn item_colored(ui: &mut Ui, label: &str, color: Color32) -> bool {
     }
     ui.painter().text(rect.left_center() + vec2(12.0, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(14.5), color);
     response.clicked()
+}
+
+/// Пункт меню со значком слева: так устроены боковое меню и меню сообщения.
+pub fn row(ui: &mut Ui, icon: Icon, label: &str, color: Color32) -> bool {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::click());
+    if response.hovered() {
+        ui.painter().rect_filled(rect, Rounding::same(10.0), theme::HOVER);
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let ink = if color == theme::TEXT { theme::SOFT } else { color };
+    paint(ui, rect.left_center() + vec2(22.0, 0.0), 21.0, icon, ink);
+    ui.painter().text(rect.left_center() + vec2(46.0, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(15.0), color);
+    response.clicked()
+}
+
+/// Дата между сообщениями: маленькая плашка по центру.
+pub fn day_pill(ui: &mut Ui, label: &str) {
+    let galley = ui.painter().layout_no_wrap(label.to_string(), FontId::proportional(12.5), theme::SOFT);
+    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
+    let pill = Rect::from_center_size(row.center(), vec2(galley.size().x + 24.0, 22.0));
+    ui.painter().rect_filled(pill, Rounding::same(11.0), theme::RAISED);
+    ui.painter().galley(pill.center() - galley.size() / 2.0, galley, theme::SOFT);
+}
+
+/// Переключатель с подписью.
+pub fn toggle(ui: &mut Ui, on: &mut bool, label: &str) {
+    let (row, response) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
+    if response.clicked() {
+        *on = !*on;
+    }
+    let track = Rect::from_min_size(row.right_center() - vec2(40.0, 11.0), vec2(40.0, 22.0));
+    ui.painter().rect_filled(track, Rounding::same(11.0), if *on { theme::ACCENT } else { theme::HOVER });
+    let knob = pos2(if *on { track.right() - 11.0 } else { track.left() + 11.0 }, track.center().y);
+    ui.painter().circle_filled(knob, 8.0, if *on { theme::ACCENT_INK } else { theme::SOFT });
+    ui.painter().text(row.left_center(), Align2::LEFT_CENTER, label, FontId::proportional(14.5), theme::TEXT);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand);
 }
 
 /// Ссылка-текст: приглушённая, при наведении светлеет.

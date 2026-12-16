@@ -5,6 +5,7 @@ use crate::{
     net::{self, Cmd, Conn, Event, Link, Sink},
     state::{int, text, Data},
 };
+use crate::rt::Instant;
 use eframe::egui;
 use serde_json::{json, Value};
 use std::{
@@ -13,7 +14,7 @@ use std::{
         mpsc::{channel, Receiver},
         Arc,
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -57,6 +58,11 @@ pub enum Pend {
     Overview,
     Ticket(i64),
     Report,
+    Invite(i64),
+    Bots,
+    /// Ответ с ключом бота (юзернейм).
+    BotKey(String),
+    Scheduled,
 }
 
 pub enum Img {
@@ -90,10 +96,13 @@ pub struct Dialogs {
     pub search_scope: Option<i64>,
     pub confirm_delete: Option<i64>,
     pub confirm_logout: bool,
+    pub extra: Option<crate::ui_extra::Extra>,
+    /// Новый опрос: чат, вопрос, варианты, можно выбрать несколько.
+    pub poll: Option<(i64, String, Vec<String>, bool)>,
 }
 
 pub struct App {
-    pub rt: tokio::runtime::Runtime,
+    pub rt: crate::rt::Rt,
     pub sink: Sink,
     pub rx: Receiver<Event>,
     pub cmd: Option<UnboundedSender<Cmd>>,
@@ -131,6 +140,14 @@ pub struct App {
     pub start_hidden: bool,
     /// Окно узкое, как на телефоне.
     pub narrow: bool,
+    /// Открыто боковое меню.
+    pub drawer: bool,
+    /// Срок жизни новых сообщений по чатам.
+    pub ttl: HashMap<i64, i64>,
+    /// (чат, время): следующее сообщение в этот чат отправить позже.
+    pub send_at: Option<(i64, i64)>,
+    pub voices: crate::ui_voice::Voices,
+    pub settings: crate::settings::Settings,
     /// Чат, в который уйдёт выбранный файл.
     pub picking: Option<i64>,
 }
@@ -139,7 +156,7 @@ impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         crate::theme::apply(&cc.egui_ctx);
         egui_extras::install_image_loaders(&cc.egui_ctx);
-        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("runtime");
+        let rt = crate::rt::Rt::new();
         let (tx, rx) = channel();
         let ctx = cc.egui_ctx.clone();
         let repaint_ctx = ctx.clone();
@@ -151,9 +168,10 @@ impl App {
             data: Data::default(), conn: Conn::Connecting, ready: false, selected: None, folder: Folder::All, filter: String::new(),
             drafts: HashMap::new(), reply_to: None, editing: None, tag: 0, pend: HashMap::new(), images: HashMap::new(),
             image_tags: HashMap::new(), saves: HashMap::new(), toasts: vec![], dialogs: Dialogs::default(),
-            last_typing: Instant::now() - Duration::from_secs(10), stick: true, focused: true, ctx, build, call: None, callui: Default::default(), update: None, updating: false, staff: Default::default(), tray: crate::desktop::tray(cc), start_hidden: std::env::args().any(|a| a == "--hidden"), narrow: false, picking: None,
+            last_typing: Instant::now().checked_sub(Duration::from_secs(10)).unwrap_or_else(Instant::now), stick: true, focused: true, ctx, build, call: None, callui: Default::default(), update: None, updating: false, staff: Default::default(), tray: crate::desktop::tray(cc), start_hidden: std::env::args().any(|a| a == "--hidden"), narrow: false, picking: None, drawer: false, ttl: HashMap::new(), send_at: None, voices: Default::default(), settings: crate::settings::load(),
         };
         app.watch_updates();
+        app.ctx.set_zoom_factor(app.settings.scale);
         match session {
             Some(s) => {
                 app.session = Some(s);
@@ -174,7 +192,7 @@ impl App {
                 if let Some(info) = crate::update::check().await {
                     sink.emit(Event::Update(info));
                 }
-                tokio::time::sleep(Duration::from_secs(6 * 3600)).await;
+                crate::rt::sleep(Duration::from_secs(6 * 3600)).await;
             }
         });
     }
@@ -200,7 +218,10 @@ impl App {
     #[cfg(target_os = "android")]
     pub fn close_overlay(&mut self) -> bool {
         let dialogs = &self.dialogs;
-        let open = dialogs.new_chat.is_some() || dialogs.find.is_some() || dialogs.search.is_some() || dialogs.confirm_delete.is_some() || dialogs.confirm_logout;
+        let open = dialogs.new_chat.is_some() || dialogs.find.is_some() || dialogs.search.is_some() || dialogs.confirm_delete.is_some() || dialogs.confirm_logout || dialogs.poll.is_some() || dialogs.direct.is_some() || dialogs.profile.is_some() || dialogs.new_code.is_some() || dialogs.enter_code.is_some() || dialogs.security.is_some() || dialogs.extra.is_some();
+        if std::mem::take(&mut self.drawer) {
+            return true;
+        }
         let other = self.ctx.memory(|m| m.any_popup_open());
         if other {
             self.ctx.memory_mut(|m| m.close_popup());
@@ -233,7 +254,7 @@ impl App {
             return;
         };
         self.ready = false;
-        self.cmd = Some(net::spawn(self.rt.handle(), Link { url: session.url, token: session.token, public_key: parsed.public_key }, self.sink.clone()));
+        self.cmd = Some(net::spawn(&self.rt, Link { url: session.url, token: session.token, public_key: parsed.public_key }, self.sink.clone()));
     }
 
     pub fn logout(&mut self, message: &str) {
@@ -243,7 +264,7 @@ impl App {
             let _ = cmd.send(Cmd::Stop);
         }
         config::clear_session();
-        let _ = std::fs::remove_file(config::dir().join(format!("e2e-{}.bin", self.data.me_id()))); // копия секрета на сервере: вернётся при входе
+        crate::vault::remove(&format!("e2e-{}.bin", self.data.me_id())); // копия секрета на сервере: вернётся при входе
         self.session = None;
         self.data = Data::default();
         self.selected = None;
@@ -325,6 +346,7 @@ impl App {
         if let Some(reply) = self.reply_to.take() {
             data["replyTo"] = reply["id"].clone();
         }
+        self.send_options(channel, &mut data);
         self.stick = true;
         self.request("send", data, Pend::Send);
     }
@@ -334,6 +356,7 @@ impl App {
         if let Some(reply) = self.reply_to.take() {
             data["replyTo"] = reply["id"].clone();
         }
+        self.send_options(channel, &mut data);
         self.stick = true;
         self.request("send", data, Pend::Send);
     }
@@ -343,18 +366,26 @@ impl App {
             self.toast("Не удалось прочитать файл");
             return;
         };
+        let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "file".into());
+        self.send_bytes(channel, name, bytes);
+    }
+
+    pub fn send_bytes(&mut self, channel: i64, name: String, bytes: Vec<u8>) {
         if bytes.len() > 50 * 1024 * 1024 {
             self.toast("Файл больше 50 МБ");
             return;
         }
-        let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "file".into());
         let mime = guess_mime(&name);
         let tag = self.next_tag();
         self.pend.insert(tag, Pend::Send);
-        let reply_to = self.reply_to.take().map(|r| int(&r, "id"));
+        let mut extra = json!({});
+        if let Some(reply) = self.reply_to.take() {
+            extra["replyTo"] = reply["id"].clone();
+        }
+        self.send_options(channel, &mut extra);
         self.stick = true;
         if let Some(cmd) = &self.cmd {
-            let _ = cmd.send(Cmd::Upload { tag, channel_id: channel, name, mime, bytes, text: String::new(), reply_to });
+            let _ = cmd.send(Cmd::Upload { tag, channel_id: channel, name, mime, bytes, text: String::new(), extra });
             self.toast("Файл отправляется…");
         }
     }
@@ -378,6 +409,9 @@ impl App {
                     #[cfg(debug_assertions)]
                     match std::env::var("LOOMAGRAM_DEBUG_UI").as_deref() {
                         Ok("panel") => self.open_panel(),
+                        Ok("drawer") => self.drawer = true,
+                        Ok("look") => self.dialogs.extra = Some(crate::ui_extra::Extra::Look),
+                        Ok("poll") => self.dialogs.poll = Some((self.data.channels.first().map_or(0, |c| int(c, "id")), String::new(), vec![String::new(), String::new()], false)),
                         Ok("support") => self.open_support(),
                         Ok("stickers") => self.ctx.memory_mut(|m| m.open_popup(egui::Id::new("sticker-popup"))),
                         _ => {}
@@ -399,9 +433,12 @@ impl App {
                     if let Some(note) = self.data.push(&msg, if self.focused { self.selected } else { None }) {
                         if !note.muted && (!self.focused || self.selected != Some(note.channel_id)) {
                             let (title, body) = (note.title, note.body);
+                            #[cfg(not(target_arch = "wasm32"))]
                             std::thread::spawn(move || {
                                 crate::platform::notify(&title, &body);
                             });
+                            #[cfg(target_arch = "wasm32")]
+                            crate::platform::notify(&title, &body);
                         }
                     }
                     self.staff_push(&msg);
@@ -444,6 +481,9 @@ impl App {
     }
 
     fn bytes(&mut self, tag: u64, result: Result<Vec<u8>, String>) {
+        if self.voice_bytes(tag, &result) {
+            return;
+        }
         if let Some(name) = self.saves.remove(&tag) {
             match result {
                 Ok(bytes) => {
@@ -511,6 +551,9 @@ impl App {
                 }
             }
             Pend::Send => {
+                if let Some(at) = ok.pointer("/scheduled/sendAt").and_then(Value::as_i64) {
+                    self.toast(format!("Отправится {}", crate::ui_extra::fmt_full(at)));
+                }
                 if let Some(m) = ok.get("message").filter(|m| m.is_object()) {
                     self.data.push(&json!({ "t": "message", "message": m }), self.selected);
                 }
@@ -537,6 +580,26 @@ impl App {
                 }
             }
             Pend::Overview => self.staff.overview = ok,
+            Pend::Invite(channel) => {
+                let code = text(&ok, "code").to_string();
+                self.dialogs.extra = Some(crate::ui_extra::Extra::Invite { channel, code });
+            }
+            Pend::Bots => {
+                if let Some(crate::ui_extra::Extra::Bots { list, .. }) = self.dialogs.extra.as_mut() {
+                    *list = ok["bots"].as_array().cloned().unwrap_or_default();
+                }
+            }
+            Pend::BotKey(handle) => {
+                if let Some(bot) = ok.get("bot") {
+                    self.data.users.insert(int(bot, "id"), bot.clone());
+                }
+                self.dialogs.extra = Some(crate::ui_extra::Extra::BotKey { handle, token: text(&ok, "token").to_string() });
+            }
+            Pend::Scheduled => {
+                if let Some(crate::ui_extra::Extra::Scheduled { items, .. }) = self.dialogs.extra.as_mut() {
+                    *items = ok["items"].as_array().cloned().unwrap_or_default();
+                }
+            }
             Pend::Report => self.toast("Жалоба отправлена"),
             Pend::Find => self.dialogs.find = Some(ok["chats"].as_array().cloned().unwrap_or_default()),
             Pend::Users | Pend::Quiet | Pend::Fingerprint | Pend::EnterCode => {
