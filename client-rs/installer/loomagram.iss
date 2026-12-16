@@ -1,4 +1,4 @@
-; Установщик Windows. Сборка: ISCC.exe loomagram.iss /DAppVersion=1.11.3 (рядом должны лежать Loomagram-windows-x64.exe и icon.ico).
+; Установщик Windows. Сборка: ISCC.exe loomagram.iss /DAppVersion=1.11.4 (рядом должны лежать Loomagram-windows-x64.exe и icon.ico).
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif

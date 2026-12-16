@@ -49,7 +49,6 @@ pub fn apply(ctx: &egui::Context) {
         "/usr/share/fonts/truetype/roboto/unhinted/RobotoTTF/Roboto-Regular.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "/usr/share/fonts/TTF/DejaVuSans.ttf",
-        "/system/fonts/Roboto-Regular.ttf",
     ]);
     let semibold = load(&[
         r"C:\Windows\Fonts\seguisb.ttf",
@@ -61,6 +60,13 @@ pub fn apply(ctx: &egui::Context) {
         "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
     ]);
     let display = load(&[r"C:\Windows\Fonts\bahnschrift.ttf"]);
+    // На Android системный шрифт у каждого производителя свой, часто переменный, и буквы рисуются с артефактами:
+    // берём вшитый Roboto, тогда на всех телефонах текст одинаковый.
+    #[cfg(target_os = "android")]
+    let (regular, semibold) = {
+        let _ = (regular, semibold);
+        (Some(include_bytes!("../fonts/Roboto-Regular.ttf").to_vec()), Some(include_bytes!("../fonts/Roboto-SemiBold.ttf").to_vec()))
+    };
     let base = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
     if let Some(bytes) = regular {
         fonts.font_data.insert("system".into(), FontData::from_owned(bytes));
