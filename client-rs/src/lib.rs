@@ -130,7 +130,7 @@ impl App {
         if self.call.is_some() {
             egui::TopBottomPanel::top("call").frame(egui::Frame::none()).show(ctx, |ui| self.show_call_bar(ui));
         }
-        let side = egui::Frame::none().fill(theme::SIDE).inner_margin(egui::Margin { left: 8.0, right: 8.0, top: 10.0, bottom: 4.0 });
+        let side = egui::Frame::none().fill(theme::SIDE).inner_margin(egui::Margin { left: 10.0, right: 10.0, top: 10.0, bottom: 4.0 });
         if !self.narrow {
             egui::SidePanel::left("side").exact_width(352.0).resizable(false).frame(side).show(ctx, |ui| self.show_side(ui));
         }
@@ -204,7 +204,8 @@ impl App {
             return;
         }
         egui::Area::new(egui::Id::new("toasts")).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -70.0]).order(egui::Order::Foreground).show(ctx, |ui| {
-            for (text, _) in &self.toasts {
+            for (text, at) in &self.toasts {
+                ui.set_opacity(ui_kit::appear(ui.ctx(), ("toast", *at), 0.25));
                 egui::Frame::none().fill(theme::RAISED).stroke(egui::Stroke::new(1.0, theme::LINE)).rounding(10.0).inner_margin(egui::Margin::symmetric(14.0, 8.0)).show(ui, |ui| {
                     ui.label(text);
                 });

@@ -10,15 +10,21 @@ use serde_json::{json, Value};
 
 /// Окно поверх экрана: затемнение, карточка с заголовком и крестиком.
 pub(crate) fn modal(ctx: &egui::Context, title: &str, open: &mut bool, body: impl FnOnce(&mut egui::Ui)) {
+    modal_sized(ctx, title, 400.0, open, body);
+}
+
+/// То же окно другой ширины. Ширину задают здесь, а не внутри: иначе крестик остаётся не у края.
+pub(crate) fn modal_sized(ctx: &egui::Context, title: &str, width: f32, open: &mut bool, body: impl FnOnce(&mut egui::Ui)) {
     let screen = ctx.screen_rect();
-    let width = 400f32.min(screen.width() - 48.0);
+    let width = width.min(screen.width() - 48.0);
+    let shown = crate::ui_kit::appear(ctx, ("modal", title), 0.22);
     egui::Area::new(egui::Id::new(("shade", title))).fixed_pos(screen.min).order(egui::Order::Middle).show(ctx, |ui| {
         if ui.allocate_response(screen.size(), egui::Sense::click()).clicked() {
             *open = false;
         }
-        ui.painter().rect_filled(screen, 0.0, egui::Color32::from_black_alpha(140));
+        ui.painter().rect_filled(screen, 0.0, egui::Color32::from_black_alpha((140.0 * shown) as u8));
     });
-    egui::Area::new(egui::Id::new(("modal", title))).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).order(egui::Order::Foreground).show(ctx, |ui| {
+    egui::Area::new(egui::Id::new(("modal", title))).anchor(Align2::CENTER_CENTER, [0.0, (1.0 - shown) * 18.0]).order(egui::Order::Foreground).show(ctx, |ui| {
         egui::Frame::none()
             .fill(theme::SIDE)
             .stroke(egui::Stroke::new(1.0_f32, theme::LINE))

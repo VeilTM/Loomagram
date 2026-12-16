@@ -117,6 +117,7 @@ pub fn apply(ctx: &egui::Context) {
     w.open.bg_fill = HOVER;
     w.open.weak_bg_fill = HOVER;
     let mut style: Style = (*ctx.style()).clone();
+    style.animation_time = 0.18;
     style.spacing.item_spacing = egui::vec2(8.0, 8.0);
     style.spacing.button_padding = egui::vec2(14.0, 8.0);
     style.spacing.interact_size.y = 36.0;

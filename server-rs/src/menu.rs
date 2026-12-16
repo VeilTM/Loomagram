@@ -58,54 +58,13 @@ pub fn configured(data: &Path) -> bool {
     !mail_summary(data).starts_with("НЕ НАСТРОЕНА")
 }
 
-fn cloudflare_summary(data: &Path) -> String {
-    if crate::tunnel::token(data).is_some() { "подключён (сервер сам держит туннель)".into() } else { "НЕ НАСТРОЕН: сайт не откроется из интернета".into() }
-}
-
-async fn setup_cloudflare(data: &Path, port: u16) {
-    println!("\nCloudflare нужен, чтобы сайт и приложение открывались из интернета. cloudflared скачается сам.");
-    println!("\nЧто сделать в браузере (один раз):");
-    println!("  1. Откройте https://one.dash.cloudflare.com → Networks → Tunnels.");
-    println!("  2. Создайте туннель или откройте уже существующий и скопируйте токен");
-    println!("     (длинная строка после слов «cloudflared service install»).");
-    println!("  3. В туннеле на вкладке Public Hostname добавьте адреса, все с типом HTTP и адресом localhost:{port}:");
-    println!("     loomagram.site, web.loomagram.site, api.loomagram.site, calls.loomagram.site, files.loomagram.site");
-    println!("\nВставьте токен или всю команду целиком (Enter — пропустить).");
-    let input = ask("Токен: ");
-    if input.is_empty() {
-        return;
-    }
-    let token = crate::tunnel::clean_token(&input);
-    if !crate::tunnel::valid_token(&token) {
-        println!("Это не похоже на токен туннеля. Ничего не изменено.");
-        return;
-    }
-    match write_file(data, "cloudflare.json", &json!({ "token": token }).to_string(), true) {
-        Ok(()) => {
-            println!("Токен сохранён.");
-            match crate::tunnel::ensure_binary(data).await {
-                Ok(_) => println!("cloudflared готов."),
-                Err(e) => println!("{e}"),
-            }
-            if systemd() && ask("Перезапустить сервер, чтобы туннель заработал? (д/н): ").to_lowercase() == "д" {
-                restart_service();
-            } else if !systemd() {
-                println!("Перезапустите сервер, чтобы туннель заработал.");
-            }
-        }
-        Err(e) => println!("{e}"),
-    }
-}
-
-/// Мастер для самого первого запуска: почта, Cloudflare, приглашение.
+/// Мастер для самого первого запуска: почта и приглашение.
 pub async fn first_run(data: &Path, invite: &str) {
     println!("\n=== Первая настройка Loomagram Server ===");
     println!("Это займёт пару минут. Любой шаг можно пропустить и вернуться к нему позже: запустите программу с аргументом menu.");
-    println!("\n--- Шаг 1 из 2: почта ---");
+    println!("\n--- Почта ---");
     println!("Сервер присылает людям код входа письмом.");
     setup_mail(data).await;
-    println!("\n--- Шаг 2 из 2: доступ из интернета ---");
-    setup_cloudflare(data, current_port(data).unwrap_or(47600)).await;
     println!("\nГотово. Приглашение для людей (его вводят в приложении):\n\n{invite}\n");
     println!("Запускаю сервер. Окно закрывать нельзя, пока сервер нужен.\n");
 }
@@ -269,13 +228,12 @@ pub async fn run(data: &Path, invite: &str, version: &str) {
         println!("Служба:  {}", service_state());
         println!("Порт:    {}", current_port(data).map(|p| p.to_string()).unwrap_or_else(|| "47600".into()));
         println!("Почта:   {}", mail_summary(data));
-        println!("Интернет: {}", cloudflare_summary(data));
+        println!("Интернет: через cloudflared, его запускают отдельно (адрес http://localhost:{})", current_port(data).unwrap_or(47600));
         println!("Данные:  {}", data.display());
         println!();
         println!("  1. Показать приглашение (его вводят в приложении)");
         println!("  2. Настроить почту для кодов входа");
         println!("  3. Сменить порт");
-        println!("  8. Подключить интернет-доступ (Cloudflare)");
         println!("  4. Сделать копию данных");
         println!("  5. Перезапустить сервер");
         println!("  6. Показать журнал (последние строки)");
@@ -288,7 +246,6 @@ pub async fn run(data: &Path, invite: &str, version: &str) {
             }
             "2" => { setup_mail(data).await; pause(); }
             "3" => { setup_port(data); pause(); }
-            "8" => { setup_cloudflare(data, current_port(data).unwrap_or(47600)).await; pause(); }
             "4" => { make_backup(data); pause(); }
             "5" => { restart_service(); pause(); }
             "6" => { show_logs(); pause(); }

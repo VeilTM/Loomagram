@@ -12,7 +12,6 @@ mod hub;
 mod identity;
 mod mail;
 mod menu;
-mod tunnel;
 mod model;
 mod util;
 mod voice;
@@ -160,9 +159,8 @@ async fn run() -> Result<(), String> {
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     println!("[loomagram] сервер запущен на порту {port}, данные: {}", data.display());
     println!("[loomagram] приглашение: {}", ctx.identity.invite);
-    tunnel::supervise(data.clone());
     if std::io::stdin().is_terminal() {
-        println!("[loomagram] настройка (почта, Cloudflare, порт): запустите эту программу с аргументом menu");
+        println!("[loomagram] настройка (почта, порт): запустите эту программу с аргументом menu");
     }
     axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
         .with_graceful_shutdown(shutdown_signal())

@@ -74,6 +74,19 @@ fn content_width(ui: &egui::Ui, m: &Value, kind: &str, own: bool, max: f32) -> f
     w.min(max)
 }
 
+/// Ширина облачка, если текст и время помещаются в одну строку; иначе время уходит вниз.
+fn inline_width(ui: &egui::Ui, m: &Value, ticks: bool, max: f32) -> Option<f32> {
+    let body = text(m, "text");
+    let extra = ["file", "poll", "preview", "replyTo"].iter().any(|k| m[*k].is_object()) || m["forwardedFrom"].is_object() || m["sticker"].is_string() || m["reactions"].as_array().map_or(false, |a| !a.is_empty());
+    if extra || body.is_empty() || body.contains('\n') || body.contains("http") || flag(m, "broken") || flag(m, "plain") || !m["editedAt"].is_null() || !m["expiresAt"].is_null() {
+        return None;
+    }
+    let text_width = ui.fonts(|f| f.layout_no_wrap(body.to_string(), egui::FontId::proportional(15.0), theme::TEXT).size().x);
+    let meta = 36.0 + if ticks { 23.0 } else { 0.0 } + if flag(m, "sealed") { 16.0 } else { 0.0 };
+    let width = text_width + meta + 12.0;
+    (width <= max).then_some(width.ceil())
+}
+
 fn day_of(ms: i64) -> String {
     Local.timestamp_millis_opt(ms).single().map(|d| d.format("%d.%m.%Y").to_string()).unwrap_or_default()
 }
@@ -222,7 +235,21 @@ impl App {
         let list = self.data.messages.remove(&id).unwrap_or_default();
         let more = self.data.more.get(&id).copied().unwrap_or(false);
         let mut acts: Vec<Act> = vec![];
+        let now = ui.input(|i| i.time);
+        let newest = list.iter().map(|m| int(m, "id")).max().unwrap_or(0);
+        let born = ui.data_mut(|d| {
+            let key = egui::Id::new(("born", id));
+            let (seen, mut born) = d.get_temp::<(i64, Vec<(i64, f64)>)>(key).unwrap_or_default();
+            born.retain(|(_, at)| now - at < 0.25);
+            if seen > 0 {
+                born.extend(list.iter().map(|m| int(m, "id")).filter(|m| *m > seen).map(|m| (m, now)));
+            }
+            d.insert_temp(key, (seen.max(newest), born.clone()));
+            born
+        });
+        let shown = crate::ui_kit::appear(ui.ctx(), ("feed", id), 0.22);
         egui::ScrollArea::vertical().id_salt(("feed", id)).auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
+            ui.multiply_opacity(shown);
             ui.add_space(8.0);
             if more {
                 ui.vertical_centered(|ui| {
@@ -242,8 +269,17 @@ impl App {
                     crate::ui_kit::day_pill(ui, &this_day);
                     ui.add_space(4.0);
                 }
-                self.bubble(ui, message, &kind, peer_read, &channel, &mut acts);
-                ui.add_space(2.0);
+                // только что пришедшее сообщение проявляется и подъезжает снизу
+                let age = born.iter().find(|(m, _)| *m == int(message, "id")).map(|(_, at)| ((now - at) / 0.25).clamp(0.0, 1.0) as f32);
+                let t = crate::ui_kit::ease(age.unwrap_or(1.0));
+                ui.scope(|ui| {
+                    ui.multiply_opacity(t);
+                    self.bubble(ui, message, &kind, peer_read, &channel, &mut acts);
+                });
+                ui.add_space(2.0 + (1.0 - t) * 14.0);
+                if t < 1.0 {
+                    ui.ctx().request_repaint();
+                }
             }
             if list.is_empty() && self.ready {
                 ui.add_space(40.0);
@@ -268,7 +304,16 @@ impl App {
             let backdrop = with_backdrop(ui, egui::Id::new(("bubble", int(m, "id"))), |ui| frame
                 .show(ui, |ui| {
                     // ширину облачка считаем по содержимому: разворачивающиеся строки иначе растягивают его на весь экран
-                    let inner = content_width(ui, m, kind, own, max - 26.0);
+                    let mut inner = content_width(ui, m, kind, own, max - 26.0);
+                    let inline = inline_width(ui, m, own && kind == "dm", max - 26.0);
+                    if let Some(line) = inline {
+                        inner = if !own && kind != "dm" {
+                            let name = self.data.user_name(int(m, "userId"));
+                            line.max(ui.fonts(|f| f.layout_no_wrap(name, egui::FontId::proportional(13.0), theme::TEXT).size().x + 4.0))
+                        } else {
+                            line
+                        };
+                    }
                     let faint = if own { theme::PAPER_MUTED } else { theme::MUTED };
                     let soft = if own { theme::ACCENT_INK } else { theme::SOFT };
                     ui.set_width(inner);
@@ -322,7 +367,7 @@ impl App {
                         }
                     }
                     let body = text(m, "text");
-                    if !body.is_empty() {
+                    if inline.is_none() && !body.is_empty() {
                         if flag(m, "broken") {
                             ui.label(RichText::new(body).color(faint).italics());
                         } else {
@@ -359,8 +404,8 @@ impl App {
                             }
                         });
                     }
-                    // время и отметки — в правом нижнем углу облачка; в обратной раскладке первым идёт самое правое
-                    ui.allocate_ui_with_layout(egui::vec2(inner, 16.0), Layout::right_to_left(Align::Center), |ui| {
+                    // время и отметки — в правом нижнем углу; у короткого сообщения в той же строке, что и текст
+                    let marks = |ui: &mut egui::Ui| {
                         use crate::ui_kit::{paint, Icon};
                         ui.spacing_mut().item_spacing.x = 5.0;
                         if own && kind == "dm" {
@@ -386,7 +431,16 @@ impl App {
                         } else if flag(m, "plain") {
                             ui.label(RichText::new("не зашифровано").size(12.0).color(theme::DANGER));
                         }
-                    });
+                    };
+                    if inline.is_some() {
+                        ui.horizontal(|ui| {
+                            ui.add(egui::Label::new(RichText::new(body).size(15.0)).extend());
+                            let rest = egui::vec2(ui.available_width(), 18.0);
+                            ui.allocate_ui_with_layout(rest, Layout::right_to_left(Align::Max), marks);
+                        });
+                    } else {
+                        ui.allocate_ui_with_layout(egui::vec2(inner, 16.0), Layout::right_to_left(Align::Center), marks);
+                    }
                     });
                 })
                 .response

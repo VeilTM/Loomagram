@@ -127,7 +127,7 @@ impl App {
             for (i, (_, label)) in REASONS.iter().enumerate() {
                 ui.radio_value(&mut report.reason, i, *label);
             }
-            ui.add(egui::TextEdit::multiline(&mut report.comment).hint_text("Что произошло (необязательно)").desired_rows(3).desired_width(f32::INFINITY).char_limit(500));
+            crate::ui_kit::text_area(ui, &mut report.comment, "Что произошло (необязательно)", 3, 500);
             ui.label(RichText::new("Команда сервера увидит это сообщение.").size(12.0).color(theme::MUTED));
             send = ui.button(RichText::new("Отправить жалобу").color(theme::DANGER)).clicked();
         });
@@ -148,7 +148,6 @@ impl App {
         let mut open = true;
         let mut send = None;
         crate::ui_dialogs::modal(ctx, "Поддержка", &mut open, |ui| {
-            ui.set_width(400f32.min(ui.ctx().screen_rect().width() - 48.0));
             send = conversation(ui, &mut thread, false, "Напишите, что случилось. Ответ придёт сюда.");
         });
         if let Some(body) = send {
@@ -168,8 +167,7 @@ impl App {
             return;
         }
         let mut open = true;
-        crate::ui_dialogs::modal(ctx, "Панель команды", &mut open, |ui| {
-            ui.set_width(520f32.min(ui.ctx().screen_rect().width() - 48.0));
+        crate::ui_dialogs::modal_sized(ctx, "Панель команды", 560.0, &mut open, |ui| {
             ui.horizontal(|ui| {
                 for (tab, label) in [(Tab::Reports, "Жалобы"), (Tab::Support, "Поддержка"), (Tab::People, "Люди"), (Tab::Stats, "Сводка")] {
                     if ui.selectable_label(self.staff.tab == tab, label).clicked() {
@@ -401,8 +399,9 @@ fn conversation(ui: &mut egui::Ui, thread: &mut Thread, as_staff: bool, empty: &
             ui.add_space(4.0);
         }
     });
-    ui.add(egui::TextEdit::multiline(&mut thread.draft).hint_text("Сообщение…").desired_rows(2).desired_width(f32::INFINITY).char_limit(2000));
-    if ui.button("Отправить").clicked() && !thread.draft.trim().is_empty() {
+    crate::ui_kit::text_area(ui, &mut thread.draft, "Сообщение…", 3, 2000);
+    let ready = !thread.draft.trim().is_empty();
+    if crate::ui_kit::primary(ui, "Отправить", ready) {
         return Some(std::mem::take(&mut thread.draft).trim().to_string());
     }
     None

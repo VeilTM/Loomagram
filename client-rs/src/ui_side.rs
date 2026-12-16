@@ -124,6 +124,7 @@ impl App {
     fn folder_tabs(&mut self, ui: &mut egui::Ui) {
         let folders = [(Folder::All, "Все", ""), (Folder::Direct, "Личные", "dm"), (Folder::Groups, "Группы", "group"), (Folder::Channels, "Каналы", "channel")];
         let width = ui.available_width() / folders.len() as f32;
+        let mut under = None;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             for (folder, label, kind) in folders {
@@ -142,14 +143,20 @@ impl App {
                     ui.painter().text(at, Align2::CENTER_CENTER, unread.min(99).to_string(), FontId::proportional(11.0), if on { theme::ACCENT_INK } else { theme::SOFT });
                 }
                 if on {
-                    let line = egui::Rect::from_min_max(egui::pos2(left, rect.max.y - 3.0), egui::pos2(left + text_width + badge, rect.max.y));
-                    ui.painter().rect_filled(line, Rounding { nw: 3.0, ne: 3.0, sw: 0.0, se: 0.0 }, theme::ACCENT);
+                    under = Some((left, text_width + badge, rect.max.y));
                 }
                 if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     self.folder = folder;
                 }
             }
         });
+        // черта под вкладкой переезжает к выбранной
+        if let Some((left, width, bottom)) = under {
+            let left = ui.ctx().animate_value_with_time(egui::Id::new("tab-left"), left, 0.2);
+            let width = ui.ctx().animate_value_with_time(egui::Id::new("tab-width"), width, 0.2);
+            let line = egui::Rect::from_min_max(egui::pos2(left, bottom - 3.0), egui::pos2(left + width, bottom));
+            ui.painter().rect_filled(line, Rounding { nw: 3.0, ne: 3.0, sw: 0.0, se: 0.0 }, theme::ACCENT);
+        }
     }
 
     /// Круглая кнопка «написать» в правом нижнем углу списка.
@@ -182,7 +189,8 @@ impl App {
     /// Выезжающее слева меню: профиль и всё, что не относится к конкретному чату.
     pub fn show_drawer(&mut self, ctx: &egui::Context) {
         use crate::ui_kit::{self, Icon};
-        if !self.drawer {
+        let t = ctx.animate_bool_with_time(egui::Id::new("drawer-open"), self.drawer, 0.22);
+        if !self.drawer && t <= 0.0 {
             return;
         }
         let screen = ctx.screen_rect();
@@ -190,10 +198,11 @@ impl App {
         let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
         egui::Area::new(egui::Id::new("drawer-shade")).fixed_pos(screen.min).order(egui::Order::Middle).show(ctx, |ui| {
             let response = ui.allocate_response(screen.size(), Sense::click());
-            ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha(130));
+            ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha((130.0 * t) as u8));
             close |= response.clicked();
         });
-        egui::Area::new(egui::Id::new("drawer")).fixed_pos(screen.min).order(egui::Order::Foreground).show(ctx, |ui| {
+        let slide = (1.0 - crate::ui_kit::ease(t)) * width;
+        egui::Area::new(egui::Id::new("drawer")).fixed_pos(screen.min - egui::vec2(slide, 0.0)).constrain(false).fade_in(false).order(egui::Order::Foreground).show(ctx, |ui| {
             egui::Frame::none().fill(theme::SIDE).inner_margin(egui::Margin::symmetric(10.0, 14.0)).show(ui, |ui| {
                 ui.set_width(width - 20.0);
                 ui.set_min_height(screen.height() - 28.0);
@@ -288,9 +297,8 @@ impl App {
         let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), Sense::click());
         let selected = self.selected == Some(id);
         let painter = ui.painter_at(rect);
-        if selected || response.hovered() {
-            painter.rect_filled(rect.shrink2(egui::vec2(0.0, 1.0)), 12.0, if selected { theme::ACCENT } else { theme::RAISED });
-        }
+        let hover = ui.ctx().animate_bool_with_time(response.id, response.hovered(), 0.12);
+        painter.rect_filled(rect.shrink2(egui::vec2(0.0, 1.0)), 12.0, if selected { theme::ACCENT } else { theme::RAISED.gamma_multiply(hover) });
         let title = self.data.title(channel);
         let kind = text(channel, "kind");
         let (color, peer) = if kind == "dm" {

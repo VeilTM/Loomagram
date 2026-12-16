@@ -394,13 +394,11 @@ impl App {
                         }
                     });
                     ui_kit::caption(ui, "Размер интерфейса");
-                    ui.horizontal_wrapped(|ui| {
-                        for (value, label) in [(0.9, "Мелкий"), (1.0, "Обычный"), (1.15, "Крупный"), (1.3, "Очень крупный")] {
-                            if ui_kit::pill(ui, label, (settings.scale - value).abs() < 0.01) {
-                                settings.scale = value;
-                            }
-                        }
-                    });
+                    let sizes = [0.9, 1.0, 1.15, 1.3];
+                    let current = sizes.iter().position(|v| (settings.scale - v).abs() < 0.01).unwrap_or(1);
+                    if let Some(i) = ui_kit::segmented(ui, "scale", &["Мелкий", "Обычный", "Крупный", "Огромный"], current) {
+                        settings.scale = sizes[i];
+                    }
                     ui_kit::caption(ui, "Звонки");
                     ui_kit::toggle(ui, &mut settings.denoise, "Шумоподавление");
                     if cfg!(windows) {
