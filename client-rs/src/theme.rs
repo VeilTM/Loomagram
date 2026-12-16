@@ -41,6 +41,7 @@ pub fn apply(ctx: &egui::Context) {
         "/usr/share/fonts/truetype/roboto/unhinted/RobotoTTF/Roboto-Regular.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "/usr/share/fonts/TTF/DejaVuSans.ttf",
+        "/system/fonts/Roboto-Regular.ttf",
     ]);
     let semibold = load(&[
         r"C:\Windows\Fonts\seguisb.ttf",

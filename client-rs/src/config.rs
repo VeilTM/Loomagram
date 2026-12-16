@@ -14,10 +14,20 @@ pub fn build() -> Build {
     serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/client.json"))).unwrap_or_default()
 }
 
+static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Android сообщает папку приложения при запуске.
+#[cfg(target_os = "android")]
+pub fn set_dir(dir: PathBuf) {
+    let _ = DIR.set(dir);
+}
+
 /// Папка данных: свой каталог, чтобы не мешать клиенту на Electron.
 pub fn dir() -> PathBuf {
-    let dir = std::env::var_os("LOOMAGRAM_CLIENT_DATA")
-        .map(PathBuf::from)
+    let dir = DIR
+        .get()
+        .cloned()
+        .or_else(|| std::env::var_os("LOOMAGRAM_CLIENT_DATA").map(PathBuf::from))
         .unwrap_or_else(|| dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")).join("loomagram-desktop"));
     let _ = std::fs::create_dir_all(&dir);
     dir

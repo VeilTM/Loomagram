@@ -150,6 +150,37 @@ fn live_server() {
     let texts: Vec<&str> = history["messages"].as_array().unwrap().iter().filter_map(|m| m["text"].as_str()).collect();
     assert!(texts.contains(&"Привет от Анны (изм.)") && texts.contains(&"Привет, Анна"), "{texts:?}");
 
+    // звонок: кадры идут через сервер, в личном чате шифруются, а у получателя приходят открытыми
+    let (route_a_tx, route_a) = std::sync::mpsc::channel::<Vec<u8>>();
+    let (route_b_tx, route_b) = std::sync::mpsc::channel::<Vec<u8>>();
+    a.cmd.send(Cmd::Voice { channel_id: Some(channel), route: Some(route_a_tx) }).unwrap();
+    b2.cmd.send(Cmd::Voice { channel_id: Some(channel), route: Some(route_b_tx) }).unwrap();
+    a.call("voice_join", json!({ "channelId": channel })).unwrap();
+    let joined = b2.call("voice_join", json!({ "channelId": channel })).unwrap();
+    assert_eq!(joined["participants"].as_array().unwrap().len(), 2);
+    let backlog = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let frame = |kind: u8, flags: u8, seq: u32, body: &[u8]| {
+        let mut p = vec![kind, flags];
+        p.extend(seq.to_be_bytes());
+        p.extend(1234.5f64.to_be_bytes());
+        p.extend(body);
+        p
+    };
+    for (kind, flags, body) in [(1u8, 1u8, b"opus-frame-from-anna".as_slice()), (2, 1 | 8, &[7u8; 3000][..])] {
+        let packet = frame(kind, flags, 7, body);
+        a.cmd.send(Cmd::Media { packet: packet.clone(), backlog: backlog.clone() }).unwrap();
+        let got = route_b.recv_timeout(Duration::from_secs(5)).expect("кадр не дошёл до Бориса");
+        assert_eq!(got[..4], (a.me as u32).to_be_bytes(), "кадр должен быть подписан отправителем");
+        assert_eq!(got[4..], packet[..], "кадр должен прийти расшифрованным и без пометки шифрования");
+    }
+    let packet = frame(1, 1, 8, b"opus-frame-from-boris");
+    b2.cmd.send(Cmd::Media { packet: packet.clone(), backlog: backlog.clone() }).unwrap();
+    let got = route_a.recv_timeout(Duration::from_secs(5)).expect("кадр не дошёл до Анны");
+    assert_eq!(got[4..], packet[..]);
+    assert_eq!(backlog.load(std::sync::atomic::Ordering::Relaxed), 0, "счётчик очереди должен вернуться к нулю");
+    a.call("voice_leave", json!({})).unwrap();
+    b2.call("voice_leave", json!({})).unwrap();
+
     // группа: обычный текст, реакции, удаление
     let group = a.call("create_chat", json!({ "type": "group", "name": "Тест" })).unwrap()["channel"]["id"].as_i64().unwrap();
     let m = a.call("send", json!({ "channelId": group, "text": "в группе" })).unwrap()["message"].clone();

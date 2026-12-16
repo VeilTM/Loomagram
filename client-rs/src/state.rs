@@ -21,6 +21,8 @@ pub struct Data {
     pub more: HashMap<i64, bool>,
     pub typing: HashMap<(i64, i64), Instant>,
     pub voice: HashMap<i64, usize>,
+    /// Кто сейчас в голосовых комнатах: канал -> участники как их присылает сервер.
+    pub rooms: HashMap<i64, Vec<Value>>,
     pub blocked: Vec<i64>,
 }
 
@@ -46,13 +48,24 @@ impl Data {
         self.users.insert(self.me_id(), self.me.clone());
         self.channels = msg["channels"].as_array().cloned().unwrap_or_default();
         self.voice.clear();
+        self.rooms.clear();
         for room in msg["voice"].as_array().into_iter().flatten() {
-            self.voice.insert(int(room, "channelId"), room["participants"].as_array().map_or(0, Vec::len));
+            self.set_room(int(room, "channelId"), room["participants"].clone());
         }
         self.blocked = msg["blocked"].as_array().map(|a| a.iter().filter_map(Value::as_i64).collect()).unwrap_or_default();
         self.messages.clear();
         self.more.clear();
         self.sort();
+    }
+
+    pub fn set_room(&mut self, channel: i64, participants: Value) {
+        let list = participants.as_array().cloned().unwrap_or_default();
+        self.voice.insert(channel, list.len());
+        if list.is_empty() {
+            self.rooms.remove(&channel);
+        } else {
+            self.rooms.insert(channel, list);
+        }
     }
 
     pub fn channel(&self, id: i64) -> Option<&Value> {
@@ -139,7 +152,7 @@ impl Data {
                 let title = self.channel(channel_id).map(|c| self.title(c)).unwrap_or_default();
                 if let Some(channel) = self.channel_mut(channel_id) {
                     channel["last"] = json!({
-                        "id": message["id"], "userId": message["userId"], "text": message["text"],
+                        "id": message["id"], "userId": message["userId"], "text": if message["sticker"].is_string() { json!("Стикер") } else { message["text"].clone() },
                         "fileName": message.pointer("/file/name"), "createdAt": message["createdAt"],
                     });
                     channel["lastMessageId"] = message["id"].clone();
@@ -154,6 +167,7 @@ impl Data {
                 let muted = self.channel(channel_id).map_or(false, |c| flag(c, "muted"));
                 let from = self.user_name(int(&message, "userId"));
                 let body = match text(&message, "text") {
+                    "" if message["sticker"].is_string() => "Стикер".into(),
                     "" => message.pointer("/file/name").and_then(Value::as_str).map(|n| format!("Файл: {n}")).unwrap_or_else(|| "Сообщение".into()),
                     t => t.chars().take(160).collect(),
                 };
@@ -226,7 +240,7 @@ impl Data {
                 None
             }
             "voice_state" => {
-                self.voice.insert(int(msg, "channelId"), msg["participants"].as_array().map_or(0, Vec::len));
+                self.set_room(int(msg, "channelId"), msg["participants"].clone());
                 None
             }
             _ => None,

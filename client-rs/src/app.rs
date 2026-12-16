@@ -52,6 +52,11 @@ pub enum Pend {
     Search,
     Fingerprint,
     EnterCode,
+    VoiceJoin(i64),
+    Support,
+    Overview,
+    Ticket(i64),
+    Report,
 }
 
 pub enum Img {
@@ -117,6 +122,17 @@ pub struct App {
     pub stick: bool,
     pub focused: bool,
     pub ctx: egui::Context,
+    pub call: Option<crate::call::Call>,
+    pub callui: crate::ui_call::CallUi,
+    pub update: Option<crate::update::Info>,
+    pub updating: bool,
+    pub staff: crate::ui_staff::Staff,
+    pub tray: Option<crate::desktop::Tray>,
+    pub start_hidden: bool,
+    /// Окно узкое, как на телефоне.
+    pub narrow: bool,
+    /// Чат, в который уйдёт выбранный файл.
+    pub picking: Option<i64>,
 }
 
 impl App {
@@ -135,8 +151,9 @@ impl App {
             data: Data::default(), conn: Conn::Connecting, ready: false, selected: None, folder: Folder::All, filter: String::new(),
             drafts: HashMap::new(), reply_to: None, editing: None, tag: 0, pend: HashMap::new(), images: HashMap::new(),
             image_tags: HashMap::new(), saves: HashMap::new(), toasts: vec![], dialogs: Dialogs::default(),
-            last_typing: Instant::now() - Duration::from_secs(10), stick: true, focused: true, ctx, build,
+            last_typing: Instant::now() - Duration::from_secs(10), stick: true, focused: true, ctx, build, call: None, callui: Default::default(), update: None, updating: false, staff: Default::default(), tray: crate::desktop::tray(cc), start_hidden: std::env::args().any(|a| a == "--hidden"), narrow: false, picking: None,
         };
+        app.watch_updates();
         match session {
             Some(s) => {
                 app.session = Some(s);
@@ -147,6 +164,50 @@ impl App {
             None => app.screen = Screen::Setup,
         }
         app
+    }
+
+    /// Раз в несколько часов смотрит, нет ли выпуска новее.
+    fn watch_updates(&self) {
+        let sink = self.sink.clone();
+        self.rt.spawn(async move {
+            loop {
+                if let Some(info) = crate::update::check().await {
+                    sink.emit(Event::Update(info));
+                }
+                tokio::time::sleep(Duration::from_secs(6 * 3600)).await;
+            }
+        });
+    }
+
+    pub fn install_update(&mut self) {
+        let Some(info) = self.update.clone() else { return };
+        if cfg!(windows) && info.installer.is_some() {
+            self.updating = true;
+            let sink = self.sink.clone();
+            self.rt.spawn(async move {
+                let result = crate::update::install(&info).await;
+                sink.emit(Event::Updated(result));
+            });
+        } else {
+            #[cfg(target_os = "android")]
+            crate::platform::android::open_url(&info.page);
+            #[cfg(not(target_os = "android"))]
+            self.ctx.open_url(egui::OpenUrl::new_tab(&info.page));
+        }
+    }
+
+    /// Всё, что лежит поверх экрана: «Назад» на телефоне закрывает по одному.
+    #[cfg(target_os = "android")]
+    pub fn close_overlay(&mut self) -> bool {
+        let dialogs = &self.dialogs;
+        let open = dialogs.new_chat.is_some() || dialogs.find.is_some() || dialogs.search.is_some() || dialogs.confirm_delete.is_some() || dialogs.confirm_logout;
+        let other = self.ctx.memory(|m| m.any_popup_open());
+        if other {
+            self.ctx.memory_mut(|m| m.close_popup());
+        } else if open {
+            self.dialogs = Dialogs::default();
+        }
+        open || other || self.staff.close()
     }
 
     pub fn toast(&mut self, text: impl Into<String>) {
@@ -176,6 +237,8 @@ impl App {
     }
 
     pub fn logout(&mut self, message: &str) {
+        self.end_call();
+        self.staff = Default::default();
         if let Some(cmd) = self.cmd.take() {
             let _ = cmd.send(Cmd::Stop);
         }
@@ -266,6 +329,15 @@ impl App {
         self.request("send", data, Pend::Send);
     }
 
+    pub fn send_sticker(&mut self, channel: i64, name: &str) {
+        let mut data = json!({ "channelId": channel, "sticker": name });
+        if let Some(reply) = self.reply_to.take() {
+            data["replyTo"] = reply["id"].clone();
+        }
+        self.stick = true;
+        self.request("send", data, Pend::Send);
+    }
+
     pub fn send_file(&mut self, channel: i64, path: std::path::PathBuf) {
         let Ok(bytes) = std::fs::read(&path) else {
             self.toast("Не удалось прочитать файл");
@@ -294,6 +366,7 @@ impl App {
                 Event::Ready(msg) => {
                     self.data.ready(&msg);
                     self.ready = true;
+                    self.call_reconnected();
                     let keep = self.selected.filter(|id| self.data.channel(*id).is_some());
                     self.selected = None;
                     if let Some(id) = keep {
@@ -303,6 +376,13 @@ impl App {
                     }
                     // только в отладочной сборке: открыть чат по части названия (для снимков экрана)
                     #[cfg(debug_assertions)]
+                    match std::env::var("LOOMAGRAM_DEBUG_UI").as_deref() {
+                        Ok("panel") => self.open_panel(),
+                        Ok("support") => self.open_support(),
+                        Ok("stickers") => self.ctx.memory_mut(|m| m.open_popup(egui::Id::new("sticker-popup"))),
+                        _ => {}
+                    }
+                    #[cfg(debug_assertions)]
                     if let Ok(name) = std::env::var("LOOMAGRAM_DEBUG_OPEN") {
                         let found = self.data.channels.iter().find(|c| self.data.title(c).contains(&name)).map(|c| int(c, "id"));
                         if let Some(id) = found {
@@ -311,13 +391,22 @@ impl App {
                     }
                 }
                 Event::Push(msg) => {
+                    let kind = text(&msg, "t").to_string();
+                    if kind == "voice_kicked" {
+                        self.end_call();
+                        self.toast("Вы вошли в звонок с другого устройства");
+                    }
                     if let Some(note) = self.data.push(&msg, if self.focused { self.selected } else { None }) {
                         if !note.muted && (!self.focused || self.selected != Some(note.channel_id)) {
                             let (title, body) = (note.title, note.body);
                             std::thread::spawn(move || {
-                                let _ = notify_rust::Notification::new().summary(&title).body(&body).appname("Loomagram").show();
+                                crate::platform::notify(&title, &body);
                             });
                         }
+                    }
+                    self.staff_push(&msg);
+                    if kind == "voice_state" {
+                        self.voice_changed(int(&msg, "channelId"));
                     }
                 }
                 Event::Reply { tag, result } => self.reply(tag, result),
@@ -331,6 +420,24 @@ impl App {
                 // Ключ создан и сам сохранён на сервере: человеку ничего показывать не нужно, код доступен в меню.
                 Event::NewCode(_) => {}
                 Event::AuthLost => self.logout("Сессия закончилась, войдите снова"),
+                Event::Update(info) => {
+                    self.update = Some(info);
+                    // только в отладочной сборке: поставить обновление сразу (для проверки установки)
+                    #[cfg(debug_assertions)]
+                    if std::env::var("LOOMAGRAM_DEBUG_AUTOUPDATE").is_ok() {
+                        self.install_update();
+                    }
+                }
+                // выходим сами: установщик заменит файл и запустит новую версию
+                Event::Updated(Ok(())) => {
+                    crate::desktop::QUIT.store(true, std::sync::atomic::Ordering::Relaxed);
+                    self.end_call();
+                    self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                Event::Updated(Err(error)) => {
+                    self.updating = false;
+                    self.toast(error);
+                }
             }
         }
         self.toasts.retain(|(_, at)| at.elapsed() < Duration::from_secs(5));
@@ -340,11 +447,10 @@ impl App {
         if let Some(name) = self.saves.remove(&tag) {
             match result {
                 Ok(bytes) => {
-                    if let Some(path) = rfd::FileDialog::new().set_file_name(&name).save_file() {
-                        match std::fs::write(&path, bytes) {
-                            Ok(()) => self.toast("Файл сохранён"),
-                            Err(_) => self.toast("Не удалось сохранить файл"),
-                        }
+                    match crate::platform::save_file(&name, &bytes) {
+                        Some(true) => self.toast(if cfg!(target_os = "android") { "Файл в «Загрузках»" } else { "Файл сохранён" }),
+                        Some(false) => self.toast("Не удалось сохранить файл"),
+                        None => {}
                     }
                 }
                 Err(error) => self.toast(error),
@@ -375,6 +481,11 @@ impl App {
                         self.forms.error = error;
                     }
                     Pend::EnterCode => self.dialogs.enter_error = error,
+                    Pend::VoiceJoin(_) => {
+                        self.callui.joined = false;
+                        self.call = None; // сервер не пустил: освобождаем микрофон
+                        self.toast(error);
+                    }
                     Pend::History { channel, .. } => {
                         self.data.messages.remove(&channel);
                         self.toast(error);
@@ -414,6 +525,19 @@ impl App {
                     self.select(id);
                 }
             }
+            Pend::VoiceJoin(channel) => self.voice_joined(channel, &ok),
+            Pend::Support => {
+                if let Some(thread) = self.staff.support.as_mut() {
+                    thread.messages = ok["messages"].as_array().cloned().unwrap_or_default();
+                }
+            }
+            Pend::Ticket(user) => {
+                if let Some(thread) = self.staff.ticket.as_mut().filter(|t| t.user == user) {
+                    thread.messages = ok["messages"].as_array().cloned().unwrap_or_default();
+                }
+            }
+            Pend::Overview => self.staff.overview = ok,
+            Pend::Report => self.toast("Жалоба отправлена"),
             Pend::Find => self.dialogs.find = Some(ok["chats"].as_array().cloned().unwrap_or_default()),
             Pend::Users | Pend::Quiet | Pend::Fingerprint | Pend::EnterCode => {
                 if let Some(f) = ok.get("fingerprint").and_then(Value::as_str) {

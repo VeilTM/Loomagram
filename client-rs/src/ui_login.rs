@@ -19,10 +19,10 @@ impl App {
                     .fill(theme::SIDE)
                     .stroke(egui::Stroke::new(1.0, theme::LINE))
                     .rounding(Rounding::same(24.0))
-                    .inner_margin(egui::Margin::symmetric(36.0, 34.0))
+                    .inner_margin(egui::Margin::symmetric(if ui.ctx().screen_rect().width() < 500.0 { 20.0 } else { 36.0 }, 34.0))
                     .shadow(egui::epaint::Shadow { offset: egui::vec2(0.0, 18.0), blur: 60.0, spread: 0.0, color: egui::Color32::from_black_alpha(150) })
                     .show(ui, |ui| {
-                        ui.set_width(360.0);
+                        ui.set_width(360f32.min(ui.ctx().screen_rect().width() - 72.0));
                         ui.with_layout(Layout::top_down(Align::Min), |ui| {
                         ui.vertical_centered(|ui| {
                             ui.add(egui::Image::new(egui::include_image!("../../src/main/icon.png")).fit_to_exact_size(egui::vec2(68.0, 68.0)).rounding(Rounding::same(18.0)));

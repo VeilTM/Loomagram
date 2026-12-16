@@ -1,0 +1,230 @@
+//! Весь клиент: на компьютере его запускает main.rs, на Android — Java-оболочка из android/.
+mod api;
+mod app;
+mod call;
+mod config;
+mod desktop;
+mod e2e;
+mod invite;
+mod net;
+mod platform;
+mod state;
+mod stickers;
+mod theme;
+mod ui_call;
+mod ui_chat;
+mod ui_kit;
+mod ui_dialogs;
+mod ui_login;
+mod ui_side;
+mod ui_staff;
+mod update;
+mod vault;
+#[cfg(test)]
+mod selftest;
+
+use app::{App, Screen};
+use eframe::egui;
+use std::time::Duration;
+
+impl eframe::App for App {
+    #[cfg(target_os = "android")]
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, input: &mut egui::RawInput) {
+        platform::android::feed_input(input);
+    }
+
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // крестик прячет программу в трей: сообщения и звонки продолжают приходить
+        if self.tray.is_some() && ctx.input(|i| i.viewport().close_requested()) && !desktop::QUIT.load(std::sync::atomic::Ordering::Relaxed) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            desktop::hide();
+        }
+        if std::mem::take(&mut self.start_hidden) {
+            desktop::hide();
+        }
+        self.narrow = ctx.screen_rect().width() < 700.0;
+        self.poll();
+        self.take_picked();
+        #[cfg(target_os = "android")]
+        if platform::android::take_back() {
+            self.back();
+        }
+        self.focused = !desktop::hidden() && ctx.input(|i| i.viewport().focused.unwrap_or(true));
+        match self.screen {
+            Screen::Setup | Screen::Login => self.show_auth(ctx),
+            Screen::Main => {
+                #[cfg(target_os = "android")]
+                platform::android::ask_permissions_once();
+                self.show_main(ctx);
+            }
+        }
+        self.show_toasts(ctx);
+        #[cfg(target_os = "android")]
+        platform::android::sync_keyboard(ctx);
+        #[cfg(target_os = "android")]
+        platform::android::keep_alive(self.call.is_some(), self.call.as_ref().map_or(false, |c| c.camera()));
+        ctx.request_repaint_after(Duration::from_secs(1));
+    }
+}
+
+impl App {
+    fn take_picked(&mut self) {
+        // пока выбирали файл, телефон мог отключить свёрнутое приложение от сети: ждём, когда вернётся связь
+        if !matches!(self.conn, net::Conn::Online) {
+            return;
+        }
+        let Some(path) = platform::take_picked() else { return };
+        if let Some(id) = self.picking.take() {
+            self.send_file(id, path);
+        }
+    }
+
+    /// Кнопка «Назад» на телефоне: сначала закрывает окна, потом чат, потом сворачивает приложение.
+    #[cfg(target_os = "android")]
+    fn back(&mut self) {
+        // меню сообщения и панель стикеров egui закрывает сам по Escape
+        if self.ctx.is_context_menu_open() || self.ctx.memory(|m| m.any_popup_open()) {
+            platform::android::press_escape();
+            return;
+        }
+        if self.hide_call_screen() {
+            return;
+        }
+        if self.close_overlay() {
+            return;
+        }
+        if self.selected.take().is_none() {
+            platform::android::background();
+        }
+    }
+
+    fn show_main(&mut self, ctx: &egui::Context) {
+        let selected = self.selected.filter(|id| self.data.channel(*id).is_some());
+        // на телефоне помещается что-то одно: список чатов или переписка
+        let list = self.narrow && selected.is_none();
+        self.call_tick(ctx);
+        if self.show_call_screen(ctx) {
+            return;
+        }
+        if self.call.is_some() {
+            egui::TopBottomPanel::top("call").frame(egui::Frame::none()).show(ctx, |ui| self.show_call_bar(ui));
+        }
+        let side = egui::Frame::none().fill(theme::SIDE).inner_margin(egui::Margin { left: 12.0, right: 12.0, top: 14.0, bottom: 8.0 });
+        if !self.narrow {
+            egui::SidePanel::left("side").exact_width(344.0).resizable(false).frame(side).show(ctx, |ui| self.show_side(ui));
+        }
+        if let Some(info) = self.update.clone() {
+            egui::TopBottomPanel::top("update")
+                .frame(egui::Frame::none().fill(theme::ACCENT).inner_margin(egui::Margin::symmetric(16.0, 8.0)))
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new(format!("Вышла новая версия {}", info.version)).color(theme::ACCENT_INK).family(theme::bold()));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let label = if self.updating { "Устанавливаем…" } else if cfg!(windows) && info.installer.is_some() { "Обновить" } else { "Скачать" };
+                            let button = egui::Button::new(egui::RichText::new(label).color(theme::ACCENT).family(theme::bold())).fill(theme::ACCENT_INK).rounding(14.0);
+                            if ui.add_enabled(!self.updating, button).clicked() {
+                                self.install_update();
+                            }
+                        });
+                    });
+                });
+        }
+        if let Some(id) = selected {
+            egui::TopBottomPanel::bottom("composer")
+                .frame(egui::Frame::none().fill(theme::MAIN).inner_margin(egui::Margin::symmetric(if self.narrow { 8.0 } else { 18.0 }, 0.0)))
+                .show(ctx, |ui| self.show_composer(ui, id));
+            egui::TopBottomPanel::top("header")
+                .frame(egui::Frame::none().fill(theme::MAIN).stroke(egui::Stroke::new(1.0, theme::LINE)).inner_margin(egui::Margin::symmetric(if self.narrow { 6.0 } else { 14.0 }, 11.0)))
+                .show(ctx, |ui| self.show_chat_header(ui, id));
+        }
+        if list {
+            egui::CentralPanel::default().frame(side).show(ctx, |ui| self.show_side(ui));
+        } else {
+            egui::CentralPanel::default().frame(egui::Frame::none().fill(theme::MAIN).inner_margin(egui::Margin::symmetric(if self.narrow { 8.0 } else { 18.0 }, 0.0))).show(ctx, |ui| match selected {
+                Some(id) => self.show_feed(ui, id),
+                None => {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(ui.available_height() * 0.42);
+                        ui.label(egui::RichText::new(if self.ready { "Выберите чат слева" } else { "Подключаемся к серверу…" }).size(18.0).color(theme::MUTED));
+                    });
+                }
+            });
+        }
+        if let Some(id) = selected {
+            self.mark_read(id);
+        }
+        for file in ctx.input(|i| i.raw.dropped_files.clone()) {
+            if let (Some(id), Some(path)) = (selected, file.path) {
+                self.send_file(id, path);
+            }
+        }
+        self.show_dialogs(ctx);
+        self.show_staff(ctx);
+    }
+
+    fn mark_read(&mut self, id: i64) {
+        use state::int;
+        let Some(channel) = self.data.channel(id) else { return };
+        let last = int(channel, "lastMessageId");
+        if self.focused && int(channel, "unread") > 0 && last > 0 {
+            self.quiet("read", serde_json::json!({ "channelId": id, "messageId": last }));
+            let _ = self.data.push(&serde_json::json!({ "t": "read", "channelId": id, "messageId": last }), None);
+        }
+    }
+
+    fn show_toasts(&mut self, ctx: &egui::Context) {
+        if self.toasts.is_empty() {
+            return;
+        }
+        egui::Area::new(egui::Id::new("toasts")).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -70.0]).order(egui::Order::Foreground).show(ctx, |ui| {
+            for (text, _) in &self.toasts {
+                egui::Frame::none().fill(theme::RAISED).stroke(egui::Stroke::new(1.0, theme::LINE)).rounding(10.0).inner_margin(egui::Margin::symmetric(14.0, 8.0)).show(ui, |ui| {
+                    ui.label(text);
+                });
+                ui.add_space(4.0);
+            }
+        });
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn run() -> eframe::Result {
+    if !desktop::single_instance() {
+        return Ok(());
+    }
+    let icon = image::load_from_memory(include_bytes!("../../src/main/icon.png")).ok().map(|img| {
+        let rgba = img.to_rgba8();
+        egui::IconData { width: rgba.width(), height: rgba.height(), rgba: rgba.into_raw() }
+    });
+    let mut viewport = egui::ViewportBuilder::default().with_inner_size([1200.0, 780.0]).with_min_inner_size([800.0, 560.0]).with_title("Loomagram");
+    if let Some(icon) = icon {
+        viewport = viewport.with_icon(std::sync::Arc::new(icon));
+    }
+    eframe::run_native("Loomagram", eframe::NativeOptions { viewport, ..Default::default() }, Box::new(|cc| Ok(Box::new(App::new(cc)))))
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+fn android_main(activity: winit::platform::android::activity::AndroidApp) {
+    use winit::platform::android::EventLoopBuilderExtAndroid;
+    if let Some(dir) = activity.internal_data_path() {
+        config::set_dir(dir);
+    }
+    platform::android::init(&activity);
+    let options = eframe::NativeOptions {
+        event_loop_builder: Some(Box::new(move |builder| {
+            builder.with_android_app(activity);
+        })),
+        ..Default::default()
+    };
+    let _ = eframe::run_native(
+        "Loomagram",
+        options,
+        Box::new(|cc| {
+            platform::android::attach(&cc.egui_ctx);
+            Ok(Box::new(App::new(cc)))
+        }),
+    );
+    // eframe не умеет открыться во второй раз в том же процессе
+    std::process::exit(0);
+}

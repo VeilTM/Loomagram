@@ -4,7 +4,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
-    sync::{mpsc::Sender, Arc},
+    sync::{atomic::{AtomicUsize, Ordering}, mpsc::Sender, Arc},
     time::Duration,
 };
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
@@ -19,6 +19,10 @@ pub enum Cmd {
     Trust { channel_id: i64 },
     Fingerprint { tag: u64, channel_id: i64 },
     ShowCode { tag: u64 },
+    /// Голосовая комната сменилась: `channel_id` нужен для шифрования кадров, `route` получает чужие кадры.
+    Voice { channel_id: Option<i64>, route: Option<std::sync::mpsc::Sender<Vec<u8>>> },
+    /// Кадр звука или видео (шапка и данные); `backlog` — сколько байт ждут отправки.
+    Media { packet: Vec<u8>, backlog: Arc<AtomicUsize> },
     Stop,
 }
 
@@ -41,6 +45,10 @@ pub enum Event {
     NewCode(String),
     /// Токен больше не годится: нужен вход.
     AuthLost,
+    /// На GitHub есть выпуск новее этой программы.
+    Update(crate::update::Info),
+    /// Результат установки обновления.
+    Updated(Result<(), String>),
 }
 
 pub struct Link {
@@ -111,7 +119,7 @@ async fn run(link: Link, mut cmds: UnboundedReceiver<Cmd>, sink: Sink) {
                             Some(Cmd::Request { tag, .. }) | Some(Cmd::Upload { tag, .. }) | Some(Cmd::Download { tag, .. })
                             | Some(Cmd::EnterCode { tag, .. }) | Some(Cmd::StartOver { tag }) | Some(Cmd::Fingerprint { tag, .. }) | Some(Cmd::ShowCode { tag }) =>
                                 emit(Event::Reply { tag, result: Err("Нет связи с сервером. Подключаемся заново…".into()) }),
-                            Some(Cmd::Trust { .. }) => {}
+                            Some(Cmd::Trust { .. }) | Some(Cmd::Voice { .. }) | Some(Cmd::Media { .. }) => {}
                         }
                     }
                 }
@@ -137,13 +145,15 @@ async fn connect(link: &Link, session: &mut e2e::Session, cmds: &mut UnboundedRe
         Err(_) => return Outcome::Lost("Не удалось подключиться к серверу".into()),
     };
     let (mut write, mut read) = socket.split();
-    if write.send(Frame::text(json!({ "t": "auth", "token": link.token }).to_string())).await.is_err() {
+    if write.send(Frame::text(json!({ "t": "auth", "token": link.token, "media": 1, "camera": 1 }).to_string())).await.is_err() {
         return Outcome::Lost("Связь оборвалась".into());
     }
     let (done_tx, mut done_rx) = unbounded_channel::<Done>();
     let mut pending: Pending = HashMap::new();
     let mut rid = 0u64;
     let mut online = false;
+    let mut voice_channel: Option<i64> = None;
+    let mut route: Option<std::sync::mpsc::Sender<Vec<u8>>> = None;
     let mut ticker = tokio::time::interval(Duration::from_secs(25));
     let mut last_seen = tokio::time::Instant::now();
 
@@ -181,7 +191,15 @@ async fn connect(link: &Link, session: &mut e2e::Session, cmds: &mut UnboundedRe
                         }
                         return Outcome::Lost("Сервер закрыл соединение".into());
                     }
-                    Some(Ok(_)) => continue, // пинги и бинарные кадры звука
+                    Some(Ok(Frame::Binary(bytes))) => {
+                        if let (Some(channel), Some(route)) = (voice_channel, &route) {
+                            if let Some(open) = session.open_frame(channel, &bytes) {
+                                let _ = route.send(open);
+                            }
+                        }
+                        continue;
+                    }
+                    Some(Ok(_)) => continue, // пинги
                     _ => return Outcome::Lost("Связь оборвалась".into()),
                 };
                 let Ok(mut msg) = serde_json::from_str::<Value>(&text) else { continue };
@@ -318,6 +336,18 @@ async fn connect(link: &Link, session: &mut e2e::Session, cmds: &mut UnboundedRe
                             emit(Event::NewCode(code));
                         }
                         emit(Event::KeysChanged);
+                    }
+                    Cmd::Voice { channel_id, route: new_route } => {
+                        voice_channel = channel_id;
+                        route = new_route;
+                    }
+                    Cmd::Media { packet, backlog } => {
+                        backlog.fetch_sub(packet.len().min(backlog.load(Ordering::Relaxed)), Ordering::Relaxed);
+                        if let Some(sealed) = voice_channel.and_then(|c| session.seal_frame(c, &packet)) {
+                            if write.send(Frame::binary(sealed)).await.is_err() {
+                                return Outcome::Lost("Связь оборвалась".into());
+                            }
+                        }
                     }
                     Cmd::Trust { channel_id } => {
                         session.trust(channel_id);

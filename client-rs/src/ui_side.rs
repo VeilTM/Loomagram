@@ -144,6 +144,19 @@ impl App {
                         let _ = cmd.send(crate::net::Cmd::ShowCode { tag });
                     }
                 }
+                if ui_kit::item(ui, "Поддержка") {
+                    self.open_support();
+                }
+                if crate::ui_staff::is_staff(&self.data.me) && ui_kit::item(ui, "Панель команды") {
+                    self.open_panel();
+                }
+                if cfg!(not(target_os = "android")) {
+                    let autostart = crate::desktop::autostart();
+                    let label = if autostart { format!("✔ {}", crate::desktop::AUTOSTART_LABEL) } else { crate::desktop::AUTOSTART_LABEL.to_string() };
+                    if ui_kit::item(ui, &label) && !crate::desktop::set_autostart(!autostart) {
+                        self.toast("Не получилось изменить автозапуск");
+                    }
+                }
                 ui.separator();
                 if ui_kit::item_colored(ui, "Выйти из аккаунта", theme::DANGER) {
                     self.dialogs.confirm_logout = true;

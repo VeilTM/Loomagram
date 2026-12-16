@@ -12,6 +12,8 @@ use std::collections::HashMap;
 use x25519_dalek::{PublicKey, StaticSecret};
 
 const ENVELOPE: &str = "e2e1.";
+pub const FRAME_HEAD: usize = 14; // вид, флаги, номер, время (см. docs/contract.md)
+const SEALED_FRAME: u8 = 16; // бит во флагах кадра
 const ALPHABET: &[u8] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const SALT: &[u8] = b"vibegram-e2e-v1";
 pub const LOCKED: &str = "Ключ переписки на этом компьютере ещё не получен";
@@ -295,6 +297,54 @@ impl Session {
         let aad = format!("{channel_id}:{}", self.me);
         let bytes = encrypt(&message, payload.to_string().as_bytes(), aad.as_bytes());
         Ok(format!("{ENVELOPE}{}", B64.encode(bytes)))
+    }
+
+    /// Кадр звука или видео перед отправкой (шапка `FRAME_HEAD` байт и данные). Без шифрования возвращает его как есть.
+    pub fn seal_frame(&mut self, channel_id: i64, packet: &[u8]) -> Option<Vec<u8>> {
+        match self.state(channel_id) {
+            State::None | State::Open => return Some(packet.to_vec()),
+            State::Sealed => {}
+            _ => return None,
+        }
+        if packet.len() < FRAME_HEAD {
+            return None;
+        }
+        let peer = self.peer_of(channel_id)?;
+        let theirs = self.key_of(peer)?;
+        let mine = self.mine.clone()?;
+        let (_, call) = self.pair(&mine, peer, &theirs)?;
+        let mut head = packet[..FRAME_HEAD].to_vec();
+        head[1] |= SEALED_FRAME;
+        let mut aad = (self.me as u32).to_be_bytes().to_vec();
+        aad.extend(&head);
+        let body = encrypt(&call, &packet[FRAME_HEAD..], &aad);
+        head.extend(body);
+        Some(head)
+    }
+
+    /// Кадр от сервера: номер отправителя (4 байта), шапка, данные. Возвращает его открытым или None.
+    pub fn open_frame(&mut self, channel_id: i64, buffer: &[u8]) -> Option<Vec<u8>> {
+        if buffer.len() <= 4 + FRAME_HEAD {
+            return None;
+        }
+        let sealed = buffer[5] & SEALED_FRAME != 0;
+        match self.state(channel_id) {
+            State::None | State::Open => return if sealed { None } else { Some(buffer.to_vec()) },
+            State::Sealed if sealed => {}
+            _ => return None,
+        }
+        let peer = self.peer_of(channel_id)?;
+        if u32::from_be_bytes(buffer[..4].try_into().ok()?) as i64 != peer {
+            return None;
+        }
+        let theirs = self.key_of(peer)?;
+        let mine = self.mine.clone()?;
+        let (_, call) = self.pair(&mine, peer, &theirs)?;
+        let body = decrypt(&call, &buffer[4 + FRAME_HEAD..], &buffer[..4 + FRAME_HEAD])?;
+        let mut out = buffer[..4 + FRAME_HEAD].to_vec();
+        out[5] &= !SEALED_FRAME;
+        out.extend(body);
+        Some(out)
     }
 
     /// Пробует все известные ключи: переписка до смены ключа должна читаться.

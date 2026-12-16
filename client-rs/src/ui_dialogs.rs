@@ -9,7 +9,7 @@ use eframe::egui::{self, Align2, RichText};
 use serde_json::{json, Value};
 
 fn window<'a>(title: &str, ctx: &egui::Context) -> egui::Window<'a> {
-    egui::Window::new(RichText::new(title.to_string()).family(crate::theme::bold())).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).min_width(340.0).max_width(420.0).title_bar(true).id(egui::Id::new(title.to_string())).frame(egui::Frame::window(&ctx.style()))
+    egui::Window::new(RichText::new(title.to_string()).family(crate::theme::bold())).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).min_width(340f32.min(ctx.screen_rect().width() - 32.0)).max_width(420f32.min(ctx.screen_rect().width() - 32.0)).title_bar(true).id(egui::Id::new(title.to_string())).frame(egui::Frame::window(&ctx.style()))
 }
 
 fn primary(label: &str) -> egui::Button<'_> {
@@ -165,9 +165,7 @@ impl App {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 if ui.button("Скопировать").clicked() {
-                    if let Ok(mut c) = arboard::Clipboard::new() {
-                        let _ = c.set_text(code.clone());
-                    }
+                    crate::platform::copy(&code);
                 }
                 if ui.button("Ввести другой код").clicked() {
                     other = true;

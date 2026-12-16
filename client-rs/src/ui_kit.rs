@@ -12,6 +12,15 @@ pub enum Icon {
     Back,
     Check,
     Lock,
+    Mic,
+    MicOff,
+    Headphones,
+    HeadphonesOff,
+    Screen,
+    Camera,
+    Smile,
+    Phone,
+    PhoneDown,
 }
 
 /// Значок рисуется на сетке 24x24, масштабируется до `size`.
@@ -47,6 +56,62 @@ pub fn paint(ui: &Ui, center: Pos2, size: f32, icon: Icon, color: Color32) {
         }
         Icon::Back => line(vec![p(14.5, 6.0), p(8.5, 12.0), p(14.5, 18.0)], 2.2),
         Icon::Check => line(vec![p(5.0, 12.5), p(10.0, 17.0), p(19.0, 7.5)], 2.2),
+        Icon::Mic | Icon::MicOff => {
+            painter.rect_filled(Rect::from_min_max(p(9.0, 3.5), p(15.0, 14.0)), Rounding::same(3.0 * u), color);
+            let arc: Vec<Pos2> = (0..=12).map(|i| {
+                let a = std::f32::consts::PI * i as f32 / 12.0;
+                p(12.0 + 6.2 * a.cos(), 11.0 + 6.2 * a.sin())
+            }).collect();
+            line(arc, 2.0);
+            line(vec![p(12.0, 17.5), p(12.0, 20.5)], 2.0);
+            line(vec![p(8.5, 20.5), p(15.5, 20.5)], 2.0);
+            if icon == Icon::MicOff {
+                line(vec![p(4.5, 4.5), p(19.5, 19.5)], 2.4);
+            }
+        }
+        Icon::Headphones | Icon::HeadphonesOff => {
+            let arc: Vec<Pos2> = (0..=16).map(|i| {
+                let a = std::f32::consts::PI * (1.0 + i as f32 / 16.0);
+                p(12.0 + 7.5 * a.cos(), 13.0 + 7.5 * a.sin())
+            }).collect();
+            line(arc, 2.0);
+            painter.rect_filled(Rect::from_min_max(p(4.0, 12.5), p(8.0, 19.5)), Rounding::same(2.0 * u), color);
+            painter.rect_filled(Rect::from_min_max(p(16.0, 12.5), p(20.0, 19.5)), Rounding::same(2.0 * u), color);
+            if icon == Icon::HeadphonesOff {
+                line(vec![p(4.5, 4.5), p(19.5, 19.5)], 2.4);
+            }
+        }
+        Icon::Screen => {
+            painter.rect_stroke(Rect::from_min_max(p(3.5, 5.0), p(20.5, 16.0)), Rounding::same(2.5 * u), stroke);
+            line(vec![p(12.0, 16.0), p(12.0, 19.5)], 2.0);
+            line(vec![p(8.0, 19.5), p(16.0, 19.5)], 2.0);
+        }
+        Icon::Camera => {
+            painter.rect_stroke(Rect::from_min_max(p(3.0, 7.0), p(15.5, 17.0)), Rounding::same(2.5 * u), stroke);
+            line(vec![p(15.5, 10.5), p(21.0, 7.5), p(21.0, 16.5), p(15.5, 13.5)], 2.0);
+        }
+        Icon::Phone | Icon::PhoneDown => {
+            // трубка: дуга с наушником и микрофоном на концах; у «принять» она повёрнута на 135°
+            let turn: f32 = if icon == Icon::Phone { -2.356 } else { 0.0 };
+            let at = |x: f32, y: f32| {
+                let (s, c) = turn.sin_cos();
+                p(12.0 + x * c - y * s, 12.0 + x * s + y * c)
+            };
+            let arc: Vec<Pos2> = (0..=14).map(|i| {
+                let a = std::f32::consts::PI * (1.22 + 0.56 * i as f32 / 14.0);
+                at(12.0 * a.cos(), 9.0 + 12.0 * a.sin())
+            }).collect();
+            line(arc, 3.2);
+            for side in [-1.0f32, 1.0] {
+                line(vec![at(side * 8.2, -0.8), at(side * 7.4, 3.0)], 4.6);
+            }
+        }
+        Icon::Smile => {
+            painter.circle_stroke(p(12.0, 12.0), 8.5 * u, stroke);
+            painter.circle_filled(p(9.0, 10.0), 1.2 * u, color);
+            painter.circle_filled(p(15.0, 10.0), 1.2 * u, color);
+            line(vec![p(8.0, 14.0), p(10.0, 16.0), p(12.0, 16.5), p(14.0, 16.0), p(16.0, 14.0)], 1.8);
+        }
         Icon::Lock => {
             painter.rect_filled(Rect::from_min_max(p(6.0, 11.0), p(18.0, 20.0)), Rounding::same(2.5 * u), color);
             let mut arc = vec![];
@@ -65,6 +130,8 @@ pub enum Look {
     Ghost,
     /// светлый круг с тёмным значком
     Solid,
+    /// красный круг: выключено или опасно
+    Danger,
 }
 
 pub fn icon_button(ui: &mut Ui, icon: Icon, size: f32, look: Look) -> Response {
@@ -74,10 +141,11 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, size: f32, look: Look) -> Response {
     let (fill, ink) = match (look, enabled) {
         (Look::Solid, true) => (if hovered { Color32::WHITE } else { theme::ACCENT }, theme::ACCENT_INK),
         (Look::Solid, false) => (theme::LINE, theme::MUTED),
+        (Look::Danger, _) => (if hovered { Color32::from_rgb(0xec, 0x86, 0x80) } else { theme::DANGER }, theme::ACCENT_INK),
         (Look::Ghost, _) => (if hovered { theme::HOVER } else { Color32::TRANSPARENT }, if hovered { theme::TEXT } else { theme::SOFT }),
     };
     ui.painter().circle_filled(rect.center(), size / 2.0, fill);
-    paint(ui, rect.center(), size * if look == Look::Solid { 0.56 } else { 0.62 }, icon, ink);
+    paint(ui, rect.center(), size * if look == Look::Ghost { 0.62 } else { 0.56 }, icon, ink);
     if hovered {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }

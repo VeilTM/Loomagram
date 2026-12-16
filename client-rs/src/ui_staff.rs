@@ -1,0 +1,395 @@
+//! Поддержка, жалобы и панель команды сервера. Все права проверяет сервер, здесь только интерфейс.
+use crate::{
+    app::{App, Pend},
+    state::{flag, int, text},
+    theme,
+};
+use eframe::egui::{self, vec2, Align2, RichText};
+use serde_json::{json, Value};
+
+const REASONS: [(&str, &str); 4] = [("spam", "Спам или реклама"), ("insult", "Оскорбления"), ("illegal", "Запрещённый контент"), ("other", "Другое")];
+
+#[derive(PartialEq, Clone, Copy, Default)]
+pub enum Tab {
+    #[default]
+    Reports,
+    Support,
+    People,
+    Stats,
+}
+
+#[derive(Default)]
+pub struct Report {
+    user: i64,
+    message: Option<i64>,
+    quote: String,
+    reason: usize,
+    comment: String,
+}
+
+/// Переписка с поддержкой: своя или (для команды) чужая.
+#[derive(Default)]
+pub struct Thread {
+    pub user: i64,
+    pub messages: Vec<Value>,
+    draft: String,
+}
+
+#[derive(Default)]
+pub struct Staff {
+    pub report: Option<Report>,
+    pub support: Option<Thread>,
+    pub panel: bool,
+    pub tab: Tab,
+    pub overview: Value,
+    pub ticket: Option<Thread>,
+    filter: String,
+    /// Действие, которое ждёт подтверждения: вопрос, запрос и данные.
+    confirm: Option<(String, &'static str, Value)>,
+}
+
+impl Staff {
+    /// Закрывает окно поддержки, жалобы или панели (кнопка «Назад» на телефоне).
+    #[cfg(target_os = "android")]
+    pub fn close(&mut self) -> bool {
+        if self.confirm.take().is_some() || self.report.take().is_some() || self.ticket.take().is_some() || self.support.take().is_some() {
+            return true;
+        }
+        std::mem::take(&mut self.panel)
+    }
+}
+
+pub fn is_staff(me: &Value) -> bool {
+    flag(me, "isOwner") || flag(me, "isAdmin")
+}
+
+impl App {
+    pub fn open_support(&mut self) {
+        self.staff.support = Some(Thread { user: self.data.me_id(), ..Thread::default() });
+        self.request("support_history", json!({}), Pend::Support);
+    }
+
+    pub fn open_panel(&mut self) {
+        self.staff.panel = true;
+        self.staff.ticket = None;
+        self.request("admin_overview", json!({}), Pend::Overview);
+    }
+
+    pub fn open_report(&mut self, message: &Value) {
+        let quote: String = text(message, "text").chars().take(4000).collect();
+        let quote = if quote.is_empty() { "Вложение".to_string() } else { quote };
+        self.staff.report = Some(Report { user: int(message, "userId"), message: Some(int(message, "id")), quote, ..Report::default() });
+    }
+
+    fn open_ticket(&mut self, user: i64) {
+        self.staff.ticket = Some(Thread { user, ..Thread::default() });
+        self.request("admin_thread", json!({ "userId": user }), Pend::Ticket(user));
+    }
+
+    /// События сервера про поддержку и жалобы.
+    pub fn staff_push(&mut self, msg: &Value) {
+        match text(msg, "t") {
+            "support" => {
+                let message = msg["message"].clone();
+                let owner = int(&message, "userId");
+                let watching = self.staff.support.is_some() && owner == self.data.me_id();
+                for thread in [self.staff.support.as_mut(), self.staff.ticket.as_mut()].into_iter().flatten() {
+                    if thread.user == owner && !thread.messages.iter().any(|m| int(m, "id") == int(&message, "id")) {
+                        thread.messages.push(message.clone());
+                    }
+                }
+                if flag(&message, "staff") && owner == self.data.me_id() && !watching {
+                    self.toast("Поддержка ответила: откройте «Поддержка» в меню");
+                }
+            }
+            "admin_changed" if self.staff.panel => self.request("admin_overview", json!({}), Pend::Overview),
+            _ => {}
+        }
+    }
+
+    pub fn show_staff(&mut self, ctx: &egui::Context) {
+        self.dialog_report(ctx);
+        self.dialog_support(ctx);
+        self.dialog_panel(ctx);
+        self.dialog_sure(ctx);
+    }
+
+    fn dialog_report(&mut self, ctx: &egui::Context) {
+        let Some(mut report) = self.staff.report.take() else { return };
+        let (mut open, mut send) = (true, false);
+        let name = self.data.user_name(report.user);
+        window("Жалоба", ctx).open(&mut open).show(ctx, |ui| {
+            ui.label(RichText::new(format!("На кого: {name}")).family(theme::bold()));
+            if report.message.is_some() {
+                ui.label(RichText::new(report.quote.chars().take(200).collect::<String>()).color(theme::MUTED));
+            }
+            ui.add_space(6.0);
+            for (i, (_, label)) in REASONS.iter().enumerate() {
+                ui.radio_value(&mut report.reason, i, *label);
+            }
+            ui.add(egui::TextEdit::multiline(&mut report.comment).hint_text("Что произошло (необязательно)").desired_rows(3).desired_width(f32::INFINITY).char_limit(500));
+            ui.label(RichText::new("Команда сервера увидит это сообщение.").size(12.0).color(theme::MUTED));
+            send = ui.button(RichText::new("Отправить жалобу").color(theme::DANGER)).clicked();
+        });
+        if send {
+            let mut data = json!({ "userId": report.user, "reason": REASONS[report.reason].0, "comment": report.comment.trim() });
+            if let Some(id) = report.message {
+                data["messageId"] = json!(id);
+                data["quote"] = json!(report.quote);
+            }
+            self.request("report", data, Pend::Report);
+        } else if open {
+            self.staff.report = Some(report);
+        }
+    }
+
+    fn dialog_support(&mut self, ctx: &egui::Context) {
+        let Some(mut thread) = self.staff.support.take() else { return };
+        let mut open = true;
+        let mut send = None;
+        window("Поддержка", ctx).open(&mut open).show(ctx, |ui| {
+            ui.set_width(400f32.min(ui.ctx().screen_rect().width() - 48.0));
+            send = conversation(ui, &mut thread, false, "Напишите, что случилось. Ответ придёт сюда.");
+        });
+        if let Some(body) = send {
+            self.quiet("support_send", json!({ "text": body }));
+        }
+        if open {
+            self.staff.support = Some(thread);
+        }
+    }
+
+    fn dialog_panel(&mut self, ctx: &egui::Context) {
+        if !self.staff.panel {
+            return;
+        }
+        if !is_staff(&self.data.me) {
+            self.staff.panel = false;
+            return;
+        }
+        let mut open = true;
+        window("Панель команды", ctx).open(&mut open).show(ctx, |ui| {
+            ui.set_width(520f32.min(ui.ctx().screen_rect().width() - 48.0));
+            ui.horizontal(|ui| {
+                for (tab, label) in [(Tab::Reports, "Жалобы"), (Tab::Support, "Поддержка"), (Tab::People, "Люди"), (Tab::Stats, "Сводка")] {
+                    if ui.selectable_label(self.staff.tab == tab, label).clicked() {
+                        self.staff.tab = tab;
+                        self.staff.ticket = None;
+                    }
+                }
+            });
+            ui.separator();
+            egui::ScrollArea::vertical().max_height((ctx.screen_rect().height() - 220.0).max(240.0)).auto_shrink([false, true]).show(ui, |ui| match self.staff.tab {
+                Tab::Reports => self.tab_reports(ui),
+                Tab::Support => self.tab_support(ui),
+                Tab::People => self.tab_people(ui),
+                Tab::Stats => self.tab_stats(ui),
+            });
+        });
+        self.staff.panel = open;
+    }
+
+    fn tab_reports(&mut self, ui: &mut egui::Ui) {
+        let reports = self.staff.overview["reports"].as_array().cloned().unwrap_or_default();
+        if reports.is_empty() {
+            ui.label(RichText::new("Жалоб нет").color(theme::MUTED));
+        }
+        for r in &reports {
+            let target = int(r, "targetId");
+            let id = int(r, "id");
+            let reason = REASONS.iter().find(|(v, _)| *v == text(r, "reason")).map_or(text(r, "reason"), |(_, l)| *l);
+            card(ui, |ui| {
+                ui.label(RichText::new(format!("{}: {reason}", self.data.user_name(target))).family(theme::bold()));
+                let body = match text(r, "text") {
+                    "" => text(r, "fileName"),
+                    t => t,
+                };
+                if !body.is_empty() {
+                    ui.label(RichText::new(body).color(theme::SOFT));
+                }
+                if !text(r, "comment").is_empty() {
+                    ui.label(text(r, "comment"));
+                }
+                ui.label(RichText::new(format!("Пожаловался: {}", self.data.user_name(int(r, "reporterId")))).size(12.0).color(theme::MUTED));
+                if text(r, "status") != "open" {
+                    let action = match text(r, "action") {
+                        "ban" => "пользователь заблокирован",
+                        "delete_message" => "сообщение удалено",
+                        _ => "отклонена",
+                    };
+                    ui.label(RichText::new(format!("Решено: {action}")).size(12.0).color(theme::MUTED));
+                    return;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Отклонить").clicked() {
+                        self.quiet("admin_report", json!({ "reportId": id, "action": "dismiss" }));
+                    }
+                    if int(r, "messageId") > 0 && ui.button("Удалить сообщение").clicked() {
+                        self.staff.confirm = Some(("Удалить сообщение? Вернуть его будет нельзя.".into(), "admin_report", json!({ "reportId": id, "action": "delete_message" })));
+                    }
+                    if ui.button(RichText::new("Заблокировать").color(theme::DANGER)).clicked() {
+                        let ask = format!("Заблокировать {}?", self.data.user_name(target));
+                        self.staff.confirm = Some((ask, "admin_report", json!({ "reportId": id, "action": "ban" })));
+                    }
+                });
+            });
+        }
+    }
+
+    fn tab_support(&mut self, ui: &mut egui::Ui) {
+        if let Some(mut thread) = self.staff.ticket.take() {
+            let user = thread.user;
+            let mut back = false;
+            ui.horizontal(|ui| {
+                back = ui.button("← К обращениям").clicked();
+                ui.label(RichText::new(self.data.user_name(user)).family(theme::bold()));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("Закрыть обращение").clicked() {
+                        self.quiet("admin_close", json!({ "userId": user }));
+                        back = true;
+                    }
+                });
+            });
+            if let Some(body) = conversation(ui, &mut thread, true, "Сообщений нет") {
+                self.quiet("admin_reply", json!({ "userId": user, "text": body }));
+            }
+            if !back {
+                self.staff.ticket = Some(thread);
+            }
+            return;
+        }
+        let tickets = self.staff.overview["tickets"].as_array().cloned().unwrap_or_default();
+        if tickets.is_empty() {
+            ui.label(RichText::new("Обращений нет").color(theme::MUTED));
+        }
+        for t in &tickets {
+            let user = int(t, "userId");
+            let mark = if flag(t, "waiting") { "●  " } else { "" };
+            let status = if text(t, "status") == "open" { "" } else { " (закрыто)" };
+            card(ui, |ui| {
+                ui.label(RichText::new(format!("{mark}{}{status}", self.data.user_name(user))).family(theme::bold()));
+                ui.label(RichText::new(text(t, "text")).color(theme::MUTED));
+                if ui.button("Открыть").clicked() {
+                    self.open_ticket(user);
+                }
+            });
+        }
+    }
+
+    fn tab_people(&mut self, ui: &mut egui::Ui) {
+        ui.add(egui::TextEdit::singleline(&mut self.staff.filter).hint_text("Поиск по имени").desired_width(f32::INFINITY));
+        let needle = self.staff.filter.to_lowercase();
+        let me = self.data.me_id();
+        let owner = flag(&self.data.me, "isOwner");
+        let mut people: Vec<Value> = self
+            .data
+            .users
+            .values()
+            .filter(|u| int(u, "id") != me && !flag(u, "isBot"))
+            .filter(|u| needle.is_empty() || text(u, "displayName").to_lowercase().contains(&needle) || text(u, "username").to_lowercase().contains(&needle))
+            .cloned()
+            .collect();
+        people.sort_by_key(|u| int(u, "id"));
+        for u in people.iter().take(100) {
+            let id = int(u, "id");
+            let name = self.data.user_name(id);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(&name).family(theme::bold()));
+                ui.label(RichText::new(format!("@{}", text(u, "username"))).color(theme::MUTED).size(12.5));
+                if flag(u, "isOwner") {
+                    ui.label(RichText::new("владелец").color(theme::SOFT).size(12.0));
+                    return;
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let banned = flag(u, "banned");
+                    // администратора может заблокировать только владелец, вечный бан снимает тоже только он
+                    let may = (owner || !flag(u, "isAdmin")) && (owner || !flag(u, "bannedForever"));
+                    if may && banned && ui.button("Разблокировать").clicked() {
+                        self.quiet("unban", json!({ "userId": id }));
+                    }
+                    if may && !banned && ui.button(RichText::new("Заблокировать").color(theme::DANGER)).clicked() {
+                        self.staff.confirm = Some((format!("Заблокировать {name}?"), "ban", json!({ "userId": id })));
+                    }
+                    if owner {
+                        let admin = flag(u, "isAdmin");
+                        if ui.button(if admin { "Снять админа" } else { "Сделать админом" }).clicked() {
+                            let ask = if admin { format!("Снять права администратора у {name}?") } else { format!("Дать {name} права администратора?") };
+                            self.staff.confirm = Some((ask, "set_admin", json!({ "userId": id, "value": !admin })));
+                        }
+                    }
+                });
+            });
+        }
+    }
+
+    fn tab_stats(&mut self, ui: &mut egui::Ui) {
+        let stats = &self.staff.overview["stats"];
+        egui::Grid::new("stats").spacing(vec2(24.0, 6.0)).show(ui, |ui| {
+            for (key, label) in [("users", "Людей"), ("online", "Сейчас в сети"), ("banned", "Заблокировано"), ("chats", "Групп и каналов"), ("messages", "Сообщений")] {
+                ui.label(RichText::new(label).color(theme::MUTED));
+                ui.label(int(stats, key).to_string());
+                ui.end_row();
+            }
+            ui.label(RichText::new("Файлы").color(theme::MUTED));
+            ui.label(format!("{:.1} МБ", int(stats, "storage") as f64 / 1048576.0));
+            ui.end_row();
+        });
+    }
+
+    fn dialog_sure(&mut self, ctx: &egui::Context) {
+        let Some((question, request, data)) = self.staff.confirm.clone() else { return };
+        let (mut yes, mut no) = (false, false);
+        window("Подтвердите", ctx).order(egui::Order::Foreground).show(ctx, |ui| {
+            ui.label(question);
+            ui.horizontal(|ui| {
+                yes = ui.button(RichText::new("Да").color(theme::DANGER)).clicked();
+                no = ui.button("Отмена").clicked();
+            });
+        });
+        if yes {
+            self.quiet(request, data);
+        }
+        if yes || no {
+            self.staff.confirm = None;
+        }
+    }
+}
+
+fn window<'a>(title: &str, ctx: &egui::Context) -> egui::Window<'a> {
+    egui::Window::new(RichText::new(title.to_string()).family(theme::bold()))
+        .id(egui::Id::new(("staff", title.to_string())))
+        .collapsible(false)
+        .resizable(false)
+        .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+        .min_width(340f32.min(ctx.screen_rect().width() - 32.0))
+        .frame(egui::Frame::window(&ctx.style()))
+}
+
+fn card(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::none().fill(theme::RAISED).rounding(10.0).inner_margin(egui::Margin::same(10.0)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        content(ui);
+    });
+    ui.add_space(6.0);
+}
+
+/// Лента обращения и поле ответа. -> текст, который надо отправить.
+fn conversation(ui: &mut egui::Ui, thread: &mut Thread, as_staff: bool, empty: &str) -> Option<String> {
+    egui::ScrollArea::vertical().id_salt(("thread", thread.user, as_staff)).max_height(300.0).auto_shrink([false, true]).stick_to_bottom(true).show(ui, |ui| {
+        if thread.messages.is_empty() {
+            ui.label(RichText::new(empty).color(theme::MUTED));
+        }
+        for m in &thread.messages {
+            let mine = flag(m, "staff") == as_staff;
+            let who = if mine { "Вы" } else if flag(m, "staff") { "Поддержка" } else { "Пользователь" };
+            ui.label(RichText::new(who).size(11.5).color(theme::MUTED));
+            ui.label(text(m, "text"));
+            ui.add_space(4.0);
+        }
+    });
+    ui.add(egui::TextEdit::multiline(&mut thread.draft).hint_text("Сообщение…").desired_rows(2).desired_width(f32::INFINITY).char_limit(2000));
+    if ui.button("Отправить").clicked() && !thread.draft.trim().is_empty() {
+        return Some(std::mem::take(&mut thread.draft).trim().to_string());
+    }
+    None
+}
