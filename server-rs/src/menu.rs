@@ -356,6 +356,31 @@ fn manage_delete() {
     pause();
 }
 
+/// Ключи платёжных сервисов. Пустой ввод оставляет прежнее значение, «-» стирает.
+pub fn pay_setup(db: &Db) -> Result<(), String> {
+    let get = |name: &str| db.get("SELECT value FROM settings WHERE name = ?", p![name]).ok().flatten().map(|r| r.str("value").to_string()).unwrap_or_default();
+    let put = |name: &str, label: &str, secret: bool| {
+        let now = get(name);
+        let shown = if now.is_empty() { "не задано".to_string() } else if secret { "задано".to_string() } else { now.clone() };
+        let value = ask(&format!("{label} [{shown}] (Enter — оставить, «-» — стереть): "));
+        if value == "-" {
+            let _ = db.run("DELETE FROM settings WHERE name = ?", p![name]);
+        } else if !value.is_empty() {
+            let _ = db.run("INSERT INTO settings (name, value) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value", p![name, value]);
+        }
+    };
+    println!("\nОплата картой (ЮKassa): магазин и секретный ключ из личного кабинета ЮKassa.");
+    put("yk_shop", "Номер магазина (shopId)", false);
+    put("yk_secret", "Секретный ключ", true);
+    println!("\nОплата криптой (Crypto Pay): ключ из @CryptoBot → Crypto Pay → Создать приложение.");
+    put("pay_token", "API-токен", true);
+    put("pay_testnet", "Тестовая сеть (1 — да, пусто — нет)", false);
+    println!("\nКурс для цен в рублях.");
+    put("rub_rate", "Сколько рублей за 1 доллар (по умолчанию 100)", false);
+    println!("Готово. Настройки подхватятся в течение нескольких секунд.");
+    Ok(())
+}
+
 fn manage_owner() {
     subcommand(&["users"]);
     let name = ask("\nКому передать права владельца (юзернейм, Enter — назад): ");
@@ -404,6 +429,7 @@ pub async fn run(data: &Path, invite: &str, version: &str) {
         println!("  9. Администраторы (выдать или снять права)");
         println!("  10. Удалить аккаунт насовсем");
         println!("  11. Передать права владельца");
+        println!("  12. Оплата (ЮKassa и Crypto Pay)");
         println!("  0. Выйти");
         match ask("\nВыберите пункт: ").as_str() {
             "1" => {
@@ -424,6 +450,7 @@ pub async fn run(data: &Path, invite: &str, version: &str) {
             "9" => manage_admins(),
             "10" => manage_delete(),
             "11" => manage_owner(),
+            "12" => { subcommand(&["pay"]); pause(); }
             "0" | "q" => return,
             _ => println!("Нет такого пункта."),
         }

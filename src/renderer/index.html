@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; script-src 'self' file:; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data: blob: http: https:; media-src blob: data: http: https: mediastream:; connect-src http: https: ws: wss:">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; script-src 'self' file: 'wasm-unsafe-eval'; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data: blob: http: https:; media-src blob: data: http: https: mediastream:; connect-src http: https: ws: wss:">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Loomagram</title>
   <link rel="stylesheet" href="css/base.css">
@@ -157,6 +157,7 @@
   <script src="js/search.js"></script>
   <script src="js/switcher.js"></script>
   <script src="js/dialogs.js"></script>
+  <script src="js/opus.js"></script>
   <script src="js/media.js"></script>
   <script src="js/voice.js"></script>
   <script src="js/callui.js"></script>

@@ -1,6 +1,6 @@
 [package]
 name = "loomagram"
-version = "1.11.5"
+version = "1.12.0"
 edition = "2021"
 description = "Loomagram: нативный клиент"
 license-file = "../LICENSE"
@@ -81,6 +81,10 @@ nokhwa = { version = "0.10", default-features = false, features = ["input-native
 eframe = { version = "0.29", default-features = false, features = ["android-game-activity"] }
 winit = { version = "0.30", default-features = false, features = ["android-game-activity"] }
 jni = "0.21"
+
+# Копия egui_glow с шейдером повышенной точности (см. vendor/egui_glow/src/shader/fragment.glsl)
+[patch.crates-io]
+egui_glow = { path = "vendor/egui_glow" }
 
 [profile.release]
 opt-level = 3

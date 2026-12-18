@@ -168,7 +168,7 @@ impl App {
         }
         let mut open = true;
         crate::ui_dialogs::modal_sized(ctx, "Панель команды", 560.0, &mut open, |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 for (tab, label) in [(Tab::Reports, "Жалобы"), (Tab::Support, "Поддержка"), (Tab::People, "Люди"), (Tab::Stats, "Сводка")] {
                     if ui.selectable_label(self.staff.tab == tab, label).clicked() {
                         self.staff.tab = tab;
@@ -240,7 +240,7 @@ impl App {
                     ui.label(RichText::new(format!("Решено: {action}")).size(12.0).color(theme::MUTED));
                     return;
                 }
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if ui.button("Отклонить").clicked() {
                         self.quiet("admin_report", json!({ "reportId": id, "action": "dismiss" }));
                     }
@@ -314,14 +314,19 @@ impl App {
         for u in people.iter().take(100) {
             let id = int(u, "id");
             let name = self.data.user_name(id);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(&name).family(theme::bold()));
-                ui.label(RichText::new(format!("@{}", text(u, "username"))).color(theme::MUTED).size(12.5));
+            // имя сверху, кнопки под ним и с переносом: на телефоне в одну строку они не помещаются
+            ui.vertical(|ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(&name).family(theme::bold()));
+                    ui.label(RichText::new(format!("@{}", text(u, "username"))).color(theme::MUTED).size(12.5));
+                    if flag(u, "isOwner") {
+                        ui.label(RichText::new("владелец").color(theme::SOFT).size(12.0));
+                    }
+                });
                 if flag(u, "isOwner") {
-                    ui.label(RichText::new("владелец").color(theme::SOFT).size(12.0));
                     return;
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.horizontal_wrapped(|ui| {
                     let banned = flag(u, "banned");
                     // администратора может заблокировать только владелец, вечный бан снимает тоже только он
                     let may = (owner || !flag(u, "isAdmin")) && (owner || !flag(u, "bannedForever"));
@@ -344,6 +349,7 @@ impl App {
                     }
                 });
             });
+            ui.separator();
         }
     }
 

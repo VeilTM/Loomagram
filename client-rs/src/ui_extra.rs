@@ -20,6 +20,10 @@ pub enum Extra {
     Invite { channel: i64, code: String },
     Bots { list: Vec<Value>, name: String, handle: String },
     BotKey { handle: String, token: String },
+    /// Магазин: ответ сервера, вкладка, кому дарим, номер заказа в ожидании ссылки.
+    Shop { data: Value, tab: u8, to: Option<i64>, order: Option<i64>, asked: f64 },
+    /// Команды и описание бота: по строке «команда - описание».
+    BotEdit { id: i64, handle: String, commands: String, about: String },
     AddBot(i64),
     Ttl(i64),
     Schedule { channel: i64, when: String },
@@ -31,6 +35,34 @@ pub enum Extra {
     Look,
     /// Громкость участников звонка.
     Volumes,
+}
+
+/// Значок платной галочки: круг цвета бренда с белой отметкой.
+pub fn badge(ui: &mut egui::Ui, size: f32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    let p = ui.painter();
+    p.circle_filled(rect.center(), size * 0.5, theme::ACCENT);
+    let (c, k) = (rect.center(), size);
+    let stroke = egui::Stroke::new((size * 0.11).max(1.5), theme::ACCENT_INK);
+    p.line_segment([c + egui::vec2(-0.2 * k, 0.02 * k), c + egui::vec2(-0.05 * k, 0.17 * k)], stroke);
+    p.line_segment([c + egui::vec2(-0.05 * k, 0.17 * k), c + egui::vec2(0.22 * k, -0.15 * k)], stroke);
+}
+
+/// Карточка подарка: цветной круг с первой буквой, название и пояснение.
+fn gift_card(ui: &mut egui::Ui, gift: &Value, note: Option<String>) {
+    ui.horizontal(|ui| {
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(44.0, 44.0), egui::Sense::hover());
+        let color = theme::color(gift.get("color").and_then(Value::as_str));
+        ui.painter().circle_filled(rect.center(), 22.0, color);
+        let letter: String = text(gift, "name").chars().take(1).collect();
+        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, letter, egui::FontId::proportional(20.0), theme::ACCENT_INK);
+        ui.vertical(|ui| {
+            ui.label(RichText::new(text(gift, "name")).size(16.0).family(theme::bold()));
+            if let Some(note) = note {
+                ui.label(RichText::new(note).color(theme::MUTED).size(13.0));
+            }
+        });
+    });
 }
 
 pub fn ttl_label(ttl: i64) -> &'static str {
@@ -84,6 +116,11 @@ impl App {
         self.request("my_bots", json!({}), Pend::Bots);
     }
 
+    pub fn open_shop(&mut self, to: Option<i64>) {
+        self.dialogs.extra = Some(Extra::Shop { data: Value::Null, tab: 0, to, order: None, asked: 0.0 });
+        self.request("shop", json!({}), Pend::Shop);
+    }
+
     pub fn open_invite(&mut self, channel: i64, reset: bool) {
         self.request("chat_invite", json!({ "channelId": channel, "reset": reset }), Pend::Invite(channel));
     }
@@ -122,6 +159,9 @@ impl App {
         } else {
             let peer = self.data.peer(channel);
             if peer != me {
+                if ui_kit::row(ui, Icon::Bookmark, "Подарить подарок или галочку", theme::TEXT) {
+                    self.open_shop(Some(peer));
+                }
                 let blocked = self.data.blocked.contains(&peer);
                 if ui_kit::row(ui, Icon::Flag, if blocked { "Разблокировать" } else { "Заблокировать" }, theme::TEXT) {
                     if blocked {
@@ -211,6 +251,13 @@ impl App {
                                             app.open_bots();
                                         }));
                                     }
+                                    if ui_kit::icon_button(ui, Icon::Pencil, 34.0, Look::Ghost).on_hover_text("Команды и описание").clicked() {
+                                        let commands: Vec<String> = bot["commands"].as_array().into_iter().flatten().map(|c| format!("{} - {}", text(c, "command"), text(c, "description"))).collect();
+                                        let (username, about) = (username.clone(), text(bot, "about").to_string());
+                                        then = Some(Box::new(move |app| {
+                                            app.dialogs.extra = Some(Extra::BotEdit { id, handle: username, commands: commands.join("\n"), about });
+                                        }));
+                                    }
                                     if ui_kit::icon_button(ui, Icon::Key, 34.0, Look::Ghost).on_hover_text("Новый ключ (старый перестанет работать)").clicked() {
                                         let username = username.clone();
                                         then = Some(Box::new(move |app| app.request("bot_token", json!({ "botId": id }), Pend::BotKey(username))));
@@ -226,6 +273,124 @@ impl App {
                         let data = json!({ "name": name.trim(), "username": handle.trim().trim_start_matches('@') });
                         let username = handle.trim().trim_start_matches('@').to_string();
                         then = Some(Box::new(move |app| app.request("create_bot", data, Pend::BotKey(username))));
+                    }
+                });
+            }
+            Extra::Shop { data, tab, to, order, asked } => {
+                let now = ctx.input(|i| i.time);
+                let waiting = *order;
+                if let Some(id) = waiting {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(900));
+                    if now - *asked > 1.2 {
+                        *asked = now;
+                        let id = id;
+                        then = Some(Box::new(move |app| app.request("order", json!({ "orderId": id }), Pend::OrderUrl)));
+                    }
+                }
+                let to = *to;
+                let who = to.map(|u| self.data.user_name(u));
+                let title = if who.is_some() { "Подарок другу" } else { "Подарки и галочка" };
+                let (card, crypto) = (flag(data, "card"), flag(data, "crypto"));
+                let mut buy: Option<(&'static str, String, &'static str)> = None;
+                modal(ctx, title, &mut open, |ui| {
+                    if data.is_null() {
+                        ui.label(RichText::new("Загрузка…").color(theme::MUTED));
+                        return;
+                    }
+                    if let Some(name) = &who {
+                        ui.label(RichText::new(format!("Получит: {name}")).color(theme::SOFT));
+                    }
+                    ui.horizontal_wrapped(|ui| {
+                        for (i, label) in ["Подарки", "Галочка", "Мои подарки"].iter().enumerate() {
+                            if ui_kit::pill(ui, label, *tab == i as u8) {
+                                *tab = i as u8;
+                            }
+                        }
+                    });
+                    ui.add_space(6.0);
+                    if waiting.is_some() {
+                        ui.label(RichText::new("Готовим оплату…").color(theme::SOFT));
+                    }
+                    if !card && !crypto && *tab < 2 {
+                        ui.label(RichText::new("На этом сервере оплата пока не подключена.").color(theme::MUTED));
+                    }
+                    let mut pay = |ui: &mut egui::Ui, kind: &'static str, item: &str| {
+                        if waiting.is_some() {
+                            return;
+                        }
+                        ui.horizontal_wrapped(|ui| {
+                            if card && ui.button("Картой").clicked() {
+                                buy = Some((kind, item.to_string(), "card"));
+                            }
+                            if crypto && ui.button("Криптой").clicked() {
+                                buy = Some((kind, item.to_string(), "crypto"));
+                            }
+                        });
+                    };
+                    egui::ScrollArea::vertical().max_height((ctx.screen_rect().height() - 260.0).max(200.0)).show(ui, |ui| match *tab {
+                        0 => {
+                            for g in data["gifts"].as_array().into_iter().flatten() {
+                                gift_card(ui, g, Some(format!("{} ₽  ·  осталось {} из {}", int(g, "rub"), int(g, "left"), int(g, "supply"))));
+                                if int(g, "left") > 0 {
+                                    pay(ui, "gift", text(g, "id"));
+                                }
+                                ui.separator();
+                            }
+                        }
+                        1 => {
+                            let b = &data["badge"];
+                            ui.horizontal(|ui| {
+                                badge(ui, 22.0);
+                                ui.label(RichText::new("Галочка рядом с именем").size(16.0).family(theme::bold()));
+                            });
+                            ui.label(RichText::new(format!("{} ₽ на {} дней. Отличается от официальной отметки сервера.", int(b, "rub"), int(b, "days"))).color(theme::SOFT));
+                            let until = int(b, "until");
+                            if until > chrono::Utc::now().timestamp_millis() {
+                                ui.label(RichText::new(format!("Уже действует до {}", fmt_full(until))).color(theme::MUTED));
+                            }
+                            pay(ui, "badge", "");
+                        }
+                        _ => {
+                            let mine = data["mine"].as_array().cloned().unwrap_or_default();
+                            if mine.is_empty() {
+                                ui.label(RichText::new("Подарков пока нет").color(theme::MUTED));
+                            }
+                            for g in &mine {
+                                gift_card(ui, g, Some(format!("№{} из {}", int(g, "serial"), int(g, "supply"))));
+                            }
+                        }
+                    });
+                });
+                if let Some((kind, item, method)) = buy {
+                    let mut body = json!({ "kind": kind, "item": item, "method": method });
+                    if let Some(user) = to {
+                        body["toUserId"] = json!(user);
+                    }
+                    then = Some(Box::new(move |app| app.request("buy", body, Pend::Bought)));
+                }
+            }
+            Extra::BotEdit { id, handle, commands, about } => {
+                let (id, title) = (*id, format!("Бот @{handle}"));
+                modal(ctx, &title, &mut open, |ui| {
+                    ui.label(RichText::new("Описание видят в пустом чате с ботом").color(theme::MUTED).size(12.0));
+                    ui.add(egui::TextEdit::multiline(about).desired_rows(2).desired_width(f32::INFINITY).hint_text("Что умеет бот"));
+                    ui.label(RichText::new("Команды: по одной в строке, «команда - описание»").color(theme::MUTED).size(12.0));
+                    ui.add(egui::TextEdit::multiline(commands).desired_rows(6).desired_width(f32::INFINITY).hint_text("start - Начать\nhelp - Помощь"));
+                    if ui_kit::primary(ui, "Сохранить", true) {
+                        let list: Vec<Value> = commands
+                            .lines()
+                            .filter(|l| !l.trim().is_empty())
+                            .map(|l| {
+                                let (command, description) = l.split_once(|c| c == '-' || c == '—' || c == ':').unwrap_or((l, ""));
+                                json!({ "command": command.trim(), "description": description.trim() })
+                            })
+                            .collect();
+                        let data = json!({ "botId": id, "commands": list, "about": about.trim() });
+                        then = Some(Box::new(move |app| {
+                            app.request("set_bot_info", data, Pend::Quiet);
+                            app.toast("Сохранено");
+                            app.open_bots();
+                        }));
                     }
                 });
             }

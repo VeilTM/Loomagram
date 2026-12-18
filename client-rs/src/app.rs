@@ -73,6 +73,10 @@ pub enum Pend {
     Report,
     Invite(i64),
     Bots,
+    Shop,
+    /// Заказ создан: ждём ссылку на оплату.
+    Bought,
+    OrderUrl,
     /// Ответ с ключом бота (юзернейм).
     BotKey(String),
     Scheduled,
@@ -289,6 +293,14 @@ impl App {
         self.step = Step::Email;
         self.forms.code.clear();
         self.forms.error = message.to_string();
+    }
+
+    /// Открывает ссылку в браузере.
+    pub fn browse(&self, url: &str) {
+        #[cfg(target_os = "android")]
+        crate::platform::android::open_url(url);
+        #[cfg(not(target_os = "android"))]
+        self.ctx.open_url(egui::OpenUrl::new_tab(url));
     }
 
     pub fn request(&mut self, t: &str, data: Value, pend: Pend) {
@@ -597,6 +609,32 @@ impl App {
             Pend::Invite(channel) => {
                 let code = text(&ok, "code").to_string();
                 self.dialogs.extra = Some(crate::ui_extra::Extra::Invite { channel, code });
+            }
+            Pend::Shop => {
+                if let Some(crate::ui_extra::Extra::Shop { data, .. }) = self.dialogs.extra.as_mut() {
+                    *data = ok;
+                }
+            }
+            Pend::Bought => {
+                if let Some(crate::ui_extra::Extra::Shop { order, .. }) = self.dialogs.extra.as_mut() {
+                    *order = ok["orderId"].as_i64();
+                }
+            }
+            Pend::OrderUrl => {
+                let url = text(&ok, "url").to_string();
+                let status = text(&ok, "status").to_string();
+                if !url.is_empty() {
+                    self.browse(&url);
+                    if let Some(crate::ui_extra::Extra::Shop { order, .. }) = self.dialogs.extra.as_mut() {
+                        *order = None;
+                    }
+                    self.toast("Оплатите в открывшемся окне: подарок или галочка появятся сами");
+                } else if matches!(status.as_str(), "failed" | "expired") {
+                    if let Some(crate::ui_extra::Extra::Shop { order, .. }) = self.dialogs.extra.as_mut() {
+                        *order = None;
+                    }
+                    self.toast("Не удалось создать оплату, попробуйте ещё раз");
+                }
             }
             Pend::Bots => {
                 if let Some(crate::ui_extra::Extra::Bots { list, .. }) = self.dialogs.extra.as_mut() {

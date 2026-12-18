@@ -530,14 +530,14 @@
     title.append(el('button', { type: 'button', class: 'title-btn', title: 'Информация', onclick: () => VG.app.togglePanel('members') },
       face,
       el('span', { class: 'title-text' },
-        el('h1', { text: store.title(channel) }),
+        el('h1', { text: store.title(channel) + (channel.kind === 'dm' && !saved && store.dmPeer(channel)?.badge ? ' ✔' : '') }),
         el('span', { class: 'chat-sub', text: subtitle(channel) }))));
 
     const inThisCall = VG.voice.channelId === channel.id;
     const lock = VG.encryption.button(channel);
     if (lock) actionsBox.append(lock);
     actionsBox.append(iconButton('search', 'Поиск (Ctrl+F)', () => VG.search.toggle(), store.panel === 'search' ? 'active' : ''));
-    if ((channel.kind === 'group' || (channel.kind === 'dm' && !saved)) && !inThisCall && !store.isClosed(channel)) {
+    if ((channel.kind === 'group' || (channel.kind === 'dm' && !saved && !store.dmPeer(channel)?.isBot)) && !inThisCall && !store.isClosed(channel)) {
       actionsBox.append(iconButton('phone', channel.kind === 'group' ? 'Голосовой чат' : 'Позвонить', () => VG.voice.join(channel.id)));
     }
     actionsBox.append(iconButton('more', 'Ещё', (e) => VG.sidebar.menu(e.currentTarget, [

@@ -387,6 +387,9 @@ impl App {
                 if item(ui, Icon::Search, "Найти группы и каналы") {
                     self.request("find_chats", json!({}), Pend::Find);
                 }
+                if item(ui, Icon::Bookmark, "Подарки и галочка") {
+                    self.open_shop(None);
+                }
                 if item(ui, Icon::Smile, "Мои боты") {
                     self.open_bots();
                 }

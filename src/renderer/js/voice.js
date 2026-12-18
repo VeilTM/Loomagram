@@ -186,7 +186,7 @@
       redraw();
     };
     stopMic = media.sendAudio({
-      track, kind: media.KIND.mic, bitrate: 40000, active: () => joined() && open(), send,
+      track, kind: media.KIND.mic, bitrate: 40000, active: () => joined() && open(), send, context: context(),
     });
     const source = context().createMediaStreamSource(stream);
     const analyser = audioContext.createAnalyser();
@@ -310,6 +310,14 @@
     voice.state = 'joining';
     redraw();
     context();
+    try {
+      await media.ready();
+    } catch (error) {
+      console.warn('opus', error);
+      VG.toast('Звонок не запустился: браузер не поддерживает нужный кодек', 'error');
+      leave();
+      return;
+    }
     if (!voice.mic) {
       const stream = await openMic();
       if (mine !== ticket) {
@@ -317,7 +325,14 @@
         return;
       }
       if (!stream) voice.muted = true;
-      setMic(stream);
+      try {
+        setMic(stream);
+      } catch (error) {
+        console.warn('mic setup', error);
+        VG.toast('Не удалось включить микрофон в этом браузере', 'error');
+        leave();
+        return;
+      }
     }
     try {
       const { participants } = await net.request('voice_join', { channelId });
@@ -346,6 +361,10 @@
 
   async function join(channelId) {
     if (voice.channelId === channelId && voice.state !== 'idle') return;
+    if (!media.supported()) {
+      VG.toast('В этом браузере звонки не работают: ему не хватает возможностей для звука. Позвоните из приложения Loomagram или с компьютера.', 'error');
+      return;
+    }
     if (net.status !== 'online') {
       VG.toast('Нет связи с сервером, попробуйте через пару секунд', 'error');
       return;
@@ -508,6 +527,10 @@
   }
 
   async function toggleCamera() {
+    if (typeof VideoEncoder !== 'function' || typeof MediaStreamTrackProcessor !== 'function') {
+      VG.toast('В этом браузере видео и экран недоступны, звук работает', 'error');
+      return;
+    }
     if (voice.camera) {
       closeCamera();
       sendState();
@@ -548,6 +571,10 @@
   }
 
   async function toggleScreen() {
+    if (typeof VideoEncoder !== 'function' || typeof MediaStreamTrackProcessor !== 'function') {
+      VG.toast('В этом браузере видео и экран недоступны, звук работает', 'error');
+      return;
+    }
     if (voice.screen) {
       stopScreen();
       return;

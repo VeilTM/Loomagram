@@ -64,7 +64,57 @@
 
   /* ---------- отправка ---------- */
 
-  function sendAudio({ track, kind, bitrate, active, send }) {
+  // Запасной путь: звук берём из AudioContext, режем на кадры по 20 мс и кодируем Opus на WebAssembly.
+  function sendAudioSoft({ track, kind, bitrate, active, send, context }) {
+    const encoder = new window.VGOpus.Encoder({ channels: 1, sample_rate: 48000, application: 'voip' });
+    encoder.bitrate(bitrate);
+    const source = context.createMediaStreamSource(new MediaStream([track]));
+    const tap = context.createScriptProcessor(2048, 1, 1);
+    const mute = context.createGain();
+    mute.gain.value = 0; // без этого обработчик не запускается, а звук в динамик идти не должен
+    source.connect(tap);
+    tap.connect(mute);
+    mute.connect(context.destination);
+    const step = context.sampleRate / 48000;
+    const frame = new Int16Array(SOFT_FRAME);
+    let filled = 0;
+    let at = 0; // дробная позиция при пересчёте частоты
+    let seq = 0;
+    let time = 0;
+    tap.onaudioprocess = (event) => {
+      const input = event.inputBuffer.getChannelData(0);
+      if (!active()) {
+        filled = 0;
+        return;
+      }
+      for (; at < input.length; at += step) {
+        const sample = Math.max(-1, Math.min(1, input[Math.floor(at)]));
+        frame[filled++] = sample < 0 ? sample * 32768 : sample * 32767;
+        if (filled === SOFT_FRAME) {
+          filled = 0;
+          try {
+            const data = encoder.encode(frame);
+            send(pack(kind, KEY, seq++, { byteLength: data.length, timestamp: time, copyTo: (to) => to.set(data) }));
+          } catch (error) {
+            console.warn('opus encode', error);
+          }
+          time += 20000;
+        }
+      }
+      at -= input.length;
+    };
+    return () => {
+      tap.onaudioprocess = null;
+      source.disconnect();
+      tap.disconnect();
+      mute.disconnect();
+      encoder.drop();
+    };
+  }
+
+  function sendAudio(options) {
+    if (!native()) return sendAudioSoft(options);
+    const { track, kind, bitrate, active, send } = options;
     let encoder = null;
     let shape = '';
     let seq = 0;
@@ -187,6 +237,40 @@
       }
     }
 
+    if (!native()) {
+      const decoder = new window.VGOpus.Decoder({ channels, sample_rate: 48000 });
+      return {
+        channels,
+        analyser,
+        push(packet) {
+          try {
+            const pcm = decoder.decode(packet.data);
+            const frames = pcm.length / channels;
+            const now = context.currentTime;
+            if (playAt < now) playAt = now + JITTER;
+            if (playAt - now > MAX_LAG) return;
+            const buffer = context.createBuffer(channels, frames, 48000);
+            for (let c = 0; c < channels; c++) {
+              const out = buffer.getChannelData(c);
+              for (let i = 0; i < frames; i++) out[i] = pcm[i * channels + c] / 32768;
+            }
+            const source = context.createBufferSource();
+            source.buffer = buffer;
+            source.connect(input);
+            source.start(playAt);
+            playAt += buffer.duration;
+          } catch (error) {
+            console.warn('opus decode', error);
+          }
+        },
+        close() {
+          decoder.drop();
+          input.disconnect();
+          analyser.disconnect();
+        },
+      };
+    }
+
     const make = () => {
       const decoder = new AudioDecoder({ output: schedule, error: (error) => console.warn('audio decode', error) });
       decoder.configure({ codec: 'opus', sampleRate: 48000, numberOfChannels: channels });
@@ -223,6 +307,7 @@
       canvas,
       frames: 0,
       push(packet) {
+        if (typeof VideoDecoder !== 'function') return;
         // Сервер мог выбросить кадры: без них картинка рассыплется, ждём ключевой.
         if (!packet.key && (!decoder || broken || packet.seq !== (last + 1) >>> 0)) {
           broken = true;
@@ -261,5 +346,14 @@
     return player;
   }
 
-  VG.media = { KIND, unpack, sendAudio, sendVideo, audioPlayer, videoPlayer };
+  // Звонок строится на WebCodecs и MediaStreamTrackProcessor. В Safari на iPhone их нет (или только в самых новых версиях).
+  const native = () => typeof AudioEncoder === 'function' && typeof AudioDecoder === 'function'
+    && typeof EncodedAudioChunk === 'function' && typeof MediaStreamTrackProcessor === 'function';
+  // Без WebCodecs (iPhone) звук кодирует Opus на WebAssembly: тот же формат, что у остальных программ. Видео и экран там недоступны.
+  const soft = () => !native() && typeof WebAssembly === 'object' && Boolean(window.VGOpus);
+  const supported = () => native() || soft();
+  const ready = () => (native() ? Promise.resolve() : window.VGOpus.ready);
+  const SOFT_FRAME = 960; // 20 мс при 48 кГц
+
+  VG.media = { supported, ready, KIND, unpack, sendAudio, sendVideo, audioPlayer, videoPlayer };
 })(window.VG);

@@ -256,6 +256,7 @@
       item('megaphone', 'Создать канал', () => VG.dialogs.createChat('channel')),
       item('search', 'Найти группу или канал', () => VG.dialogs.findChats()),
       item('star', 'Избранное', () => openDm(me.id)),
+      item('star', 'Подарки и галочка', () => VG.dialogs.shop()),
       item('server', 'Мои боты', () => VG.dialogs.bots()),
       item('message', 'Поддержка', () => VG.admin.support(), false, VG.admin.supportUnread() ? '!' : 0),
       VG.admin.isStaff() ? item('warn', 'Администрирование', () => VG.admin.open(), false, VG.admin.pending()) : null,
@@ -457,7 +458,7 @@
           text: self ? 'Открыть Избранное' : 'Написать',
           onclick: () => { VG.closePopover(); openDm(userId); },
         }),
-        self || store.blocked.has(userId) ? null : el('button', {
+        self || store.blocked.has(userId) || store.users.get(userId)?.isBot ? null : el('button', {
           type: 'button',
           class: 'btn',
           text: 'Позвонить',

@@ -11,7 +11,25 @@ const MAX_BOTS: i64 = 10;
 const COLOR: &str = "#6ec9cb";
 
 /// Всё остальное боту закрыто: он не заводит чатов, не пишет первым, не жалуется и не командует сервером.
-pub const BOT_REQUESTS: [&str; 8] = ["history", "send", "edit", "delete", "react", "typing", "read", "ping"];
+pub const BOT_REQUESTS: [&str; 9] = ["history", "send", "edit", "delete", "react", "typing", "read", "ping", "set_commands"];
+
+const MAX_COMMANDS: usize = 30;
+
+/// Список команд бота: `[{"command": "start", "description": "Начать"}]`. Слэш в начале команды не нужен.
+fn clean_commands(value: &Value) -> R<Value> {
+    let list = value.as_array().ok_or_else(|| ApiError::new(400, "Команды: нужен список"))?;
+    check(list.len() <= MAX_COMMANDS, &format!("Команд может быть не больше {MAX_COMMANDS}"))?;
+    let mut seen = std::collections::HashSet::new();
+    let mut out = vec![];
+    for item in list {
+        let command = get(item, "command").as_str().unwrap_or("").trim().trim_start_matches('/').to_lowercase();
+        check(!command.is_empty() && command.len() <= 32 && command.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'), "Команда: латинские буквы, цифры и _, до 32 знаков")?;
+        check(seen.insert(command.clone()), "Команды не должны повторяться")?;
+        let description = clean_name(get(item, "description"), 64, "Описание команды: от 1 до 64 символов")?;
+        out.push(json!({"command": command, "description": description}));
+    }
+    Ok(Value::Array(out))
+}
 
 impl Ctx {
     fn bot_person(&self, user_id: i64) -> R<Row> {
@@ -36,6 +54,19 @@ impl Ctx {
             other.close(4001, "token");
         }
         Ok(())
+    }
+
+    /// Команды и описание бота; `about` не меняется, если его не прислали.
+    fn save_bot_info(&self, bot_id: i64, req: &Value) -> R<()> {
+        if !get(req, "commands").is_null() {
+            let commands = clean_commands(get(req, "commands"))?;
+            self.db.run("UPDATE users SET bot_commands = ? WHERE id = ?", p![commands.to_string(), bot_id])?;
+        }
+        if let Some(about) = get(req, "about").as_str() {
+            check(about.chars().count() <= 200, "Описание бота: до 200 символов")?;
+            self.db.run("UPDATE users SET bot_about = ? WHERE id = ?", p![about.trim(), bot_id])?;
+        }
+        self.announce_one(bot_id)
     }
 
     fn announce_one(&self, user_id: i64) -> R<()> {
@@ -98,6 +129,19 @@ pub fn handle(ctx: &Arc<Ctx>, conn: &Arc<Conn>, t: &str, req: &Value) -> Option<
             Ok(empty())
         })(),
 
+        // команды ставит и сам бот (по своему ключу), и его хозяин из меню «Мои боты»
+        "set_commands" => (|| {
+            check_s(!ctx.user_row(uid)?.is_null("bot_owner"), "Это запрос для ботов", 403)?;
+            ctx.save_bot_info(uid, req)?;
+            Ok(empty())
+        })(),
+
+        "set_bot_info" => (|| {
+            let bot = ctx.own_bot(uid, get(req, "botId"))?;
+            ctx.save_bot_info(bot.int("id"), req)?;
+            Ok(empty())
+        })(),
+
         "add_bot" => (|| {
             let row = match as_id(get(req, "channelId")) {
                 Some(id) => ctx.channel_row(id)?,
@@ -122,4 +166,19 @@ pub fn handle(ctx: &Arc<Ctx>, conn: &Arc<Conn>, t: &str, req: &Value) -> Option<
 
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn commands_are_cleaned_and_validated() {
+        let ok = clean_commands(&json!([{"command": "/Start", "description": " Начать "}, {"command": "help_me", "description": "Помощь"}])).unwrap();
+        assert_eq!(ok, json!([{"command": "start", "description": "Начать"}, {"command": "help_me", "description": "Помощь"}]));
+        assert!(clean_commands(&json!([{"command": "bad command", "description": "x"}])).is_err());
+        assert!(clean_commands(&json!([{"command": "a", "description": "x"}, {"command": "A", "description": "y"}])).is_err());
+        assert!(clean_commands(&json!([{"command": "", "description": "x"}])).is_err());
+        assert!(clean_commands(&json!("start")).is_err());
+    }
 }

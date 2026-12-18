@@ -60,7 +60,7 @@ impl Ctx {
         Ok(user)
     }
 
-    fn require_user(&self, user_id: &Value) -> R<Row> {
+    pub fn require_user(&self, user_id: &Value) -> R<Row> {
         let user = match as_id(user_id) {
             Some(id) => self.user_row_opt(id)?,
             None => None,

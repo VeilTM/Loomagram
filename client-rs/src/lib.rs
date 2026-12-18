@@ -42,6 +42,8 @@ impl eframe::App for App {
     #[cfg(target_os = "android")]
     fn raw_input_hook(&mut self, _ctx: &egui::Context, input: &mut egui::RawInput) {
         platform::android::feed_input(input);
+        // атлас шрифта уже: на слабых видеочипах дробные координаты в нём точнее
+        input.max_texture_side = input.max_texture_side.map(|side| side.min(2048));
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {

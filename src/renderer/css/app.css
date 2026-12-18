@@ -217,3 +217,6 @@ mark { background: var(--amber); color: var(--amber-ink); border-radius: 3px; }
 .switch-row { display: flex; align-items: center; gap: 12px; flex: none; width: 100%; padding: 7px 10px; border: 0; border-radius: 6px; background: none; text-align: left; font-weight: 600; }
 .switch-row:hover { background: var(--raised); }
 .switch-row.picked { background: var(--hover); }
+
+.shop .row { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
+.shop-item { display: flex; flex-direction: column; gap: 4px; padding: 10px 0; border-bottom: 1px solid var(--line, rgba(128,128,128,.25)); }

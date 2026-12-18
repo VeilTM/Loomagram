@@ -13,6 +13,7 @@ mod identity;
 mod mail;
 mod menu;
 mod model;
+mod shop;
 mod util;
 mod voice;
 mod web;
@@ -122,6 +123,7 @@ async fn run() -> Result<(), String> {
             let target = args.get(1).ok_or("Использование: loomagram-server backup <папка>")?;
             return backup(&database, &db_dir, std::path::Path::new(target));
         }
+        Some("pay") => return menu::pay_setup(&database),
         Some("stats") => return menu::print_stats(&database),
         Some("users") => return menu::print_users(&database),
         Some("admin") => {
@@ -153,6 +155,7 @@ async fn run() -> Result<(), String> {
     let llm = std::env::var("LOOMAGRAM_LLM")
         .or_else(|_| std::env::var("VIBEGRAM_LLM"))
         .unwrap_or_else(|_| "http://127.0.0.1:1235".into()); // LM Studio на этом же ПК
+    tokio::spawn(shop::run(ctx.clone()));
     let _ = ctx.assistant.set(assistant::Assistant::start(ctx.clone(), llm));
 
     // Раз в секунду: отложенные и исчезающие сообщения.

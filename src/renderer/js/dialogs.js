@@ -408,6 +408,79 @@
     load().catch(fail);
   }
 
+  /* Магазин: подарки с номерами и платная галочка. Оплата идёт на странице платёжного сервиса. */
+  async function shop(toUserId) {
+    const body = el('div', { class: 'shop' });
+    const dialog = modal({ title: toUserId ? 'Подарок другу' : 'Подарки и галочка', body: [body] });
+    let tab = 0;
+    let data = null;
+    let status = '';
+    let payLink = null;
+
+    async function pay(kind, item, method) {
+      status = 'Готовим оплату…';
+      payLink = null;
+      paint();
+      try {
+        const { orderId } = await net.request('buy', { kind, item, method, toUserId: toUserId || undefined });
+        for (let i = 0; i < 40; i++) {
+          await new Promise((r) => setTimeout(r, 1200));
+          const order = await net.request('order', { orderId });
+          if (order.url) {
+            status = 'Оплатите по ссылке — подарок или галочка появятся сами.';
+            payLink = order.url;
+            return paint();
+          }
+          if (order.status === 'failed' || order.status === 'expired') break;
+        }
+        status = 'Не удалось создать оплату, попробуйте ещё раз';
+      } catch (e) {
+        status = e.message;
+      }
+      paint();
+    }
+
+    function buttons(kind, item) {
+      const row = el('div', { class: 'row' });
+      if (data.card) row.append(button('Картой', '', () => pay(kind, item, 'card')));
+      if (data.crypto) row.append(button('Криптой', '', () => pay(kind, item, 'crypto')));
+      return row;
+    }
+
+    function paint() {
+      body.textContent = '';
+      if (!data) return;
+      body.append(el('div', { class: 'row' },
+        ...['Подарки', 'Галочка', 'Мои подарки'].map((label, i) => button(label, i === tab ? 'btn-primary' : '', () => { tab = i; paint(); }))));
+      if (!data.card && !data.crypto && tab < 2) body.append(el('p', { class: 'hint', text: 'На этом сервере оплата пока не подключена.' }));
+      if (status) body.append(el('p', { class: 'hint', text: status }));
+      if (payLink) body.append(el('a', { class: 'btn btn-primary', href: payLink, target: '_blank', rel: 'noopener', text: 'Перейти к оплате' }));
+      if (tab === 0) {
+        for (const g of data.gifts) {
+          body.append(el('div', { class: 'shop-item' },
+            el('strong', { text: g.name }),
+            el('span', { class: 'hint', text: `${g.rub} ₽ · осталось ${g.left} из ${g.supply}` }),
+            g.left > 0 ? buttons('gift', g.id) : null));
+        }
+      } else if (tab === 1) {
+        body.append(el('p', { text: `Галочка рядом с именем, ${data.badge.rub} ₽ на ${data.badge.days} дней. Она отличается от официальной отметки сервера.` }));
+        if (data.badge.until > Date.now()) body.append(el('p', { class: 'hint', text: `Действует до ${new Date(data.badge.until).toLocaleDateString('ru')}` }));
+        body.append(buttons('badge', ''));
+      } else {
+        if (!data.mine.length) body.append(el('p', { class: 'hint', text: 'Подарков пока нет' }));
+        for (const g of data.mine) body.append(el('p', { text: `${g.name} №${g.serial} из ${g.supply}` }));
+      }
+    }
+
+    try {
+      data = await net.request('shop');
+      paint();
+    } catch (e) {
+      dialog.close();
+      VG.toast(e.message, 'error');
+    }
+  }
+
   function addBot(channel) {
     const input = el('input', { type: 'text', maxlength: '25', spellcheck: 'false', placeholder: '@weather_bot' });
     const error = el('p', { class: 'form-error', role: 'alert' });
@@ -693,7 +766,7 @@
     });
   }
 
-  VG.dialogs = { backup, forward, folder,
+  VG.dialogs = { shop, backup, forward, folder,
     bots, addBot, profile, mailSetup, serverPanel, onHostStatus, createChat, findChats, exits, setBlock, newDm, pickScreen,
   };
 })(window.VG);

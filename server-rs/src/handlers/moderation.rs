@@ -47,6 +47,9 @@ pub fn erase_user(db: &Db, files_dir: &Path, user_id: i64) -> R<()> {
             db.run("DELETE FROM support_tickets WHERE user_id = ?", p![id])?;
             db.run("DELETE FROM settings WHERE name = ?", p![format!("operator:{id}")])?;
             db.run("DELETE FROM e2e_escrow WHERE user_id = ?", p![id])?;
+            db.run("DELETE FROM gifts_owned WHERE owner_id = ?", p![id])?;
+            db.run("UPDATE gifts_owned SET from_id = NULL WHERE from_id = ?", p![id])?;
+            db.run("DELETE FROM orders WHERE user_id = ? OR to_user_id = ?", p![id, id])?;
             db.run("DELETE FROM banned_ips WHERE user_id = ?", p![id])?;
             db.run("UPDATE servers SET owner_id = ? WHERE owner_id = ?", p![heir, id])?;
             db.run("UPDATE files SET user_id = ? WHERE user_id = ?", p![heir, id])?;
@@ -90,7 +93,7 @@ impl Ctx {
         Ok((staff, user))
     }
 
-    fn announce_user(&self, user_id: i64) -> R<()> {
+    pub fn announce_user(&self, user_id: i64) -> R<()> {
         self.hub.broadcast(&json!({"t": "user", "user": self.public_user(&self.user_row(user_id)?)}));
         Ok(())
     }

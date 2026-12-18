@@ -16,7 +16,8 @@ pub const NAMES: &[&str] = &[
     "create_chat", "find_chats", "join_chat", "join_invite", "chat_invite", "set_private", "set_chat_admin", "leave_chat",
     "delete_channel", "open_dm", "clear_dm", "set_block", "pin", "set_prefs", "e2e_publish", "e2e_escrow_get", "e2e_escrow_put",
     "set_profile", "ban", "unban", "report", "support_history", "support_send", "admin_overview", "admin_report", "admin_thread",
-    "admin_reply", "admin_close", "set_assistant", "set_admin", "create_bot", "my_bots", "bot_token", "delete_bot", "add_bot",
+    "admin_reply", "admin_close", "set_assistant", "set_admin", "delete_user", "create_bot", "my_bots", "bot_token", "delete_bot", "add_bot", "set_bot_info", "set_commands",
+    "shop", "user_gifts", "buy", "order", "grant", "revoke_badge",
     "voice_join", "voice_leave", "voice_update", "signal", "ping",
 ];
 
@@ -34,6 +35,9 @@ pub fn dispatch(ctx: &Arc<Ctx>, conn: &Arc<Conn>, t: &str, req: &Value) -> Optio
         return Some(r);
     }
     if let Some(r) = bots::handle(ctx, conn, t, req) {
+        return Some(r);
+    }
+    if let Some(r) = crate::shop::handle(ctx, conn, t, req) {
         return Some(r);
     }
     Some(match t {

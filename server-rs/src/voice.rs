@@ -2,6 +2,7 @@
 //! человек одновременно находится не больше чем в одной комнате.
 use crate::app::{Ctx, Participant};
 use crate::hub::Conn;
+use crate::p;
 use crate::util::*;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -83,6 +84,13 @@ impl Ctx {
         let channel = self.require_channel(conn.user_id, channel_id)?;
         check(channel.str("kind") == "dm" || channel.opt_str("type") == Some("group"), "Здесь нет голосового чата")?;
         self.check_open(&channel, conn.user_id)?;
+        if channel.str("kind") == "dm" {
+            let bots = self.db.get(
+                "SELECT COUNT(*) AS n FROM channel_members m JOIN users u ON u.id = m.user_id WHERE m.channel_id = ? AND u.bot_owner IS NOT NULL",
+                p![channel.int("id")],
+            )?;
+            check(bots.map_or(0, |r| r.int("n")) == 0, "Боту позвонить нельзя: он отвечает только сообщениями")?;
+        }
         self.revive(&channel)?;
         self.voice_kick_others(conn)?;
         let id = channel.int("id");

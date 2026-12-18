@@ -96,7 +96,17 @@ fn is_image(file: &Value) -> bool {
 }
 
 /// Текст с рабочими ссылками.
+/// Невидимый знак «показать как картинку» после эмодзи рисуется квадратиком: шрифту он неизвестен.
+pub(crate) fn plain(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.contains('\u{fe0f}') {
+        text.replace('\u{fe0f}', "").into()
+    } else {
+        text.into()
+    }
+}
+
 fn rich_text(ui: &mut egui::Ui, body: &str) {
+    let body = &*plain(body);
     if !body.contains("http://") && !body.contains("https://") {
         ui.add(egui::Label::new(RichText::new(body).size(15.0)).wrap());
         return;
@@ -172,7 +182,13 @@ impl App {
             avatar(ui, 42.0, &title, color, image, false);
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
-                ui.label(RichText::new(&title).size(17.0).family(crate::theme::bold()));
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 5.0;
+                    ui.label(RichText::new(&title).size(17.0).family(crate::theme::bold()));
+                    if peer.map_or(false, |p| self.data.users.get(&p).map_or(false, |u| flag(u, "badge"))) {
+                        crate::ui_extra::badge(ui, 16.0);
+                    }
+                });
                 let mut line = sub.clone();
                 if voice > 0 {
                     line = format!("{line}   ·   в звонке: {voice}");
@@ -213,7 +229,10 @@ impl App {
                     self.dialogs.search = Some((String::new(), vec![]));
                     self.dialogs.search_scope = Some(id);
                 }
-                let callable = kind == "group" || (kind == "dm" && self.data.peer(&channel) != self.data.me_id());
+                let peer = self.data.peer(&channel);
+                let with_bot = kind == "dm" && self.data.users.get(&peer).map_or(false, |u| flag(u, "isBot"));
+                // боту позвонить нельзя: он отвечает только сообщениями
+                let callable = kind == "group" || (kind == "dm" && peer != self.data.me_id() && !with_bot);
                 if callable && !self.in_call(id) {
                     let clicked = if voice > 0 && !self.narrow {
                         ui.add(egui::Button::new(RichText::new("Присоединиться").size(14.0).color(theme::ACCENT_INK).family(theme::bold())).fill(theme::ACCENT).min_size(egui::vec2(0.0, 34.0)).rounding(17.0)).clicked()
@@ -248,6 +267,8 @@ impl App {
             born
         });
         let shown = crate::ui_kit::appear(ui.ctx(), ("feed", id), 0.22);
+        let bot = if kind == "dm" { self.data.users.get(&self.data.peer(&channel)).filter(|u| flag(u, "isBot")).cloned() } else { None };
+        let mut start_bot = false;
         egui::ScrollArea::vertical().id_salt(("feed", id)).auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
             ui.multiply_opacity(shown);
             ui.add_space(8.0);
@@ -283,11 +304,27 @@ impl App {
             }
             if list.is_empty() && self.ready {
                 ui.add_space(40.0);
-                ui.vertical_centered(|ui| ui.label(RichText::new("Сообщений пока нет").color(theme::MUTED)));
+                ui.vertical_centered(|ui| {
+                    if let Some(bot) = &bot {
+                        ui.label(RichText::new(text(bot, "displayName")).size(18.0).family(theme::bold()));
+                        if !text(bot, "about").is_empty() {
+                            ui.add(egui::Label::new(RichText::new(text(bot, "about")).color(theme::SOFT)).wrap());
+                        }
+                        ui.add_space(8.0);
+                        if crate::ui_kit::primary(ui, "Запустить", true) {
+                            start_bot = true;
+                        }
+                    } else {
+                        ui.label(RichText::new("Сообщений пока нет").color(theme::MUTED));
+                    }
+                });
             }
             ui.add_space(8.0);
         });
         self.data.messages.entry(id).or_default().splice(0..0, list);
+        if start_bot {
+            self.send_text(id, "/start".into());
+        }
         for act in acts {
             self.apply(act, id);
         }
@@ -400,7 +437,7 @@ impl App {
                                     (true, false) => (egui::Color32::from_black_alpha(22), theme::ACCENT_INK),
                                     (false, false) => (theme::HOVER, theme::TEXT),
                                 };
-                                let b = egui::Button::new(RichText::new(format!("{emoji} {n}")).size(13.5).color(ink)).fill(fill).rounding(14.0).min_size(egui::vec2(0.0, 28.0));
+                                let b = egui::Button::new(RichText::new(format!("{} {n}", plain(&emoji))).size(13.5).color(ink)).fill(fill).rounding(14.0).min_size(egui::vec2(0.0, 28.0));
                                 if ui.add(b).clicked() {
                                     acts.push(Act::React(int(m, "id"), emoji));
                                 }
@@ -558,6 +595,22 @@ impl App {
         }
     }
 
+    /// Команды всех ботов этого чата: (команда, описание).
+    fn bot_commands(&self, id: i64) -> Vec<(String, String)> {
+        let Some(channel) = self.data.channel(id) else { return vec![] };
+        let mut out: Vec<(String, String)> = vec![];
+        for member in channel["members"].as_array().into_iter().flatten().filter_map(Value::as_i64) {
+            let Some(bot) = self.data.users.get(&member).filter(|u| flag(u, "isBot")) else { continue };
+            for item in bot["commands"].as_array().into_iter().flatten() {
+                let command = text(item, "command").to_string();
+                if !command.is_empty() && !out.iter().any(|(c, _)| *c == command) {
+                    out.push((command, text(item, "description").to_string()));
+                }
+            }
+        }
+        out
+    }
+
     pub fn show_composer(&mut self, ui: &mut egui::Ui, id: i64) {
         let Some(channel) = self.data.channel(id).cloned() else { return };
         if !self.can_post(&channel) {
@@ -614,6 +667,29 @@ impl App {
         }
         let mut draft = self.drafts.remove(&id).unwrap_or_default();
         let field = egui::Id::new(("composer", id));
+        let commands = self.bot_commands(id);
+        if draft.starts_with('/') && !draft.contains(' ') && self.editing.is_none() {
+            let typed = draft[1..].to_lowercase();
+            let shown: Vec<&(String, String)> = commands.iter().filter(|(command, _)| command.starts_with(&typed)).collect();
+            if !shown.is_empty() {
+                egui::Frame::none().fill(theme::RAISED).rounding(Rounding::same(14.0)).inner_margin(egui::Margin::same(6.0)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    for (command, description) in shown.into_iter().take(8) {
+                        let label = egui::Button::new(RichText::new(format!("/{command}")).family(theme::bold()).size(14.5)).frame(false);
+                        let row = ui.horizontal(|ui| {
+                            let clicked = ui.add(label).clicked();
+                            ui.label(RichText::new(description).color(theme::MUTED).size(13.5));
+                            clicked
+                        });
+                        if row.inner {
+                            draft = format!("/{command} ");
+                            ui.memory_mut(|m| m.request_focus(field));
+                        }
+                    }
+                });
+                ui.add_space(4.0);
+            }
+        }
         let focused = ui.memory(|m| m.has_focus(field));
         let enter = focused && ui.input_mut(|i| !i.modifiers.shift && i.consume_key(Modifiers::NONE, Key::Enter));
         let mut attach = false;
@@ -661,6 +737,13 @@ impl App {
                 if response.changed() && self.last_typing.elapsed().as_secs() >= 3 && !draft.is_empty() {
                     self.last_typing = crate::rt::Instant::now();
                     self.quiet("typing", json!({ "channelId": id }));
+                }
+                if !commands.is_empty() && draft.is_empty() {
+                    let slash = egui::Button::new(RichText::new("/").size(20.0).color(theme::SOFT)).frame(false).min_size(egui::vec2(theme::TAP, theme::TAP));
+                    if ui.add(slash).on_hover_text("Команды бота").clicked() {
+                        draft = "/".into();
+                        ui.memory_mut(|m| m.request_focus(field));
+                    }
                 }
                 let smile = ui_kit::icon_button(ui, Icon::Smile, theme::TAP, Look::Ghost).on_hover_text("Стикеры");
                 let popup = egui::Id::new("sticker-popup");

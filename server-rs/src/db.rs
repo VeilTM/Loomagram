@@ -352,6 +352,23 @@ ALTER TABLE reports ADD COLUMN unverified INTEGER NOT NULL DEFAULT 0;
     (13, "
 CREATE TABLE IF NOT EXISTS e2e_escrow (user_id INTEGER PRIMARY KEY, blob BLOB NOT NULL, created_at INTEGER NOT NULL);
 "),
+    (14, "
+ALTER TABLE users ADD COLUMN bot_commands TEXT;
+ALTER TABLE users ADD COLUMN bot_about TEXT;
+"),
+    (15, "
+ALTER TABLE users ADD COLUMN badge_until INTEGER;
+CREATE TABLE IF NOT EXISTS gifts_owned (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, gift TEXT NOT NULL, serial INTEGER NOT NULL,
+  owner_id INTEGER NOT NULL, from_id INTEGER, created_at INTEGER NOT NULL, UNIQUE (gift, serial)
+);
+CREATE INDEX IF NOT EXISTS gifts_owner ON gifts_owned (owner_id);
+CREATE TABLE IF NOT EXISTS orders (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, to_user_id INTEGER NOT NULL,
+  kind TEXT NOT NULL, item TEXT NOT NULL, cents INTEGER NOT NULL, provider TEXT NOT NULL, rate INTEGER NOT NULL DEFAULT 100,
+  status TEXT NOT NULL, invoice TEXT, pay_url TEXT, created_at INTEGER NOT NULL
+);
+"),
 ];
 
 /// Открывает базу в папке и доводит схему до последней версии.

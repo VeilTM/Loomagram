@@ -63,6 +63,9 @@ impl Ctx {
             "banned": row.flag("banned"),
             "bannedForever": row.flag("banned_forever"),
             "isBot": !row.is_null("bot_owner"),
+            "commands": row.opt_str("bot_commands").and_then(|t| serde_json::from_str::<Value>(t).ok()).unwrap_or_else(|| json!([])),
+            "about": row.opt_str("bot_about").unwrap_or(""),
+            "badge": row.opt_int("badge_until").map_or(false, |until| until > now_ms()),
             "e2eKey": row.val("e2e_key"),
         })
     }
