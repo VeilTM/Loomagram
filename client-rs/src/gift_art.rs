@@ -8,8 +8,12 @@ fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     Color32::from_rgb(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()))
 }
 
+/// Полупрозрачный цвет, предумноженный в обычном (гамма) пространстве, как смешивает браузер.
+/// `from_rgba_unmultiplied` в egui умножает иначе, и слои складываются ярче: центр иконок выгорал в белый.
 fn alpha(c: Color32, a: f32) -> Color32 {
-    Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (a.clamp(0.0, 1.0) * 255.0) as u8)
+    let a = a.clamp(0.0, 1.0);
+    let m = |v: u8| (v as f32 * a).round() as u8;
+    Color32::from_rgba_premultiplied(m(c.r()), m(c.g()), m(c.b()), (a * 255.0).round() as u8)
 }
 
 /// mulberry32: тот же генератор в JS, чтобы узор не зависел от программы.
@@ -148,4 +152,65 @@ pub fn tile(ui: &mut egui::Ui, size: f32, id: &str, color: Color32, serial: i64,
         ui.painter().text(rect.right_bottom() - vec2(size * 0.07, size * 0.05), egui::Align2::RIGHT_BOTTOM, format!("№{serial}"), font, Color32::WHITE);
     }
     response
+}
+
+#[cfg(test)]
+mod preview {
+    use super::*;
+
+    /// Рисует иконки в PPM через сетку треугольников egui: так видно, что реально получится на экране.
+    #[test]
+    #[ignore]
+    fn dump_icons() {
+        let out = std::env::var("GIFT_PREVIEW").expect("GIFT_PREVIEW=путь.ppm");
+        let ids = [("iskra", "#ffb454"), ("pulsar", "#4fd1d9"), ("prizma", "#b57cff"), ("kometa", "#5ba6ff"), ("avrora", "#46e3a0"), ("singularnost", "#ff5c8a")];
+        let size = 200.0_f32;
+        let (w, h) = (ids.len() as u32 * 220, 220u32);
+        let ctx = egui::Context::default();
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w as f32, h as f32))), ..Default::default() };
+        let full = ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::from_rgb(0x18, 0x18, 0x1a))).show(ctx, |ui| {
+                for (i, (id, hex)) in ids.iter().enumerate() {
+                    let c = Color32::from_rgb(u8::from_str_radix(&hex[1..3], 16).unwrap(), u8::from_str_radix(&hex[3..5], 16).unwrap(), u8::from_str_radix(&hex[5..7], 16).unwrap());
+                    let rect = Rect::from_min_size(Pos2::new(10.0 + i as f32 * 220.0, 10.0), vec2(size, size));
+                    paint(ui.painter(), rect, id, c, 1);
+                }
+            });
+        });
+        let prims = ctx.tessellate(full.shapes, 1.0);
+        let mut buf = vec![[0x18 as f32, 0x18 as f32, 0x1a as f32]; (w * h) as usize];
+        for p in prims {
+            let egui::epaint::Primitive::Mesh(m) = p.primitive else { continue };
+            let clip = p.clip_rect;
+            for t in m.indices.chunks(3) {
+                let v = [m.vertices[t[0] as usize], m.vertices[t[1] as usize], m.vertices[t[2] as usize]];
+                let (minx, maxx) = (v.iter().map(|q| q.pos.x).fold(f32::MAX, f32::min).floor().max(clip.min.x).max(0.0), v.iter().map(|q| q.pos.x).fold(f32::MIN, f32::max).ceil().min(clip.max.x).min(w as f32));
+                let (miny, maxy) = (v.iter().map(|q| q.pos.y).fold(f32::MAX, f32::min).floor().max(clip.min.y).max(0.0), v.iter().map(|q| q.pos.y).fold(f32::MIN, f32::max).ceil().min(clip.max.y).min(h as f32));
+                let area = (v[1].pos.x - v[0].pos.x) * (v[2].pos.y - v[0].pos.y) - (v[2].pos.x - v[0].pos.x) * (v[1].pos.y - v[0].pos.y);
+                if area.abs() < 1e-6 {
+                    continue;
+                }
+                for y in miny as u32..maxy as u32 {
+                    for x in minx as u32..maxx as u32 {
+                        let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                        let w0 = ((v[1].pos.x - px) * (v[2].pos.y - py) - (v[2].pos.x - px) * (v[1].pos.y - py)) / area;
+                        let w1 = ((v[2].pos.x - px) * (v[0].pos.y - py) - (v[0].pos.x - px) * (v[2].pos.y - py)) / area;
+                        let w2 = 1.0 - w0 - w1;
+                        if w0 < 0.0 || w1 < 0.0 || w2 < 0.0 {
+                            continue;
+                        }
+                        let ch = |f: fn(Color32) -> u8| w0 * f(v[0].color) as f32 + w1 * f(v[1].color) as f32 + w2 * f(v[2].color) as f32;
+                        let (r, g, b, a) = (ch(|c| c.r()), ch(|c| c.g()), ch(|c| c.b()), ch(|c| c.a()) / 255.0);
+                        let d = &mut buf[(y * w + x) as usize];
+                        *d = [r + d[0] * (1.0 - a), g + d[1] * (1.0 - a), b + d[2] * (1.0 - a)];
+                    }
+                }
+            }
+        }
+        let mut file = format!("P6\n{w} {h}\n255\n").into_bytes();
+        for p in buf {
+            file.extend(p.iter().map(|v| v.clamp(0.0, 255.0) as u8));
+        }
+        std::fs::write(out, file).unwrap();
+    }
 }

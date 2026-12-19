@@ -200,7 +200,7 @@ impl App {
                 let creator = int(&channel, "createdBy");
                 let can_assign = creator == me || flag(&self.data.me, "isOwner");
                 modal(ctx, "Участники", &mut open, |ui| {
-                    egui::ScrollArea::vertical().max_height(380.0).auto_shrink([false, false]).show(ui, |ui| {
+                    egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
                         for user in channel["members"].as_array().into_iter().flatten().filter_map(Value::as_i64) {
                             let admin = channel["admins"].as_array().map_or(false, |a| a.iter().any(|x| x.as_i64() == Some(user)));
                             let role = if user == creator { "создатель" } else if admin { "администратор" } else { "" };
@@ -228,7 +228,7 @@ impl App {
             Extra::Invite { channel, code } => {
                 let id = *channel;
                 let full = format!("vg+{code}");
-                modal(ctx, "Приглашение", &mut open, |ui| {
+                crate::ui_dialogs::modal_small(ctx, "Приглашение", &mut open, |ui| {
                     ui.label(RichText::new("Отправьте этот код человеку: он вставит его в «Найти группы и каналы».").color(theme::SOFT));
                     ui.label(RichText::new(&full).monospace().size(17.0));
                     if ui_kit::primary(ui, "Скопировать", true) {
@@ -243,7 +243,7 @@ impl App {
             Extra::Bots { list, name, handle } => {
                 modal(ctx, "Мои боты", &mut open, |ui| {
                     ui.label(RichText::new("Бот отвечает в чатах. Напишите ему лично или добавьте в группу через меню чата.").color(theme::SOFT));
-                    egui::ScrollArea::vertical().max_height(220.0).auto_shrink([false, false]).show(ui, |ui| {
+                    egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
                         for bot in list.iter() {
                             let (id, username) = (int(bot, "id"), text(bot, "username").to_string());
                             ui.horizontal(|ui| {
@@ -308,7 +308,7 @@ impl App {
                     if gifts.is_empty() {
                         ui.label(RichText::new("Подарков пока нет").color(theme::MUTED));
                     }
-                    egui::ScrollArea::vertical().max_height(260.0).auto_shrink([false, false]).show(ui, |ui| {
+                    egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
                         ui.horizontal_wrapped(|ui| {
                             for g in gifts.iter() {
                                 let id = g.get("gift").and_then(Value::as_str).unwrap_or("");
@@ -403,7 +403,7 @@ impl App {
                             }
                         });
                     };
-                    egui::ScrollArea::vertical().max_height((ctx.screen_rect().height() - 260.0).max(200.0)).auto_shrink([false, false]).show(ui, |ui| match *tab {
+                    egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| match *tab {
                         0 => {
                             for g in data["gifts"].as_array().into_iter().flatten() {
                                 gift_card(ui, g, Some(format!("{}  ·  {} ₽  ·  осталось {} из {}", text(g, "rarity"), int(g, "rub"), int(g, "left"), int(g, "supply"))));
@@ -514,7 +514,7 @@ impl App {
                     if bots.is_empty() {
                         ui.label(RichText::new("Ботов пока нет. Создать своего можно в меню «Мои боты».").color(theme::MUTED));
                     }
-                    egui::ScrollArea::vertical().max_height(320.0).auto_shrink([false, false]).show(ui, |ui| {
+                    egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
                         for (user, name, username) in &bots {
                             let user = *user;
                             if person(ui, name, &format!("@{username}"), theme::color(None)).clicked() {
@@ -530,7 +530,7 @@ impl App {
             Extra::Ttl(channel) => {
                 let id = *channel;
                 let current = self.ttl.get(&id).copied().unwrap_or(0);
-                modal(ctx, "Исчезающие сообщения", &mut open, |ui| {
+                crate::ui_dialogs::modal_small(ctx, "Исчезающие сообщения", &mut open, |ui| {
                     ui.label(RichText::new("Новые сообщения сами удалятся у всех через выбранное время.").color(theme::SOFT));
                     for (value, label) in TTL {
                         if ui_kit::row(ui, if value == current { Icon::Check } else { Icon::Trash }, label, theme::TEXT) {
@@ -548,7 +548,7 @@ impl App {
             }
             Extra::Schedule { channel, when } => {
                 let id = *channel;
-                modal(ctx, "Отправить позже", &mut open, |ui| {
+                crate::ui_dialogs::modal_small(ctx, "Отправить позже", &mut open, |ui| {
                     ui.label(RichText::new("Сообщение уйдёт в указанное время, даже если вы закроете приложение.").color(theme::SOFT));
                     ui.horizontal_wrapped(|ui| {
                         for (label, ahead) in [("Через час", Duration::hours(1)), ("Через 3 часа", Duration::hours(3)), ("Через сутки", Duration::days(1))] {
@@ -574,7 +574,7 @@ impl App {
                     if items.is_empty() {
                         ui.label(RichText::new("Отложенных сообщений нет").color(theme::MUTED));
                     }
-                    egui::ScrollArea::vertical().max_height(340.0).auto_shrink([false, false]).show(ui, |ui| {
+                    egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
                         for item in items.iter() {
                             let item_id = int(item, "id");
                             ui.horizontal(|ui| {
@@ -601,7 +601,7 @@ impl App {
                 let message = *message;
                 let chats: Vec<(i64, String)> = self.data.channels.iter().filter(|c| self.can_post(c)).map(|c| (int(c, "id"), self.data.title(c))).collect();
                 modal(ctx, "Переслать", &mut open, |ui| {
-                    egui::ScrollArea::vertical().max_height(380.0).auto_shrink([false, false]).show(ui, |ui| {
+                    egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
                         for (id, title) in &chats {
                             let id = *id;
                             if person(ui, title, "", theme::color(None)).clicked() {
@@ -637,7 +637,7 @@ impl App {
             }
             Extra::ClearDm(channel) => {
                 let id = *channel;
-                modal(ctx, "Удалить чат у себя?", &mut open, |ui| {
+                crate::ui_dialogs::modal_small(ctx, "Удалить чат у себя?", &mut open, |ui| {
                     ui.label("Переписка пропадёт только у вас, у собеседника она останется. Вернуть её нельзя.");
                     if ui_kit::primary(ui, "Удалить", true) {
                         then = Some(Box::new(move |app| {

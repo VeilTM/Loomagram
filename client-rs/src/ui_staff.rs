@@ -177,7 +177,7 @@ impl App {
                 }
             });
             ui.separator();
-            egui::ScrollArea::vertical().max_height((ctx.screen_rect().height() - 220.0).max(240.0)).auto_shrink([false, false]).show(ui, |ui| match self.staff.tab {
+            egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| match self.staff.tab {
                 Tab::Reports => self.tab_reports(ui),
                 Tab::Support => self.tab_support(ui),
                 Tab::People => self.tab_people(ui),
@@ -372,7 +372,7 @@ impl App {
         let Some((question, request, data)) = self.staff.confirm.clone() else { return };
         let (mut yes, mut no) = (false, false);
         let mut open = true;
-        crate::ui_dialogs::modal(ctx, "Подтвердите", &mut open, |ui| {
+        crate::ui_dialogs::modal_small(ctx, "Подтвердите", &mut open, |ui| {
             ui.label(question);
             ui.horizontal(|ui| {
                 yes = ui.button(RichText::new("Да").color(theme::DANGER)).clicked();

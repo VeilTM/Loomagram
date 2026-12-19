@@ -8,13 +8,50 @@ use crate::{
 use eframe::egui::{self, Align2, RichText};
 use serde_json::{json, Value};
 
-/// Окно поверх экрана: затемнение, карточка с заголовком и крестиком.
+/// Диалог на весь экран: заголовок с крестиком и прокрутка на всю остальную высоту.
+/// Высоту окна не подбирают по содержимому: так список не сжимался до первой строки.
 pub(crate) fn modal(ctx: &egui::Context, title: &str, open: &mut bool, body: impl FnOnce(&mut egui::Ui)) {
-    modal_sized(ctx, title, 400.0, open, body);
+    modal_sized(ctx, title, 720.0, open, body);
 }
 
-/// То же окно другой ширины. Ширину задают здесь, а не внутри: иначе крестик остаётся не у края.
+/// То же на весь экран, но колонка с содержимым шире или уже (не больше экрана).
 pub(crate) fn modal_sized(ctx: &egui::Context, title: &str, width: f32, open: &mut bool, body: impl FnOnce(&mut egui::Ui)) {
+    let screen = ctx.screen_rect();
+    let column = width.max(720.0).min(screen.width() - 32.0);
+    let shown = crate::ui_kit::appear(ctx, ("modal", title), 0.22);
+    egui::Area::new(egui::Id::new(("modal", title))).fixed_pos(screen.min + egui::vec2(0.0, (1.0 - shown) * 24.0)).order(egui::Order::Foreground).show(ctx, |ui| {
+        let (full, _) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
+        ui.painter().rect_filled(full, 0.0, theme::MAIN.gamma_multiply(shown));
+        let area = egui::Rect::from_min_size(egui::pos2(full.center().x - column / 2.0, full.min.y + 14.0), egui::vec2(column, full.height() - 28.0));
+        let mut inner = ui.child_ui(area, egui::Layout::top_down(egui::Align::Min), None);
+        inner.spacing_mut().item_spacing.y = 10.0;
+        inner.horizontal(|ui| {
+            ui.label(RichText::new(title).size(20.0).family(theme::bold()));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if crate::ui_kit::icon_button(ui, crate::ui_kit::Icon::Close, 36.0, crate::ui_kit::Look::Ghost).clicked() {
+                    *open = false;
+                }
+            });
+        });
+        inner.separator();
+        let height = inner.available_height();
+        egui::ScrollArea::vertical().id_salt(("modal-scroll", title)).auto_shrink([false, false]).max_height(height).show(&mut inner, |ui| {
+            ui.set_width(ui.available_width());
+            body(ui);
+        });
+    });
+    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        *open = false;
+    }
+}
+
+/// Небольшое окно поверх экрана для подтверждений и коротких форм: затемнение, карточка с заголовком и крестиком.
+pub(crate) fn modal_small(ctx: &egui::Context, title: &str, open: &mut bool, body: impl FnOnce(&mut egui::Ui)) {
+    modal_small_sized(ctx, title, 400.0, open, body);
+}
+
+/// То же небольшое окно другой ширины. Ширину задают здесь, а не внутри: иначе крестик остаётся не у края.
+pub(crate) fn modal_small_sized(ctx: &egui::Context, title: &str, width: f32, open: &mut bool, body: impl FnOnce(&mut egui::Ui)) {
     let screen = ctx.screen_rect();
     let width = width.min(screen.width() - 48.0);
     let shown = crate::ui_kit::appear(ctx, ("modal", title), 0.22);
@@ -100,7 +137,7 @@ impl App {
         modal(ctx, "Новый опрос", &mut open, |ui| {
             crate::ui_kit::field(ui, &mut question, "Вопрос");
             crate::ui_kit::caption(ui, "Варианты ответа");
-            egui::ScrollArea::vertical().max_height(260.0).auto_shrink([false, false]).show(ui, |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
                 for (i, option) in options.iter_mut().enumerate() {
                     crate::ui_kit::field(ui, option, &format!("Вариант {}", i + 1));
                 }
@@ -136,7 +173,7 @@ impl App {
                 }
             });
             ui.separator();
-            egui::ScrollArea::vertical().max_height(320.0).auto_shrink([false, false]).show(ui, |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
                 if chats.is_empty() {
                     ui.label(RichText::new("Открытых групп и каналов пока нет").color(theme::MUTED));
                 }
@@ -180,7 +217,7 @@ impl App {
             let needle = query.trim().trim_start_matches('@').to_lowercase();
             let mut users: Vec<&Value> = self.data.users.values().filter(|u| !flag(u, "banned")).collect();
             users.sort_by_key(|u| text(u, "displayName").to_lowercase());
-            egui::ScrollArea::vertical().max_height(320.0).auto_shrink([false, false]).show(ui, |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
                 for user in users {
                     let name = text(user, "displayName");
                     let username = text(user, "username");
@@ -234,7 +271,7 @@ impl App {
     fn dialog_code(&mut self, ctx: &egui::Context) {
         let Some(code) = self.dialogs.new_code.clone() else { return };
         let (mut open, mut other) = (true, false);
-        modal(ctx, "Код восстановления", &mut open, |ui| {
+        modal_small(ctx, "Код восстановления", &mut open, |ui| {
             ui.label(RichText::new("Личные чаты зашифрованы. Ключ привязан к вашему аккаунту и хранится на сервере, поэтому на новом устройстве ничего вводить не нужно. Этот код пригодится, если ключ на сервере потеряется.").color(theme::SOFT));
             ui.add_space(8.0);
             ui.label(RichText::new(&code).monospace().size(15.0).color(theme::TEXT));
@@ -259,7 +296,7 @@ impl App {
     fn dialog_enter_code(&mut self, ctx: &egui::Context) {
         let Some(mut code) = self.dialogs.enter_code.clone() else { return };
         let (mut open, mut apply, mut over) = (true, false, false);
-        modal(ctx, "Ввести код восстановления", &mut open, |ui| {
+        modal_small(ctx, "Ввести код восстановления", &mut open, |ui| {
             ui.label(RichText::new("Код нужен, если переписка не открывается: например, ключ на сервере удалили.").color(theme::SOFT));
             crate::ui_kit::field(ui, &mut code, "XXXX-XXXX-…");
             if !self.dialogs.enter_error.is_empty() {
@@ -297,7 +334,7 @@ impl App {
     fn dialog_security(&mut self, ctx: &egui::Context) {
         let Some((_, digits)) = self.dialogs.security.clone() else { return };
         let mut open = true;
-        modal(ctx, "Код безопасности", &mut open, |ui| {
+        modal_small(ctx, "Код безопасности", &mut open, |ui| {
             ui.label(RichText::new("Сверьте эти числа с собеседником (лично или по телефону). Если они одинаковые, переписку никто не подменил.").color(theme::SOFT));
             ui.add_space(8.0);
             ui.label(RichText::new(if digits.is_empty() { "…" } else { &digits }).monospace().size(17.0).family(crate::theme::bold()));
@@ -316,7 +353,7 @@ impl App {
             if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && query.trim().len() >= 2 {
                 go = true;
             }
-            egui::ScrollArea::vertical().max_height(340.0).auto_shrink([false, false]).show(ui, |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
                 for message in &results {
                     let channel = self.data.channel(int(message, "channelId"));
                     let title = channel.map(|c| self.data.title(c)).unwrap_or_default();
@@ -347,7 +384,7 @@ impl App {
     fn dialog_confirm(&mut self, ctx: &egui::Context) {
         if let Some(id) = self.dialogs.confirm_delete {
             let (mut yes, mut no, mut open) = (false, false, true);
-            modal(ctx, "Удалить чат?", &mut open, |ui| {
+            modal_small(ctx, "Удалить чат?", &mut open, |ui| {
                 ui.label("Чат и вся переписка удалятся у всех участников. Это нельзя отменить.");
                 ui.horizontal(|ui| {
                     if ui.button(RichText::new("Удалить").color(theme::DANGER)).clicked() {
@@ -368,7 +405,7 @@ impl App {
         }
         if self.dialogs.confirm_logout {
             let (mut yes, mut no, mut open) = (false, false, true);
-            modal(ctx, "Выйти из аккаунта?", &mut open, |ui| {
+            modal_small(ctx, "Выйти из аккаунта?", &mut open, |ui| {
                 ui.label("Придётся снова войти по коду из письма. Переписка останется на сервере.");
                 ui.horizontal(|ui| {
                     if ui.button("Выйти").clicked() {
@@ -386,5 +423,42 @@ impl App {
                 self.dialogs.confirm_logout = false;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Окно на весь экран: видимая область списка высокая и когда данные ещё грузятся, и после.
+    #[test]
+    fn modal_fills_the_screen_even_when_content_arrives_later() {
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let mut seen = Vec::new();
+        for frame in 0..6 {
+            let loaded = frame >= 2;
+            let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(2000.0, 1100.0))), time: Some(frame as f64 * 0.1), ..Default::default() };
+            let mut open = true;
+            let _ = ctx.run(raw, |ctx| {
+                modal(ctx, "Подарки и галочка", &mut open, |ui| {
+                    seen.push((loaded, ui.clip_rect().height()));
+                    if !loaded {
+                        ui.label("Загрузка…");
+                        return;
+                    }
+                    egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
+                        for i in 0..40 {
+                            ui.label(format!("Подарок {i}"));
+                            ui.separator();
+                        }
+                    });
+                });
+            });
+        }
+        let last = seen.last().unwrap();
+        assert!(last.0, "последний кадр должен быть с данными");
+        assert!(last.1 > 800.0, "видимая область {:?} слишком низкая", seen);
+        assert!(seen.iter().all(|(_, h)| *h > 800.0), "высота менялась: {:?}", seen);
     }
 }
