@@ -17,7 +17,8 @@ pub const MAX_FILE: u64 = 50 * 1024 * 1024;
 const DAILY_PER_USER: i64 = 500 * 1024 * 1024;
 const TOTAL_STORAGE: i64 = 5 * 1024 * 1024 * 1024;
 static INLINE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"^(image/(png|jpeg|gif|webp|bmp|avif|x-icon|vnd\.microsoft\.icon)|(audio|video)/[a-z0-9.+-]+)$").unwrap()
+    // список поимённый: тип присылает загружающий, а «video/что-угодно+xml» браузер открыл бы как страницу с чужим скриптом
+    Regex::new(r"^(image/(png|jpeg|gif|webp|bmp|avif|x-icon|vnd\.microsoft\.icon)|audio/(mpeg|mp3|mp4|ogg|opus|webm|wav|x-wav|aac|x-m4a|flac)|video/(mp4|webm|ogg|quicktime|x-matroska|x-msvideo))$").unwrap()
 });
 static RASTER: Lazy<Regex> = Lazy::new(|| Regex::new(r"^image/(png|jpeg|gif|webp|bmp|avif)$").unwrap());
 static MIME: Lazy<Regex> = Lazy::new(|| Regex::new(r"^[a-z0-9!#$&^_.+-]{1,64}/[a-z0-9!#$&^_.+-]{1,100}$").unwrap());
@@ -173,9 +174,9 @@ impl Ctx {
             .header("Cross-Origin-Resource-Policy", "cross-origin")
             .header(header::ACCEPT_RANGES, "bytes")
             .header(header::CACHE_CONTROL, "private, max-age=31536000, immutable");
-        if !inline {
-            builder = builder.header("Content-Security-Policy", "default-src 'none'; sandbox");
-        }
+        // даже если браузер откроет файл отдельной вкладкой, в нём не выполнится ни один скрипт
+        let policy = if inline { "default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'; sandbox" } else { "default-src 'none'; sandbox" };
+        builder = builder.header("Content-Security-Policy", policy);
         let range = parse_range(headers.get(header::RANGE).and_then(|h| h.to_str().ok()), size);
         let (status, start, length) = match range {
             Some(Err(())) => {
@@ -280,6 +281,21 @@ async fn drain(body: Body) {
         size += chunk.len() as u64;
         if size > MAX_FILE * 4 {
             break;
+        }
+    }
+}
+
+#[cfg(test)]
+mod inline_tests {
+    use super::INLINE;
+
+    #[test]
+    fn only_real_media_opens_in_the_browser() {
+        for ok in ["image/png", "video/mp4", "video/webm", "audio/ogg", "audio/mpeg"] {
+            assert!(INLINE.is_match(ok), "{ok}");
+        }
+        for bad in ["video/x+xml", "audio/x+xml", "video/xhtml+xml", "image/svg+xml", "text/html", "application/xhtml+xml", "video/html"] {
+            assert!(!INLINE.is_match(bad), "{bad}");
         }
     }
 }

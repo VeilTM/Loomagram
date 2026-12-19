@@ -80,6 +80,8 @@
     async request(t, data) {
       if (t === 'ping') return exchange(t, data);
       if (!online()) throw failure('offline', 'Нет соединения с сервером');
+      // в зашифрованном чате ищем только у себя: сервер текст всё равно не прочтёт, и слова запроса ему не нужны
+      if (t === 'search' && data?.channelId && !['none', 'open'].includes(net.e2e.state(data.channelId))) return net.e2e.search(data, { messages: [] });
       const prepared = await net.e2e.outgoing(t, data);
       const reply = await exchange(prepared.t, prepared.data, { t, data });
       return t === 'search' ? net.e2e.search(data, reply) : reply;

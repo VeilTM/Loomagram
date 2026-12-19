@@ -28,6 +28,11 @@ pub fn send_json(status: u16, value: &Value) -> Response {
         .unwrap()
 }
 
+/// Cloudflare сообщает, по какому протоколу пришёл человек. Без этого заголовка (домашняя сеть) не трогаем.
+fn is_plain_http(headers: &HeaderMap) -> bool {
+    headers.get("cf-visitor").and_then(|h| h.to_str().ok()).map_or(false, |v| v.contains("\"scheme\":\"http\""))
+}
+
 fn is_loopback(addr: &SocketAddr) -> bool {
     match addr.ip() {
         std::net::IpAddr::V4(v) => v.is_loopback(),
@@ -79,6 +84,13 @@ async fn route(ctx: &Arc<Ctx>, addr: SocketAddr, method: Method, uri: Uri, heade
             .unwrap());
     }
 
+    // Зашедших через Cloudflare по незащищённому http отправляем на https: иначе вход и токен шли бы открытым текстом.
+    if matches!(method, Method::GET | Method::HEAD) && is_plain_http(&headers) {
+        if let Some(host) = headers.get(header::HOST).and_then(|h| h.to_str().ok()) {
+            return Ok(Response::builder().status(301).header(header::LOCATION, format!("https://{host}{target}")).body(Body::empty()).map_err(|_| ApiError::new(400, "Неверный адрес"))?);
+        }
+    }
+
     // Браузер получает веб-версию; проверки «жив ли сервер» — {"status":"ok"}.
     if let Some(r) = ctx.serve_web(&method, &headers, pathname) {
         return Ok(r);
@@ -114,21 +126,41 @@ async fn route(ctx: &Arc<Ctx>, addr: SocketAddr, method: Method, uri: Uri, heade
         }
         return Ok(send_json(200, &ctx.login(request, ip, local).await?));
     }
-    // Оверлей для эфира: состояние слива промокода и кнопка запуска. Ключ в адресе знает только владелец.
-    if matches!(method, Method::GET | Method::POST) && matches!(pathname, "/overlay/state" | "/overlay/drop") {
+    if method == Method::POST && pathname == "/api/logout" {
         check_s(ctx.hellos.hit(&ip), "Слишком много запросов", 429)?;
+        let request = read_json(body).await?;
+        let _g = ctx.lock();
+        ctx.drop_session(request["token"].as_str().unwrap_or(""))?;
+        return Ok(send_json(200, &json!({"ok": true})));
+    }
+    // Оверлей для эфира: состояние слива промокода и розыгрыша, кнопки управления, участники из чата. Ключ в адресе знает только владелец.
+    if matches!(method, Method::GET | Method::POST) && matches!(pathname, "/overlay/state" | "/overlay/drop" | "/overlay/raffle" | "/overlay/enter") {
         let param = |name: &str| url.1.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone());
         let wanted = crate::promo::overlay_key(&ctx.db)?;
         use subtle::ConstantTimeEq;
-        check_s(bool::from(param("key").unwrap_or_default().as_bytes().ct_eq(wanted.as_bytes())), "Нет доступа", 403)?;
+        // с верным ключом лимита нет: оверлей опрашивает сервер каждую секунду; ошибки с неверным ключом считаются
+        if !bool::from(param("key").unwrap_or_default().as_bytes().ct_eq(wanted.as_bytes())) {
+            check_s(ctx.hellos.hit(&ip), "Слишком много запросов", 429)?;
+            return Err(ApiError::new(403, "Нет доступа"));
+        }
         let now = now_ms();
         let _g = ctx.lock();
-        if pathname == "/overlay/state" {
-            return Ok(send_json(200, &crate::promo::state(&ctx.db, now)?));
-        }
-        let seconds = param("seconds").and_then(|v| v.parse().ok()).unwrap_or(30);
-        let started = crate::promo::launch_drop(&ctx.db, param("code").as_deref(), seconds, now)?;
-        return Ok(send_json(200, &json!({"ok": true, "drop": started})));
+        return match pathname {
+            "/overlay/state" => Ok(send_json(200, &crate::promo::state(&ctx.db, now)?)),
+            "/overlay/drop" => {
+                let seconds = param("seconds").and_then(|v| v.parse().ok()).unwrap_or(30);
+                let started = crate::promo::launch_drop(&ctx.db, param("code").as_deref(), seconds, now)?;
+                Ok(send_json(200, &json!({"ok": true, "drop": started})))
+            }
+            "/overlay/raffle" => {
+                let winner = crate::raffle::control(&ctx.db, param("action").as_deref().unwrap_or(""), now)?;
+                if let Some(user) = winner {
+                    let _ = ctx.announce_user(user);
+                }
+                Ok(send_json(200, &json!({"ok": true, "raffle": crate::raffle::state(&ctx.db, now)?})))
+            }
+            _ => Ok(send_json(200, &crate::raffle::enter(&ctx.db, param("nick").as_deref().unwrap_or(""), param("from").as_deref().unwrap_or(""), now)?)),
+        };
     }
     // Телефон владельца пересылает сюда уведомление банка о переводе; ключ в адресе знает только владелец.
     if method == Method::POST && pathname == "/pay/hook" {

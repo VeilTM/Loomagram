@@ -85,6 +85,12 @@ pub fn launch_drop(db: &Db, code: Option<&str>, seconds: i64, now: i64) -> R<Val
 
 /// Что показывает оверлей: последний слив с отсчётом, кодом (только после открытия) и теми, кто успел.
 pub fn state(db: &Db, now: i64) -> R<Value> {
+    let mut v = drop_state(db, now)?;
+    v["raffle"] = crate::raffle::state(db, now)?;
+    Ok(v)
+}
+
+fn drop_state(db: &Db, now: i64) -> R<Value> {
     let Some(d) = db.get("SELECT * FROM promo_drops ORDER BY id DESC LIMIT 1", p![])? else { return Ok(json!({"now": now, "drop": null})) };
     let Some(c) = db.get("SELECT * FROM promo_codes WHERE code = ?", p![d.str("code")])? else { return Ok(json!({"now": now, "drop": null})) };
     let (reveal, ends, left) = (d.int("reveal_at"), d.int("ends_at"), c.int("left"));

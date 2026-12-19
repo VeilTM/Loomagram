@@ -706,6 +706,8 @@
       class: 'member',
       onclick: async () => {
         dialog.close();
+        // из зашифрованного чата в группу или канал сообщение уходит открытым: спрашиваем прямо
+        if (message.sealed && ['none', 'open'].includes(net.e2e.state(c.id)) && !window.confirm(`Это сообщение из зашифрованного чата. В «${store.title(c)}» оно уйдёт без шифрования. Переслать?`)) return;
         try {
           const reply = await net.request('forward', { messageId: message.id, channelId: c.id });
           VG.app.receiveMessage(reply.message);

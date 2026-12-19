@@ -1,6 +1,6 @@
 [package]
 name = "loomagram-server"
-version = "1.13.0"
+version = "1.15.1"
 edition = "2021"
 description = "Loomagram server"
 license-file = "../LICENSE"

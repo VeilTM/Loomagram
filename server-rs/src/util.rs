@@ -124,11 +124,32 @@ fn collapse_spaces(text: &str) -> String {
     out.trim_matches(is_space).to_string()
 }
 
+/// Убирает из имён и названий HTML-теги и невидимые знаки, которыми подделывают чужое имя (разворот строки,
+/// пробелы нулевой ширины). Интерфейс и так показывает имена обычным текстом, это защита на случай, если имя
+/// попадёт туда, где разметку разбирают.
+pub fn defang(text: &str) -> String {
+    static TAG: once_cell::sync::Lazy<regex::Regex> = once_cell::sync::Lazy::new(|| regex::Regex::new(r"</?[A-Za-z!][^<>]*>").unwrap());
+    let no_tags = TAG.replace_all(text, "");
+    let mut out = String::new();
+    let mut chars = no_tags.chars().peekable();
+    while let Some(c) = chars.next() {
+        if matches!(c, '\u{200B}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}') {
+            continue;
+        }
+        // незакрытый тег: «<img src=x» без «>» тоже не должен начинаться как тег
+        if c == '<' && chars.peek().map_or(false, |n| n.is_ascii_alphabetic() || *n == '/' || *n == '!') {
+            continue;
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// Однострочное имя длиной 1..max.
 pub fn clean_name(value: &Value, max: usize, message: &str) -> R<String> {
     let text = value.as_str().ok_or_else(|| ApiError::new(400, message))?;
     check(ulen(text) <= max * 4, message)?;
-    let name = collapse_spaces(&clean_text(text));
+    let name = collapse_spaces(&defang(&clean_text(text)));
     check(ulen(&name) >= 1 && ulen(&name) <= max, message)?;
     Ok(name)
 }
@@ -256,4 +277,20 @@ pub fn obj(pairs: Vec<(&str, Value)>) -> Value {
 
 pub fn empty() -> Value {
     Value::Object(Map::new())
+}
+
+#[cfg(test)]
+mod defang_tests {
+    use super::*;
+
+    #[test]
+    fn markup_and_spoofing_are_removed_from_names() {
+        assert_eq!(defang("<b>СТАТУС</b>"), "СТАТУС");
+        assert_eq!(defang("<img src=x onerror=alert(1)>Крикс"), "Крикс");
+        assert_eq!(defang("<<b>b>"), "b>");
+        assert_eq!(defang("<img src=x"), "img src=x");
+        assert_eq!(defang("я <3 чай, 2<5"), "я <3 чай, 2<5");
+        assert_eq!(defang("adm\u{202E}nim\u{200B}"), "admnim");
+        assert!(clean_name_str("<b></b>", 32, "пусто").is_err());
+    }
 }

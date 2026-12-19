@@ -145,6 +145,8 @@ pub struct App {
     pub images: HashMap<String, Img>,
     pub image_tags: HashMap<u64, String>,
     pub saves: HashMap<u64, String>,
+    /// Ролики, которые скачиваются для просмотра: тег → (id файла, расширение).
+    pub plays: HashMap<u64, (String, &'static str)>,
     pub toasts: Vec<(String, Instant)>,
     pub dialogs: Dialogs,
     pub last_typing: Instant,
@@ -174,6 +176,8 @@ pub struct App {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+        crate::video::clear();
         crate::theme::apply(&cc.egui_ctx);
         egui_extras::install_image_loaders(&cc.egui_ctx);
         let rt = crate::rt::Rt::new();
@@ -187,7 +191,7 @@ impl App {
             rt, sink, rx, cmd: None, screen: Screen::Login, step: Step::Email, forms: Forms::default(), session: None,
             data: Data::default(), conn: Conn::Connecting, ready: false, selected: None, folder: Folder::All, filter: String::new(), lookup: Default::default(),
             drafts: HashMap::new(), reply_to: None, editing: None, tag: 0, pend: HashMap::new(), images: HashMap::new(),
-            image_tags: HashMap::new(), saves: HashMap::new(), toasts: vec![], dialogs: Dialogs::default(),
+            image_tags: HashMap::new(), saves: HashMap::new(), plays: HashMap::new(), toasts: vec![], dialogs: Dialogs::default(),
             last_typing: Instant::now().checked_sub(Duration::from_secs(10)).unwrap_or_else(Instant::now), stick: true, focused: true, ctx, build, call: None, callui: Default::default(), update: None, updating: false, staff: Default::default(), tray: crate::desktop::tray(cc), start_hidden: std::env::args().any(|a| a == "--hidden"), narrow: false, picking: None, drawer: false, ttl: HashMap::new(), send_at: None, voices: Default::default(), settings: crate::settings::load(),
         };
         app.watch_updates();
@@ -278,6 +282,10 @@ impl App {
     }
 
     pub fn logout(&mut self, message: &str) {
+        if let Some(session) = &self.session {
+            let (url, token) = (session.url.clone(), session.token.clone());
+            self.rt.spawn(async move { api::logout(&url, &token).await });
+        }
         self.end_call();
         self.staff = Default::default();
         if let Some(cmd) = self.cmd.take() {
@@ -510,6 +518,18 @@ impl App {
 
     fn bytes(&mut self, tag: u64, result: Result<Vec<u8>, String>) {
         if self.voice_bytes(tag, &result) {
+            return;
+        }
+        #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+        if let Some((id, ext)) = self.plays.remove(&tag) {
+            match result {
+                Ok(bytes) => {
+                    if crate::video::open(&id, ext, &bytes).is_err() {
+                        self.toast("Не удалось открыть видео: сохраните файл и откройте вручную");
+                    }
+                }
+                Err(error) => self.toast(error),
+            }
             return;
         }
         if let Some(name) = self.saves.remove(&tag) {
@@ -774,6 +794,10 @@ pub fn guess_mime(name: &str) -> String {
         "ogg" | "opus" => "audio/ogg",
         "mp4" => "video/mp4",
         "webm" => "video/webm",
+        "mov" => "video/quicktime",
+        "mkv" => "video/x-matroska",
+        "avi" => "video/x-msvideo",
+        "m4v" => "video/mp4",
         "pdf" => "application/pdf",
         "txt" => "text/plain",
         _ => "application/octet-stream",

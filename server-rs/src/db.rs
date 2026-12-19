@@ -388,7 +388,50 @@ CREATE TABLE IF NOT EXISTS promo_drops (
   reveal_at INTEGER NOT NULL, ends_at INTEGER NOT NULL
 );
 "),
+    (18, "
+CREATE TABLE IF NOT EXISTS raffle_rounds (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, started_at INTEGER NOT NULL, ends_at INTEGER NOT NULL,
+  status TEXT NOT NULL, winner_id INTEGER, gift TEXT NOT NULL, drawn_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS raffle_entries (
+  round_id INTEGER NOT NULL, user_id INTEGER NOT NULL, source TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL,
+  PRIMARY KEY (round_id, user_id)
+);
+"),
 ];
+
+/// Чистит имена, названия и статусы, сохранённые до появления проверки разметки.
+fn scrub_names(db: &Db) -> Result<(), ApiError> {
+    use crate::util::{collapse, defang};
+    for r in db.all("SELECT id, username, display_name FROM users", vec![])? {
+        let old = r.str("display_name");
+        let mut new = collapse(&defang(old));
+        if new.is_empty() {
+            new = r.str("username").to_string();
+        }
+        if new != old {
+            db.run("UPDATE users SET display_name = ? WHERE id = ?", crate::p![new, r.int("id")])?;
+        }
+    }
+    for r in db.all("SELECT id, status FROM users WHERE status IS NOT NULL", vec![])? {
+        let old = r.str("status");
+        let new = collapse(&defang(old));
+        if new != old {
+            db.run("UPDATE users SET status = ? WHERE id = ?", crate::p![new, r.int("id")])?;
+        }
+    }
+    for r in db.all("SELECT id, name FROM channels WHERE name IS NOT NULL", vec![])? {
+        let old = r.str("name");
+        let mut new = collapse(&defang(old));
+        if new.is_empty() {
+            new = "Без названия".to_string();
+        }
+        if new != old {
+            db.run("UPDATE channels SET name = ? WHERE id = ?", crate::p![new, r.int("id")])?;
+        }
+    }
+    Ok(())
+}
 
 /// Открывает базу в папке и доводит схему до последней версии.
 pub fn open(dir: &Path) -> Result<Db, ApiError> {
@@ -407,5 +450,6 @@ pub fn open(dir: &Path) -> Result<Db, ApiError> {
             db.tx(|| db.exec(&format!("{sql}\nPRAGMA user_version = {version};")))?;
         }
     }
+    scrub_names(&db)?;
     Ok(db)
 }

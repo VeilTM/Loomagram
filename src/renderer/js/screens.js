@@ -210,6 +210,8 @@
   }
 
   function logout() {
+    // сервер забывает токен: украденная копия после выхода не пустит
+    if (session.token && net.endpoint) net.post(net.endpoint, '/api/logout', { token: session.token }).catch(() => {});
     VG.app.teardown();
     reauth();
   }

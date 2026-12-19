@@ -30,7 +30,7 @@ pub enum Extra {
     Ttl(i64),
     Schedule { channel: i64, when: String },
     Scheduled { channel: i64, items: Vec<Value> },
-    Forward(i64),
+    Forward(i64, bool),
     Switcher(String),
     ClearDm(i64),
     Block(i64),
@@ -611,10 +611,13 @@ impl App {
                     });
                 });
             }
-            Extra::Forward(message) => {
-                let message = *message;
+            Extra::Forward(message, sealed) => {
+                let (message, sealed) = (*message, *sealed);
                 let chats: Vec<(i64, String)> = self.data.channels.iter().filter(|c| self.can_post(c)).map(|c| (int(c, "id"), self.data.title(c))).collect();
                 modal(ctx, "Переслать", &mut open, |ui| {
+                    if sealed {
+                        ui.label(RichText::new("Сообщение из зашифрованного чата: в группе или канале оно будет без шифрования.").color(theme::DANGER));
+                    }
                     egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
                         for (id, title) in &chats {
                             let id = *id;

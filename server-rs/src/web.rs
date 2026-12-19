@@ -69,14 +69,47 @@ fn inside(base: &Path, relative: &str) -> Option<PathBuf> {
     file.is_file().then_some(file)
 }
 
+/// Политика безопасности страницы. Выполняются только скрипты с этого же сайта и те встроенные, что лежат в самой
+/// странице на сервере (по их отпечатку). Внедрённый кем-то тег `<script>` или обработчик вроде `onerror=` браузер
+/// не запустит, а отправить данные на чужой адрес странице некуда.
+fn csp(html: &str) -> String {
+    use base64::Engine;
+    use sha2::{Digest, Sha256};
+    static INLINE: once_cell::sync::Lazy<regex::Regex> = once_cell::sync::Lazy::new(|| regex::Regex::new(r"(?s)<script(\s[^>]*)?>(.*?)</script>").unwrap());
+    let mut scripts = String::from("'self' 'wasm-unsafe-eval'");
+    // браузер перед расчётом отпечатка заменяет CRLF на LF
+    let html = html.replace("\r\n", "\n");
+    for c in INLINE.captures_iter(&html) {
+        let attributes = c.get(1).map_or("", |m| m.as_str());
+        let body = c.get(2).map_or("", |m| m.as_str());
+        if !attributes.contains("src=") && !body.is_empty() {
+            let hash = base64::engine::general_purpose::STANDARD.encode(Sha256::digest(body.as_bytes()));
+            scripts.push_str(&format!(" 'sha256-{hash}'"));
+        }
+    }
+    format!(
+        "default-src 'self'; script-src {scripts}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; \
+         media-src 'self' blob: data: https:; connect-src 'self' wss:; font-src 'self' data:; worker-src 'self' blob:; \
+         object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+    )
+}
+
 fn send(method: &Method, status: StatusCode, body: Vec<u8>, kind: &str, cache: &str) -> Response {
     let len = body.len();
+    let policy = if kind.starts_with("text/html") { csp(&String::from_utf8_lossy(&body)) } else { "default-src 'none'; frame-ancestors 'none'".to_string() };
     Response::builder()
         .status(status)
         .header(header::CONTENT_TYPE, kind)
         .header(header::CONTENT_LENGTH, len)
         .header(header::CACHE_CONTROL, cache)
         .header("X-Content-Type-Options", "nosniff")
+        // страницу нельзя встроить в чужой сайт (кликджекинг), а адрес с ключом не уходит на сторонние сайты
+        .header("X-Frame-Options", "DENY")
+        .header("Content-Security-Policy", policy)
+        .header("Cross-Origin-Opener-Policy", "same-origin")
+        .header("Permissions-Policy", "camera=(self), microphone=(self), display-capture=(self), geolocation=(), payment=(), usb=(), serial=(), bluetooth=()")
+        .header("Referrer-Policy", "no-referrer")
+        .header("Strict-Transport-Security", "max-age=31536000")
         .body(if method == Method::HEAD { Body::empty() } else { Body::from(body) })
         .unwrap()
 }
@@ -136,5 +169,19 @@ impl Ctx {
         }?;
         let bytes = std::fs::read(&file).ok()?;
         Some(send(method, StatusCode::OK, bytes, content_type(&file), "private, no-cache"))
+    }
+}
+
+#[cfg(test)]
+mod csp_tests {
+    use super::csp;
+
+    #[test]
+    fn only_the_pages_own_scripts_are_allowed() {
+        let policy = csp("<script src=\"js/a.js\"></script><script>let a = 1;</script>");
+        assert!(policy.contains("script-src 'self' 'wasm-unsafe-eval' 'sha256-"));
+        assert_eq!(policy.matches("sha256-").count(), 1);
+        assert!(!policy.contains("unsafe-inline' 'sha") && !policy.split("script-src").nth(1).unwrap().split(';').next().unwrap().contains("unsafe-inline"));
+        assert_eq!(csp("<script>a()\r\nb()</script>"), csp("<script>a()\nb()</script>"));
     }
 }

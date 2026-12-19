@@ -32,6 +32,8 @@ mod update;
 mod vault;
 #[cfg_attr(target_arch = "wasm32", path = "web/voice_note.rs")]
 mod voice_note;
+#[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+mod video;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod selftest;
 

@@ -75,6 +75,11 @@ async fn post(url: &str, route: &str, body: Value) -> Result<Value, String> {
     }
 }
 
+/// Выход: сервер забывает токен. Ошибки не важны — локально мы выходим в любом случае.
+pub async fn logout(url: &str, token: &str) {
+    let _ = post(url, "/api/logout", json!({ "token": token })).await;
+}
+
 pub async fn send_code(url: &str, access_token: &str, email: &str) -> Result<(), String> {
     post(url, "/api/code", json!({ "email": email, "accessToken": access_token })).await.map(|_| ())
 }

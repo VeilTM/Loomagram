@@ -13,6 +13,8 @@ static EMAIL: Lazy<Regex> =
     Lazy::new(|| Regex::new(r#"^[^\s@<>()\[\]",;:\\]+@[^\s@<>()\[\]",;:\\]+\.[^\s@<>()\[\]",;:\\.]{2,}$"#).unwrap());
 const COLORS: [&str; 8] = ["#e17076", "#7bc862", "#e5ca77", "#65aadd", "#a695e7", "#ee7aae", "#6ec9cb", "#faa774"];
 const MAX_SESSIONS: i64 = 50;
+/// Вход действует полгода: забытая на чужом компьютере или украденная сессия не живёт вечно.
+const SESSION_TTL: i64 = 180 * 24 * 60 * 60 * 1000;
 const CODE_TTL: i64 = 10 * 60 * 1000;
 const RESEND_AFTER: i64 = 60 * 1000;
 const CODE_TRIES: u32 = 5;
@@ -67,12 +69,21 @@ impl Ctx {
         Ok(token)
     }
 
+    /// Выход: токен перестаёт действовать на сервере, украденная копия больше не пустит.
+    pub fn drop_session(&self, token: &str) -> R<()> {
+        if token.len() == 64 {
+            self.db.run("DELETE FROM sessions WHERE token_hash = ?", p![token_hash(token)])?;
+        }
+        Ok(())
+    }
+
     /// Строка пользователя по токену сессии.
     pub fn session_user(&self, token: &str) -> R<Option<crate::db::Row>> {
         if token.len() != 64 || !token.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')) {
             return Ok(None);
         }
-        self.db.get("SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?", p![token_hash(token)])
+        let oldest = now_ms() - SESSION_TTL;
+        self.db.get("SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.created_at > ?", p![token_hash(token), oldest])
     }
 
     /// Первая половина запроса кода: проверки и сам код. Письмо отправляется отдельно, без замка.

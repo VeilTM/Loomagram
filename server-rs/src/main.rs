@@ -14,6 +14,7 @@ mod mail;
 mod menu;
 mod model;
 mod promo;
+mod raffle;
 mod shop;
 mod util;
 mod voice;
@@ -132,6 +133,7 @@ async fn run() -> Result<(), String> {
         Some("transfers") => return menu::print_transfers(&database),
         Some("promo") => return menu::promo_command(&database, &args[1..]),
         Some("overlay") => return menu::print_overlay(&database),
+        Some("raffle") => return menu::raffle_command(&database, &args[1..]),
         Some("stats") => return menu::print_stats(&database),
         Some("users") => return menu::print_users(&database),
         Some("admin") => {
@@ -164,6 +166,7 @@ async fn run() -> Result<(), String> {
         .or_else(|_| std::env::var("VIBEGRAM_LLM"))
         .unwrap_or_else(|_| "http://127.0.0.1:1235".into()); // LM Studio на этом же ПК
     tokio::spawn(shop::run(ctx.clone()));
+    tokio::spawn(raffle::run(ctx.clone()));
     let _ = ctx.assistant.set(assistant::Assistant::start(ctx.clone(), llm));
 
     // Раз в секунду: отложенные и исчезающие сообщения.

@@ -14,10 +14,12 @@ pub enum Act {
     Reply(Value),
     Edit(i64, String),
     Delete(i64),
-    Forward(i64),
+    /// id сообщения и было ли оно в зашифрованном чате.
+    Forward(i64, bool),
     React(i64, String),
     Copy(String),
     Save(Value),
+    Play(Value),
     Pin(i64),
     Vote(i64, usize),
     OpenDm(i64),
@@ -516,7 +518,7 @@ impl App {
                     done = true;
                 }
                 if m.get("poll").map_or(true, Value::is_null) && m["expiresAt"].is_null() && ui_kit::row(ui, Icon::Send, "Переслать", theme::TEXT) {
-                    acts.push(Act::Forward(int(m, "id")));
+                    acts.push(Act::Forward(int(m, "id"), flag(m, "sealed")));
                     done = true;
                 }
                 if kind != "dm" && self.can_manage(channel) && ui_kit::row(ui, Icon::Pin, "Закрепить", theme::TEXT) {
@@ -558,6 +560,19 @@ impl App {
             }
             return;
         }
+        // видео: крупная плитка с кнопкой просмотра вместо безликого файла
+        #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+        if crate::video::kind(text(file, "name"), text(file, "mime")).is_some() {
+            let (rect, response) = ui.allocate_exact_size(egui::vec2(300.0, 168.0), egui::Sense::click());
+            let painter = ui.painter();
+            painter.rect_filled(rect, Rounding::same(12.0), egui::Color32::from_rgb(0x12, 0x10, 0x18));
+            let center = rect.center();
+            painter.circle_filled(center, 28.0, egui::Color32::from_white_alpha(if response.hovered() { 70 } else { 40 }));
+            painter.add(egui::Shape::convex_polygon(vec![center + egui::vec2(-8.0, -12.0), center + egui::vec2(14.0, 0.0), center + egui::vec2(-8.0, 12.0)], egui::Color32::WHITE, egui::Stroke::NONE));
+            if response.on_hover_text("Смотреть в проигрывателе").clicked() {
+                acts.push(Act::Play(file.clone()));
+            }
+        }
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
@@ -578,7 +593,7 @@ impl App {
                 self.reply_to = None;
                 self.drafts.insert(channel, body);
             }
-            Act::Forward(id) => self.dialogs.extra = Some(crate::ui_extra::Extra::Forward(id)),
+            Act::Forward(id, sealed) => self.dialogs.extra = Some(crate::ui_extra::Extra::Forward(id, sealed)),
             Act::Delete(id) => self.quiet("delete", json!({ "messageId": id })),
             Act::React(id, emoji) => self.quiet("react", json!({ "messageId": id, "emoji": emoji })),
             Act::Pin(id) => self.quiet("pin", json!({ "channelId": channel, "messageId": id })),
@@ -588,6 +603,19 @@ impl App {
             Act::Report(m) => self.open_report(&m),
             Act::Copy(body) => {
                 crate::platform::copy(&body);
+            }
+            Act::Play(file) => {
+                #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+                if let Some(ext) = crate::video::kind(text(&file, "name"), text(&file, "mime")) {
+                    let tag = self.next_tag();
+                    self.plays.insert(tag, (text(&file, "id").to_string(), ext));
+                    self.toast("Загружаем видео…");
+                    if let Some(cmd) = &self.cmd {
+                        let _ = cmd.send(Cmd::Download { tag, file });
+                    }
+                }
+                #[cfg(any(target_os = "android", target_arch = "wasm32"))]
+                let _ = file;
             }
             Act::Save(file) => {
                 let tag = self.next_tag();

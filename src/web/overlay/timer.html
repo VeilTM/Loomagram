@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Loomagram: таймер розыгрыша</title>
+<style>
+  /* Правая карточка эфира: прозрачная страница 480×700 для источника «Ссылка» в TikTok LIVE Studio, без растяжения.
+     Показывает по очереди: таймер розыгрыша, победителя, слив промокода с отсчётом и кодом. */
+  :root { --c: #b57cff; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 480px; height: 700px; background: transparent; overflow: hidden; font-family: Bahnschrift, "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; color: #f4f4f7; }
+  .card { position: absolute; left: 10px; top: 10px; width: 460px; padding: 22px 24px 24px; border-radius: 30px; text-align: center; opacity: 0; transform: translateY(14px) scale(.97);
+    transition: opacity .45s ease, transform .55s cubic-bezier(.2, 1.15, .35, 1);
+    background: linear-gradient(160deg, rgba(34, 26, 54, .95), rgba(12, 11, 18, .96) 60%); border: 1.5px solid color-mix(in srgb, var(--c) 55%, rgba(255, 255, 255, .15));
+    box-shadow: 0 14px 40px rgba(0, 0, 0, .55), 0 0 36px color-mix(in srgb, var(--c) 30%, transparent), inset 0 1px 0 rgba(255, 255, 255, .1); }
+  .card.show { opacity: 1; transform: none; }
+  .card::before { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; background: radial-gradient(90% 55% at 50% 0%, color-mix(in srgb, var(--c) 26%, transparent), transparent 70%); }
+  .chip { position: relative; display: flex; width: max-content; margin: 0 auto; align-items: center; gap: 9px; padding: 7px 16px; border-radius: 99px; background: rgba(255, 255, 255, .08); border: 1px solid rgba(255, 255, 255, .12);
+    font-size: 16px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: #dcdce6; }
+  .chip i { width: 9px; height: 9px; border-radius: 50%; background: var(--c); box-shadow: 0 0 10px var(--c); animation: blink 1.6s ease-in-out infinite; }
+  @keyframes blink { 50% { opacity: .35; } }
+
+  .ring { position: relative; width: 240px; height: 240px; margin: 18px auto 6px; }
+  .ring svg { position: absolute; inset: 0; transform: rotate(-90deg); }
+  .ring .track { fill: none; stroke: rgba(255, 255, 255, .1); stroke-width: 11; }
+  .ring .bar { fill: none; stroke: var(--c); stroke-width: 11; stroke-linecap: round; filter: drop-shadow(0 0 8px var(--c)); transition: stroke-dashoffset .25s linear; }
+  .ring .mid { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  .digits { font-size: 70px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; letter-spacing: .01em; text-shadow: 0 0 22px color-mix(in srgb, var(--c) 60%, transparent); }
+  .digits.soon { color: #ff8aa6; text-shadow: 0 0 22px #ff4d7e; animation: pop .5s ease-out infinite; }
+  .ring .cap { margin-top: 6px; font-size: 17px; color: #a9a9b8; letter-spacing: .06em; }
+  @keyframes pop { from { transform: scale(1.08); } to { transform: scale(1); } }
+
+  .prize { position: relative; display: flex; align-items: center; gap: 14px; margin-top: 14px; padding: 12px 16px; border-radius: 20px; background: rgba(255, 255, 255, .06); border: 1px solid rgba(255, 255, 255, .09); text-align: left; }
+  .prize img { width: 58px; height: 58px; flex: none; filter: drop-shadow(0 4px 10px rgba(0, 0, 0, .5)); }
+  .prize .tick { width: 58px; height: 58px; flex: none; display: grid; place-items: center; border-radius: 18px; background: color-mix(in srgb, var(--c) 30%, #111); font-size: 34px; }
+  .prize small { display: block; font-size: 15px; color: #a9a9b8; letter-spacing: .08em; text-transform: uppercase; }
+  .prize b { display: block; font-size: 30px; font-weight: 700; line-height: 1.1; color: var(--c); }
+  .prize .n { margin-left: auto; text-align: right; font-size: 15px; color: #a9a9b8; line-height: 1.2; }
+  .prize .n b { font-size: 30px; color: #fff; }
+  .how { position: relative; margin-top: 14px; font-size: 18px; color: #bdbdc9; line-height: 1.35; }
+  .how code { display: inline-block; margin: 6px 0 4px; padding: 8px 18px; border-radius: 14px; font: 700 28px Consolas, "Cascadia Mono", monospace; letter-spacing: .01em; color: #fff; background: rgba(255, 255, 255, .1); border: 1px dashed rgba(255, 255, 255, .28); }
+  .how small { display: block; font-size: 15px; color: #8e8e9c; }
+
+  .hero { position: relative; width: 150px; height: 150px; margin: 16px auto 4px; animation: hero .7s cubic-bezier(.2, 1.4, .4, 1) both; filter: drop-shadow(0 0 26px color-mix(in srgb, var(--c) 70%, transparent)); }
+  @keyframes hero { from { transform: scale(.4) rotate(-14deg); opacity: 0; } to { transform: none; opacity: 1; } }
+  .name { position: relative; font-size: 44px; font-weight: 700; line-height: 1.1; overflow-wrap: anywhere; animation: slide .45s ease-out .1s both; }
+  .nick { position: relative; margin-top: 6px; font-size: 22px; color: #cfcfda; }
+  .nick i { font-style: normal; color: var(--c); font-weight: 700; }
+  .note { position: relative; margin-top: 12px; font-size: 18px; color: #a9a9b8; }
+  .big { position: relative; margin: 22px 0 8px; font-size: 40px; font-weight: 700; line-height: 1.15; }
+  @keyframes slide { from { transform: translateY(14px); opacity: 0; } to { transform: none; opacity: 1; } }
+
+  .code { position: relative; display: flex; justify-content: center; flex-wrap: nowrap; gap: 6px; margin: 20px 0 6px; perspective: 600px; }
+  .code span { flex: none; display: grid; place-items: center; height: var(--ts); min-width: calc(var(--ts) * .82); padding: 0 4px; border-radius: 12px; font-size: calc(var(--ts) * .72); font-weight: 700; color: #fff;
+    background: linear-gradient(180deg, rgba(255, 255, 255, .16), rgba(255, 255, 255, .06)); border: 1px solid rgba(255, 255, 255, .16); animation: flip .55s cubic-bezier(.2, 1.4, .4, 1) both; }
+  .code span.dash { min-width: calc(var(--ts) * .4); background: none; border: 0; color: var(--c); }
+  .code.muted span { color: #8e8e9c; animation: none; }
+  @keyframes flip { from { transform: rotateX(90deg) translateY(30%); opacity: 0; } to { transform: none; opacity: 1; } }
+  .wins { position: relative; margin-top: 14px; font-size: 18px; color: #cfcfda; min-height: 24px; }
+  .wins div { animation: slide .4s ease-out both; }
+  .wins b { color: #fff; }
+  .wins .t { color: var(--c); }
+  @media (prefers-reduced-motion: reduce) { .card, .ring .bar { transition: none; } * { animation: none !important; } }
+</style>
+</head>
+<body>
+<div class="card" id="card"></div>
+<script>
+(() => {
+  'use strict';
+  const params = new URLSearchParams(location.search);
+  const key = params.get('key') || '', preview = params.get('preview') || '';
+  const card = document.getElementById('card');
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const CIRC = 2 * Math.PI * 104;
+  const mmss = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+  const ring = (digits, cap) => `<div class="ring"><svg viewBox="0 0 240 240"><circle class="track" cx="120" cy="120" r="104"/><circle class="bar" id="bar" cx="120" cy="120" r="104" stroke-dasharray="${CIRC}" stroke-dashoffset="0"/></svg><div class="mid"><div class="digits" id="dg">${digits}</div><div class="cap">${cap}</div></div></div>`;
+  const prizeIcon = (reward) => (reward.kind === 'gift' ? `<img src="img/${esc(reward.item)}.png" alt="">` : '<div class="tick">✔</div>');
+
+  let state = null, offset = 0, shownKey = '', mode = null;
+  const serverNow = () => Date.now() + offset;
+
+  /* что сейчас показывать: слив промокода важнее розыгрыша, итог розыгрыша важнее обычного таймера */
+  function pick(s) {
+    const d = s.drop, r = s.raffle;
+    if (d) return { kind: 'drop', key: `drop:${d.id}:${d.phase}:${d.code}`, d };
+    if (r && r.last && r.last.id) return { kind: 'last', key: `last:${r.last.id}`, r, l: r.last };
+    if (r && r.on && r.round) return { kind: 'round', key: `round:${r.round.startedAt}`, r };
+    return null;
+  }
+
+  function build(m) {
+    if (m.kind === 'round') {
+      const r = m.r;
+      return `<div class="chip"><i></i>Розыгрыш каждые ${r.minutes} мин</div>${ring('0:00', 'до розыгрыша')}
+        <div class="prize"><img src="img/${esc(r.gift.id)}.png" alt=""><div><small>Приз</small><b>${esc(r.gift.name)}</b></div><div class="n">участвуют<br><b id="rn">0</b></div></div>
+        <div class="how">Напиши в чат TikTok<br><code>!подарок @ник</code><small>ник из Loomagram, победителя выберем случайно</small></div>`;
+    }
+    if (m.kind === 'last') {
+      const r = m.r, l = m.l;
+      if (l.status === 'drawn' && l.winner) return `<div class="chip"><i></i>Подарок уходит</div><img class="hero" src="img/${esc(r.gift.id)}.png" alt=""><div class="name">${esc(l.winner.name)}</div><div class="nick"><i>@${esc(l.winner.username)}</i> получает ${esc(r.gift.name)}</div><div class="note">Поздравляем!</div>`;
+      if (l.status === 'cancelled') return `<div class="chip"><i></i>Розыгрыш</div><div class="big">Раунд отменён</div><div class="note">Таймер запустится заново</div>`;
+      return `<div class="chip"><i></i>Розыгрыш</div><div class="big">Никто не участвовал</div><div class="note">Следующий раунд уже идёт</div>`;
+    }
+    const d = m.d, prize = `<div class="prize">${prizeIcon(d.reward)}<div><small>Приз</small><b>${esc(d.reward.name)}</b></div>${d.phase === 'countdown' ? '' : `<div class="n">осталось<br><b id="lf">${d.left}</b> из ${d.uses}</div>`}</div>`;
+    const tiles = (muted) => { const n = [...d.code].length, ts = Math.min(56, Math.floor(404 / (n * 0.9 + 0.2))); return `<div class="code${muted ? ' muted' : ''}" style="--ts:${ts}px">${[...d.code].map((c, i) => `<span class="${c === '-' ? 'dash' : ''}" style="animation-delay:${i * 60}ms">${esc(c)}</span>`).join('')}</div>`; };
+    if (d.phase === 'countdown') return `<div class="chip"><i></i>Промокод через</div>${ring('0', 'секунд')}${prize}<div class="how">Откройте Loomagram:<br><b>Подарки и галочка → Промокод</b><small>код откроется, когда отсчёт дойдёт до нуля</small></div>`;
+    if (d.phase === 'open') return `<div class="chip"><i></i>Промокод открыт</div>${tiles(false)}${prize}<div class="how">Loomagram → <b>Подарки и галочка → Промокод</b></div><div class="wins" id="wn"></div>`;
+    return `<div class="chip"><i></i>Код разобрали</div>${tiles(true)}${prize}<div class="wins" id="wn"></div>`;
+  }
+
+  function winners(m) {
+    const w = document.getElementById('wn'); if (!w || !m.d) return;
+    const list = m.d.winners || [], start = Math.max(0, list.length - 3);
+    const sig = list.map((p) => p.username).join(',');
+    if (w.dataset.sig === sig) return;
+    const known = Number(w.dataset.n || 0); w.dataset.sig = sig; w.dataset.n = list.length;
+    w.innerHTML = list.slice(start).map((p, i) => `<div${start + i < known ? ' style="animation:none"' : ''}><b>${esc(p.name)}</b> <span class="t">@${esc(p.username)}</span> успел</div>`).join('');
+  }
+
+  function render(s) {
+    state = s; const m = pick(s); mode = m;
+    if (!m) { card.classList.remove('show'); shownKey = ''; return; }
+    const color = m.kind === 'drop' ? m.d.reward.color : m.r.gift.color;
+    card.style.setProperty('--c', color || '#b57cff');
+    if (m.key !== shownKey) { shownKey = m.key; card.innerHTML = build(m); requestAnimationFrame(() => card.classList.add('show')); }
+    const rn = document.getElementById('rn'); if (rn && m.r && m.r.round) rn.textContent = m.r.round.entries;
+    const lf = document.getElementById('lf'); if (lf && m.d) lf.textContent = m.d.left;
+    winners(m);
+  }
+
+  let lastDg = '';
+  function tick() {
+    if (mode && (mode.kind === 'round' || (mode.kind === 'drop' && mode.d.phase === 'countdown'))) {
+      const dg = document.getElementById('dg'), bar = document.getElementById('bar');
+      if (dg && bar) {
+        let left, total;
+        if (mode.kind === 'round') { left = mode.r.round.endsAt - serverNow(); total = Math.max(1, mode.r.round.endsAt - mode.r.round.startedAt); }
+        else { left = mode.d.revealAt - serverNow(); total = Math.max(1, mode.d.revealAt - (mode.d.startedAt || mode.d.revealAt - 30000)); }
+        const txt = mode.kind === 'round' ? mmss(left) : String(Math.max(0, Math.ceil(left / 1000)));
+        if (txt !== lastDg) { lastDg = txt; dg.textContent = txt; dg.classList.toggle('soon', left <= 10000 && left > 0); }
+        bar.style.strokeDashoffset = String(CIRC * (1 - Math.min(1, Math.max(0, left / total))));
+      }
+    }
+    requestAnimationFrame(tick);
+  }
+
+  async function poll() {
+    try {
+      const t0 = Date.now();
+      const res = await fetch(`/overlay/state?key=${encodeURIComponent(key)}`, { cache: 'no-store' });
+      const t1 = Date.now();
+      if (res.ok) {
+        const data = await res.json();
+        offset = data.now - (t0 + t1) / 2;
+        if (data.drop) { const same = state && state.drop && state.drop.id === data.drop.id; data.drop.startedAt = same ? state.drop.startedAt : Math.min(serverNow(), data.drop.revealAt); }
+        render(data);
+      }
+    } catch (e) { /* связи нет: оставляем как есть, опрос продолжится */ }
+    setTimeout(poll, 1000);
+  }
+
+  /* ?preview=round|winner|cancelled|count|open|closed показывает карточку без сервера: для проверки вида */
+  if (preview) {
+    const now = Date.now();
+    const raffle = { on: true, minutes: 30, gift: { id: 'iskra', name: 'Искра', color: '#ffb454' }, round: { startedAt: now - 1000, endsAt: now + 1_262_000, entries: 7 }, last: null };
+    const reward = { kind: 'gift', item: 'prizma', name: 'Призма', color: '#b57cff' };
+    const drop = { id: 1, reward, uses: 3, left: 2, winners: [{ name: 'Алина', username: 'alina' }] };
+    const set = {
+      round: { drop: null, raffle },
+      winner: { drop: null, raffle: { ...raffle, last: { id: 5, status: 'drawn', winner: { name: 'Алина', username: 'alina' }, at: now } } },
+      cancelled: { drop: null, raffle: { ...raffle, last: { id: 6, status: 'cancelled', winner: null, at: now } } },
+      count: { drop: { ...drop, phase: 'countdown', revealAt: now + 24000, startedAt: now, code: '' }, raffle },
+      open: { drop: { ...drop, phase: 'open', revealAt: now - 3000, code: 'K7QM-3XNP' }, raffle },
+      closed: { drop: { ...drop, phase: 'closed', left: 0, revealAt: now - 20000, code: 'K7QM-3XNP', winners: [{ name: 'Алина', username: 'alina' }, { name: 'Макс', username: 'maxim' }, { name: 'Дима', username: 'dima' }] }, raffle },
+    };
+    render({ now, ...(set[preview] || set.round) });
+  } else {
+    poll();
+  }
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

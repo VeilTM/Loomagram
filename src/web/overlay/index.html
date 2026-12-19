@@ -48,6 +48,24 @@
   .winners b { color: #fff; }
   .bar { height: calc(var(--u) * .9); border-radius: 99px; background: rgba(255,255,255,.12); margin-top: calc(var(--u) * 3); overflow: hidden; }
   .bar i { display: block; height: 100%; width: 100%; background: var(--accent); transform-origin: left; }
+  /* ---------- розыгрыш подарка каждые N минут: таймер справа ---------- */
+  .raffle { position: absolute; right: calc(var(--u) * 11); top: calc(var(--u) * 36); width: calc(var(--u) * 33); padding: calc(var(--u) * 3) calc(var(--u) * 2.6) calc(var(--u) * 2.6);
+    border-radius: calc(var(--u) * 4); background: rgba(12, 11, 18, .86); border: calc(var(--u) * .3) solid color-mix(in srgb, var(--rc, #b57cff) 70%, transparent); text-align: center;
+    opacity: 0; transform: translateX(30px); transition: opacity .4s ease, transform .5s cubic-bezier(.2, 1.2, .4, 1); pointer-events: none;
+    box-shadow: 0 0 calc(var(--u) * 6) color-mix(in srgb, var(--rc, #b57cff) 40%, transparent); }
+  .raffle.show { opacity: 1; transform: none; }
+  .raffle.hide { opacity: 0; transform: translateX(30px); }
+  .raffle h3 { margin: 0; font-size: calc(var(--u) * 2.5); letter-spacing: .12em; text-transform: uppercase; color: var(--soft); font-weight: 700; }
+  .raffle .rt { font-size: calc(var(--u) * 11); font-weight: 900; line-height: 1.05; margin: calc(var(--u) * 1) 0 calc(var(--u) * .6); font-variant-numeric: tabular-nums; color: #fff; text-shadow: 0 0 calc(var(--u) * 4) var(--rc, #b57cff); }
+  .raffle .rt.soon { color: #ff7a9c; text-shadow: 0 0 calc(var(--u) * 4) #ff4d7e; animation: pop .5s ease-out infinite; }
+  .raffle .rp { font-size: calc(var(--u) * 2.9); font-weight: 700; }
+  .raffle .rp i { font-style: normal; color: var(--rc, #b57cff); }
+  .raffle .rh { margin-top: calc(var(--u) * 1.4); font-size: calc(var(--u) * 2.5); color: var(--soft); line-height: 1.3; }
+  .raffle .rh b { color: #fff; }
+  .raffle .rn { display: inline-block; margin-top: calc(var(--u) * 1.4); padding: calc(var(--u) * .5) calc(var(--u) * 1.8); border-radius: 99px; background: rgba(255,255,255,.1); font-size: calc(var(--u) * 2.4); font-weight: 700; }
+  .raffle .rw { font-size: calc(var(--u) * 4.4); font-weight: 900; line-height: 1.1; margin: calc(var(--u) * 1.2) 0; color: #fff; overflow-wrap: anywhere; animation: flip .5s cubic-bezier(.2, 1.4, .4, 1) both; }
+  .raffle .rb { height: calc(var(--u) * .8); border-radius: 99px; background: rgba(255,255,255,.12); margin-top: calc(var(--u) * 1.6); overflow: hidden; }
+  .raffle .rb i { display: block; height: 100%; width: 100%; background: var(--rc, #b57cff); transform-origin: left; }
   @keyframes pop { from { transform: scale(1.18); } to { transform: scale(1); } }
   @keyframes flip { from { transform: rotateX(90deg) translateY(30%); opacity: 0; } to { transform: none; opacity: 1; } }
   @keyframes slide { from { transform: translateY(40%); opacity: 0; } to { transform: none; opacity: 1; } }
@@ -61,6 +79,7 @@
     <div class="slides" id="slides"></div>
   </div>
   <div class="drop" id="drop"></div>
+  <div class="raffle" id="raffle"></div>
 </div>
 <script>
 (() => {
@@ -120,7 +139,43 @@
     }
   }
 
+  /* ---------- розыгрыш каждые N минут ---------- */
+  const rbox = document.getElementById('raffle');
+  let rState = null, rKey = '', rLast = 0;
+  const mmss = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+  function renderRaffle(r) {
+    rState = r;
+    const dropOn = box.classList.contains('show');
+    if (!r || (!r.on && !(r.last && r.last.id !== rLast))) { rbox.classList.remove('show'); rKey = ''; return; }
+    rbox.style.setProperty('--rc', r.gift.color || '#b57cff');
+    const showLast = r.last && r.last.id > 0;
+    const key = showLast ? `last${r.last.id}` : `round${r.round ? r.round.startedAt : 0}`;
+    if (key !== rKey) {
+      rKey = key;
+      if (showLast) {
+        const l = r.last;
+        if (l.status === 'drawn' && l.winner) rbox.innerHTML = `<h3>Подарок уходит</h3><div class="rw">${esc(l.winner.name)}</div><div class="rp"><i>@${esc(l.winner.username)}</i> получает ${esc(r.gift.name)}</div><div class="rh">Поздравляем!</div>`;
+        else if (l.status === 'cancelled') rbox.innerHTML = `<h3>Розыгрыш</h3><div class="rw">Раунд отменён</div><div class="rh">Таймер запустится заново</div>`;
+        else rbox.innerHTML = `<h3>Розыгрыш</h3><div class="rw">Никто не участвовал</div><div class="rh">Следующий раунд уже идёт</div>`;
+      } else {
+        rbox.innerHTML = `<h3>Подарок каждые ${r.minutes} мин</h3><div class="rt" id="rt">0:00</div><div class="rp">Приз: <i>${esc(r.gift.name)}</i></div><div class="rh">Напиши в чат:<br><b>!подарок @твой_ник</b><br>ник из Loomagram</div><div class="rn" id="rn"></div><div class="rb"><i id="rbar"></i></div>`;
+      }
+    }
+    const rn = document.getElementById('rn');
+    if (rn && r.round) rn.textContent = `участвуют: ${r.round.entries}`;
+    rbox.classList.toggle('show', !dropOn);
+    rbox.classList.toggle('hide', dropOn);
+  }
+  function tickRaffle() {
+    if (!rState || !rState.round || !document.getElementById('rt')) return;
+    const left = rState.round.endsAt - serverNow(), total = Math.max(1, rState.round.endsAt - rState.round.startedAt);
+    const t = document.getElementById('rt'); const txt = mmss(left);
+    if (t.textContent !== txt) { t.textContent = txt; t.classList.toggle('soon', left <= 10000); }
+    const bar = document.getElementById('rbar'); if (bar) bar.style.transform = `scaleX(${Math.min(1, Math.max(0, left / total))})`;
+  }
+
   function tick() {
+    tickRaffle();
     if (state && state.drop && state.drop.phase === 'countdown') {
       const ms = state.drop.revealAt - serverNow();
       const sec = Math.max(0, Math.ceil(ms / 1000));
@@ -151,14 +206,19 @@
           const same = state && state.drop && state.drop.id === data.drop.id;
           data.drop.startedAt = same ? state.drop.startedAt : Math.min(serverNow(), data.drop.revealAt);
         }
-        state = data; render(data.drop);
+        state = data; render(data.drop); renderRaffle(data.raffle);
       }
     } catch (e) { /* связи нет: оставляем как есть, опрос продолжится */ }
     setTimeout(poll, 1000);
   }
 
   /* ?preview=countdown|open|closed показывает окно без сервера: для проверки вида */
-  if (preview) {
+  if (preview === 'raffle' || preview === 'winner') {
+    const now = Date.now();
+    const raffle = { on: true, minutes: 30, gift: { id: 'iskra', name: 'Искра', color: '#ffb454' }, round: { startedAt: now - 1000, endsAt: now + 1_262_000, entries: 7 }, last: null };
+    if (preview === 'winner') raffle.last = { id: 5, status: 'drawn', winner: { name: 'Алина', username: 'alina' }, at: now };
+    state = { now, drop: null, raffle }; renderRaffle(raffle);
+  } else if (preview) {
     const now = Date.now();
     const base = { id: 1, reward: { kind: 'gift', item: 'prizma', name: 'Призма', color: '#b57cff' }, uses: 3, left: 2, winners: [{ name: 'Алина', username: 'alina' }] };
     const states = {

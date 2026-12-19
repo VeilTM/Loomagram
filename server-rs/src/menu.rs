@@ -433,10 +433,37 @@ pub fn promo_command(db: &Db, args: &[String]) -> Result<(), String> {
     }
 }
 
+/// Розыгрыш в чате: `raffle` (статус), `raffle on|off`, `raffle minutes <N>`, `raffle gift <id>`, `raffle skip|cancel`.
+pub fn raffle_command(db: &Db, args: &[String]) -> Result<(), String> {
+    let now = crate::util::now_ms();
+    match args.first().map(String::as_str) {
+        Some("on") => { crate::raffle::control(db, "start", now).map_err(|e| e.message)?; println!("Розыгрыш включён."); }
+        Some("off") => { crate::raffle::control(db, "stop", now).map_err(|e| e.message)?; println!("Розыгрыш выключен."); }
+        Some("skip") => { let w = crate::raffle::control(db, "skip", now).map_err(|e| e.message)?; println!("{}", if w.is_some() { "Разыграно: победитель получил подарок." } else { "Разыграно: участников не было." }); }
+        Some("cancel") => { crate::raffle::control(db, "cancel", now).map_err(|e| e.message)?; println!("Раунд отменён, таймер пошёл заново."); }
+        Some("minutes") => {
+            let m = args.get(1).and_then(|v| v.parse().ok()).ok_or("Использование: raffle minutes <минуты>")?;
+            crate::raffle::configure(db, Some(m), None).map_err(|e| e.message)?;
+            println!("Раунд теперь {m} мин. Применится с нового раунда.");
+        }
+        Some("gift") => {
+            crate::raffle::configure(db, None, Some(args.get(1).ok_or("Использование: raffle gift <iskra|pulsar|prizma|kometa|avrora|singularnost>")?)).map_err(|e| e.message)?;
+            println!("Подарок для розыгрыша сменён. Применится с нового раунда.");
+        }
+        _ => return crate::raffle::print_status(db),
+    }
+    Ok(())
+}
+
 /// Адреса для эфира: оверлей в TikTok LIVE Studio и кнопка запуска слива.
 pub fn print_overlay(db: &Db) -> Result<(), String> {
     let key = crate::promo::overlay_key(db).map_err(|e| e.message)?;
-    println!("Оверлей (добавьте в LIVE Studio как «Ссылка»):\n  /overlay?key={key}\nЗапуск слива (кнопка на эфире):\n  /overlay/drop?key={key}&seconds=30\nЭти адреса идут после адреса вашего сервера. Ключ никому не показывайте.");
+    println!("Для TikTok LIVE Studio добавьте два источника «Ссылка» (адреса идут после адреса вашего сервера):");
+    println!("  1. Реклама слева, размер 760 x 140:\n     /overlay/ad.html");
+    println!("  2. Таймер розыгрыша и промокод справа, размер 480 x 700:\n     /overlay/timer.html?key={key}");
+    println!("Пульт с кнопками (откройте в браузере, в том числе на телефоне):\n     /overlay/control.html?key={key}");
+    println!("Кнопка слива промокода:\n     /overlay/drop?key={key}&seconds=30");
+    println!("Ключ никому не показывайте.");
     Ok(())
 }
 
@@ -486,6 +513,23 @@ fn manage_promo() {
                 pause();
             }
             "4" => { subcommand(&["overlay"]); pause(); }
+            "0" | "q" | "" => return,
+            _ => println!("Нет такого пункта."),
+        }
+    }
+}
+
+fn manage_raffle() {
+    loop {
+        subcommand(&["raffle"]);
+        println!("\n  1. Включить   2. Выключить   3. Раз в сколько минут   4. Какой подарок   5. Разыграть сейчас   6. Отменить раунд   0. Назад");
+        match ask("\nВыберите пункт: ").as_str() {
+            "1" => { subcommand(&["raffle", "on"]); pause(); }
+            "2" => { subcommand(&["raffle", "off"]); pause(); }
+            "3" => { let m = ask("Минуты между розыгрышами [30]: "); let m = if m.is_empty() { "30".to_string() } else { m }; subcommand(&["raffle", "minutes", &m]); pause(); }
+            "4" => { let g = ask("Подарок (iskra, pulsar, prizma, kometa, avrora, singularnost): "); if !g.is_empty() { subcommand(&["raffle", "gift", &g]); } pause(); }
+            "5" => { subcommand(&["raffle", "skip"]); pause(); }
+            "6" => { subcommand(&["raffle", "cancel"]); pause(); }
             "0" | "q" | "" => return,
             _ => println!("Нет такого пункта."),
         }
@@ -544,6 +588,7 @@ pub async fn run(data: &Path, invite: &str, version: &str) {
         println!("  13. Выдать за перевод вручную");
         println!("  14. Какие переводы приходили");
         println!("  15. Промокоды для эфира");
+        println!("  16. Розыгрыш подарков в чате эфира");
         println!("  0. Выйти");
         match ask("\nВыберите пункт: ").as_str() {
             "1" => {
@@ -575,6 +620,7 @@ pub async fn run(data: &Path, invite: &str, version: &str) {
             }
             "14" => { subcommand(&["transfers"]); pause(); }
             "15" => manage_promo(),
+            "16" => manage_raffle(),
             "0" | "q" => return,
             _ => println!("Нет такого пункта."),
         }
