@@ -262,6 +262,23 @@ pub fn handle(ctx: &Arc<Ctx>, conn: &Arc<Conn>, t: &str, req: &Value) -> Option<
             Ok(json!({"messages": messages, "hasMore": has_more}))
         })(),
 
+        // вкладка «Медиа»: сообщения с вложениями и ссылками. В зашифрованных чатах текст закрыт, там находятся только вложения.
+        "media" => (|| {
+            let channel = ctx.require_channel(uid, get(req, "channelId"))?;
+            let before = get(req, "before");
+            check(before.is_null() || as_id(before).is_some(), "Неверный параметр before")?;
+            let rows = ctx.db.all(
+                "SELECT * FROM messages WHERE channel_id = ? AND id < ? AND id > ? AND (file_id IS NOT NULL OR text LIKE '%http://%' OR text LIKE '%https://%') ORDER BY id DESC LIMIT 61",
+                p![channel.int("id"), as_id(before).unwrap_or(9_007_199_254_740_991), ctx.cleared_id(channel.int("id"), uid)?],
+            )?;
+            let has_more = rows.len() > 60;
+            let mut messages = Vec::new();
+            for r in rows.iter().take(60) {
+                messages.push(ctx.public_message(r)?);
+            }
+            Ok(json!({"messages": messages, "hasMore": has_more}))
+        })(),
+
         "send" => send(ctx, uid, req),
 
         "forward" => (|| {

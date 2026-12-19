@@ -20,6 +20,19 @@ mod computer {
         arboard::Clipboard::new().and_then(|mut c| c.set_text(text.to_string())).is_ok()
     }
 
+    /// Картинка из буфера обмена в PNG. Если там есть текст, это обычная вставка текста — картинку не берём.
+    pub fn clipboard_image() -> Option<Vec<u8>> {
+        let mut clipboard = arboard::Clipboard::new().ok()?;
+        if clipboard.get_text().map_or(false, |t| !t.is_empty()) {
+            return None;
+        }
+        let image = clipboard.get_image().ok()?;
+        let buffer = image::RgbaImage::from_raw(image.width as u32, image.height as u32, image.bytes.into_owned())?;
+        let mut png = std::io::Cursor::new(Vec::new());
+        buffer.write_to(&mut png, image::ImageFormat::Png).ok()?;
+        Some(png.into_inner())
+    }
+
     pub fn notify(title: &str, body: &str) {
         let _ = notify_rust::Notification::new().summary(title).body(body).appname("Loomagram").show();
     }
@@ -40,7 +53,7 @@ mod computer {
     }
 }
 #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
-pub use computer::{copy, notify, pick_file, save_file, take_picked};
+pub use computer::{clipboard_image, copy, notify, pick_file, save_file, take_picked};
 
 /// Зажата ли клавиша «говорить по нажатию» (F9). Следим только за ней.
 #[cfg(windows)]

@@ -291,6 +291,11 @@ impl Clip {
     }
 
     /// Та же запись с тишиной в начале: так звук кружка встаёт на своё место относительно картинки.
+    /// Готовый звук 48 кГц моно (дорожка видео).
+    pub(crate) fn from_pcm(pcm: Vec<i16>) -> Clip {
+        Clip { pcm: Arc::new(pcm) }
+    }
+
     pub(crate) fn delayed(self, samples: usize) -> Clip {
         if samples == 0 {
             return self;

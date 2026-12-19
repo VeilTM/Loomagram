@@ -34,6 +34,8 @@ mod vault;
 mod voice_note;
 #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
 mod video;
+#[cfg(windows)]
+mod video_player;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod selftest;
 
@@ -74,6 +76,18 @@ impl eframe::App for App {
                 self.show_main(ctx);
             }
         }
+        #[cfg(windows)]
+        {
+            // ролик, который ушёл с экрана (другой чат, прокрутка), не должен играть
+            let pass = ctx.cumulative_pass_nr();
+            for video in self.videos.values() {
+                if let app::Video::Ready { player, seen, .. } = video {
+                    if *seen + 1 < pass && player.state().playing {
+                        player.pause();
+                    }
+                }
+            }
+        }
         self.show_toasts(ctx);
         #[cfg(target_os = "android")]
         platform::android::sync_keyboard(ctx);
@@ -101,6 +115,30 @@ impl App {
             if let Some(id) = self.picking.take() {
                 self.send_bytes(id, name, bytes);
             }
+        }
+    }
+
+    #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+    fn confirm_paste(&mut self, ctx: &egui::Context, selected: Option<i64>) {
+        let Some(png) = self.pasted.clone() else { return };
+        let Some(chat) = selected else {
+            self.pasted = None;
+            return;
+        };
+        let mut open = true;
+        let (mut send, mut cancel) = (false, false);
+        ui_dialogs::modal_small(ctx, "Отправить картинку из буфера?", &mut open, |ui| {
+            ui.add(egui::Image::from_bytes("bytes://pasted.png", png.clone()).max_width(360.0).max_height(300.0).rounding(10.0));
+            ui.horizontal(|ui| {
+                send = ui.button("Отправить").clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter));
+                cancel = ui.button("Отмена").clicked();
+            });
+        });
+        if send {
+            self.pasted = None;
+            self.send_bytes(chat, "Картинка из буфера.png".into(), png);
+        } else if cancel || !open {
+            self.pasted = None;
         }
     }
 
@@ -186,6 +224,24 @@ impl App {
             if let (Some(id), Some(path)) = (selected, file.path) {
                 self.send_file(id, path);
             }
+        }
+        #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+        {
+            // при Ctrl+V с картинкой egui не присылает ничего на нажатие, но отпускание клавиши V приходит
+            let pasted = ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { key: egui::Key::V, pressed: false, modifiers, .. } if modifiers.command)));
+            if pasted && selected.is_some() && self.pasted.is_none() {
+                self.pasted = platform::clipboard_image();
+                if self.pasted.is_some() {
+                    ctx.forget_image("bytes://pasted.png");
+                }
+            }
+            self.confirm_paste(ctx, selected);
+        }
+        if selected.is_some() && ctx.input(|i| !i.raw.hovered_files.is_empty()) {
+            let screen = ctx.screen_rect();
+            let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("drop-here")));
+            painter.rect_filled(screen, 0.0, egui::Color32::from_black_alpha(190));
+            painter.text(screen.center(), egui::Align2::CENTER_CENTER, "Отпустите, чтобы отправить в этот чат", egui::FontId::proportional(20.0), egui::Color32::WHITE);
         }
         self.show_drawer(ctx);
         self.shortcuts(ctx);

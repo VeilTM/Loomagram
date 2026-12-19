@@ -167,7 +167,10 @@ pub fn redeem_row(db: &Db, user: i64, raw: &str, now: i64) -> R<Value> {
         crate::shop::grant_row(db, user, None, c.str("kind"), c.str("item"))?;
         Ok(json!({"kind": c.str("kind"), "item": c.str("item"), "name": reward_name(c.str("kind"), c.str("item")), "left": c.int("left") - 1}))
     });
-    if result.is_ok() {
+    if let Ok(got) = &result {
+        if got["left"].as_i64() == Some(0) {
+            crate::notify::push("🎟 Промокод разобран", format!("{}: все места заняты", got["name"].as_str().unwrap_or("")));
+        }
         MISSES.lock().unwrap().remove(&user);
     }
     result

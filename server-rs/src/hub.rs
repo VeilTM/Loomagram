@@ -76,6 +76,14 @@ impl Hub {
         self.users.lock().unwrap().get(&user_id).map_or(0, Vec::len)
     }
 
+    /// (соединений всего, людей в голосовых чатах)
+    pub fn totals(&self) -> (usize, usize) {
+        let users = self.users.lock().unwrap();
+        let connections = users.values().map(Vec::len).sum();
+        let talking = users.values().filter(|list| list.iter().any(|c| c.voice().is_some())).count();
+        (connections, talking)
+    }
+
     pub fn online_users(&self) -> usize {
         self.users.lock().unwrap().len()
     }

@@ -53,7 +53,8 @@ fn content_width(ui: &egui::Ui, m: &Value, kind: &str, own: bool, max: f32) -> f
         w = w.max(measure(&format!("{}", text(m, "author")), 13.0, max)).max(90.0);
     }
     if let Some(file) = m.get("file").filter(|f| f.is_object()) {
-        w = w.max(if is_image(file) { 300.0 } else { 260.0 });
+        // ширина облачка должна вмещать плитку видео, иначе своё сообщение уезжает за правый край
+        w = w.max(if is_image(file) { 300.0 } else if is_video(file) { 320.0 } else { 260.0 });
     }
     if let Some(reply) = m.get("replyTo").filter(|r| r.is_object()) {
         w = w.max(measure(&text(reply, "text").chars().take(90).collect::<String>(), 12.5, max) + 16.0).max(150.0);
@@ -91,6 +92,38 @@ fn inline_width(ui: &egui::Ui, m: &Value, ticks: bool, max: f32) -> Option<f32> 
 
 fn day_of(ms: i64) -> String {
     Local.timestamp_millis_opt(ms).single().map(|d| d.format("%d.%m.%Y").to_string()).unwrap_or_default()
+}
+
+/// Строка файла: имя, размер и «Сохранить». Длинное имя обрезается многоточием — иначе строка шире облачка
+/// и растягивает всю ленту за правый край. Возвращает, нажали ли кнопку.
+fn file_row(ui: &mut egui::Ui, name: &str, size: &str) -> bool {
+    const BUTTON: f32 = 108.0;
+    ui.horizontal(|ui| {
+        let room = (ui.available_width() - BUTTON).max(60.0);
+        ui.vertical(|ui| {
+            ui.set_width(room);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.add(egui::Label::new(RichText::new(name).family(crate::theme::bold()).size(14.0)).truncate()).on_hover_text(name);
+            ui.label(RichText::new(size).size(13.0));
+        });
+        crate::ui_kit::soft(ui, "Сохранить").clicked()
+    })
+    .inner
+}
+
+fn play_mark(painter: &egui::Painter, center: egui::Pos2, hovered: bool) {
+    painter.circle_filled(center, 26.0, egui::Color32::from_black_alpha(if hovered { 190 } else { 140 }));
+    painter.add(egui::Shape::convex_polygon(vec![center + egui::vec2(-7.0, -11.0), center + egui::vec2(13.0, 0.0), center + egui::vec2(-7.0, 11.0)], egui::Color32::WHITE, egui::Stroke::NONE));
+}
+
+fn is_video(file: &Value) -> bool {
+    #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+    return crate::video::kind(text(file, "name"), text(file, "mime")).is_some();
+    #[cfg(any(target_os = "android", target_arch = "wasm32"))]
+    {
+        let _ = file;
+        false
+    }
 }
 
 fn is_image(file: &Value) -> bool {
@@ -199,12 +232,25 @@ impl App {
                 if voice > 0 {
                     line = format!("{line}   ·   в звонке: {voice}");
                 }
-                ui.label(RichText::new(line).size(12.5).color(theme::MUTED));
+                // то, чего нет в Telegram: личная переписка зашифрована всегда, а не в отдельном «секретном чате»
+                let sealed = kind == "dm" && peer.map_or(false, |p| p != self.data.me_id() && !self.data.users.get(&p).map_or(false, |u| flag(u, "isBot")));
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    if !line.is_empty() {
+                        ui.label(RichText::new(line).size(12.5).color(theme::MUTED));
+                    }
+                    if sealed {
+                        ui.label(RichText::new("· зашифровано").size(12.5).color(theme::ACCENT)).on_hover_text("Сообщения в этом чате шифруются на устройствах. Сервер их прочитать не может.");
+                    }
+                });
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 use crate::ui_kit::{self, Icon, Look};
                 let more = ui_kit::icon_button(ui, Icon::More, theme::TAP, Look::Ghost);
                 ui_kit::menu(ui, "chat-menu", &more, |ui| {
+                    if ui_kit::row(ui, Icon::Camera, "Медиа и файлы", theme::TEXT) {
+                        self.open_media(id);
+                    }
                     self.chat_extra_menu(ui, &channel);
                     let muted = flag(&channel, "muted");
                     if ui_kit::row(ui, if muted { Icon::Bell } else { Icon::BellOff }, if muted { "Включить уведомления" } else { "Без уведомлений" }, theme::TEXT) {
@@ -560,29 +606,99 @@ impl App {
             }
             return;
         }
-        // видео: крупная плитка с кнопкой просмотра вместо безликого файла
-        #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
-        if crate::video::kind(text(file, "name"), text(file, "mime")).is_some() {
-            let (rect, response) = ui.allocate_exact_size(egui::vec2(300.0, 168.0), egui::Sense::click());
-            let painter = ui.painter();
-            painter.rect_filled(rect, Rounding::same(12.0), egui::Color32::from_rgb(0x12, 0x10, 0x18));
-            let center = rect.center();
-            painter.circle_filled(center, 28.0, egui::Color32::from_white_alpha(if response.hovered() { 70 } else { 40 }));
-            painter.add(egui::Shape::convex_polygon(vec![center + egui::vec2(-8.0, -12.0), center + egui::vec2(14.0, 0.0), center + egui::vec2(-8.0, 12.0)], egui::Color32::WHITE, egui::Stroke::NONE));
+        if is_video(file) {
+            self.video_view(ui, file, acts);
+        }
+        if file_row(ui, text(file, "name"), &size_text(int(file, "size"))) {
+            acts.push(Act::Save(file.clone()));
+        }
+    }
+
+    /// Видео в облачке: на Windows играет на месте, на Linux открывается в системном проигрывателе.
+    fn video_view(&mut self, ui: &mut egui::Ui, file: &Value, acts: &mut Vec<Act>) {
+        let width = ui.available_width().min(320.0);
+        #[cfg(not(windows))]
+        {
+            let (rect, response) = ui.allocate_exact_size(egui::vec2(width, width * 0.56), egui::Sense::click());
+            ui.painter().rect_filled(rect, Rounding::same(12.0), egui::Color32::from_rgb(0x12, 0x10, 0x18));
+            play_mark(ui.painter(), rect.center(), response.hovered());
             if response.on_hover_text("Смотреть в проигрывателе").clicked() {
                 acts.push(Act::Play(file.clone()));
             }
         }
-        ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                ui.label(RichText::new(text(file, "name")).family(crate::theme::bold()).size(14.0));
-                ui.label(RichText::new(size_text(int(file, "size"))).size(13.0));
-            });
-            if crate::ui_kit::soft(ui, "Сохранить").clicked() {
-                acts.push(Act::Save(file.clone()));
+        #[cfg(windows)]
+        {
+            use crate::app::Video;
+            let id = text(file, "id").to_string();
+            // превью нужно само: скачиваем, как только плитка показалась (файлы не больше 50 МБ)
+            if !self.videos.contains_key(&id) && ui.is_rect_visible(egui::Rect::from_min_size(ui.cursor().min, egui::vec2(width, 180.0))) {
+                self.videos.insert(id.clone(), Video::Loading);
+                acts.push(Act::Play(file.clone()));
             }
-        });
+            let pass = ui.ctx().cumulative_pass_nr();
+            let mut height = width * 0.56;
+            if let Some(Video::Ready { player, texture, seen }) = self.videos.get_mut(&id) {
+                *seen = pass;
+                if let Some(frame) = player.take_frame() {
+                    match texture {
+                        Some(t) => t.set(frame, egui::TextureOptions::LINEAR),
+                        None => *texture = Some(ui.ctx().load_texture(format!("video-{id}"), frame, egui::TextureOptions::LINEAR)),
+                    }
+                }
+                if let Some(t) = texture {
+                    let size = t.size_vec2();
+                    height = (width * size.y / size.x.max(1.0)).clamp(120.0, 380.0);
+                }
+            }
+            let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
+            let painter = ui.painter_at(rect);
+            painter.rect_filled(rect, Rounding::same(12.0), egui::Color32::from_rgb(0x12, 0x10, 0x18));
+            match self.videos.get(&id) {
+                Some(Video::Ready { player, texture, .. }) => {
+                    let state = player.state();
+                    if let Some(t) = texture {
+                        // вписываем кадр целиком, не растягивая
+                        let size = t.size_vec2();
+                        let scale = (rect.width() / size.x).min(rect.height() / size.y);
+                        let image = egui::Rect::from_center_size(rect.center(), size * scale);
+                        egui::Image::from_texture((t.id(), size)).rounding(Rounding::same(12.0)).paint_at(ui, image);
+                    }
+                    if state.error {
+                        painter.text(rect.center(), egui::Align2::CENTER_CENTER, "Не получилось воспроизвести.\nСохраните файл.", egui::FontId::proportional(14.0), egui::Color32::WHITE);
+                        return;
+                    }
+                    if !state.playing {
+                        play_mark(&painter, rect.center(), response.hovered());
+                    }
+                    // полоска и время
+                    let bar = egui::Rect::from_min_max(egui::pos2(rect.left() + 10.0, rect.bottom() - 12.0), egui::pos2(rect.right() - 10.0, rect.bottom() - 8.0));
+                    let part = if state.duration > 0.0 { (state.position / state.duration).clamp(0.0, 1.0) } else { 0.0 };
+                    painter.rect_filled(bar, 2.0, egui::Color32::from_white_alpha(60));
+                    painter.rect_filled(egui::Rect::from_min_size(bar.min, egui::vec2(bar.width() * part, bar.height())), 2.0, egui::Color32::WHITE);
+                    let clock = |s: f32| format!("{}:{:02}", s as u32 / 60, s as u32 % 60);
+                    let label = format!("{} / {}", clock(state.position), clock(state.duration));
+                    let at = egui::pos2(rect.left() + 10.0, bar.top() - 6.0);
+                    let back = painter.layout_no_wrap(label, egui::FontId::proportional(12.0), egui::Color32::WHITE);
+                    painter.rect_filled(egui::Rect::from_min_size(at - egui::vec2(4.0, back.size().y + 2.0), back.size() + egui::vec2(8.0, 4.0)), 6.0, egui::Color32::from_black_alpha(150));
+                    painter.galley(at - egui::vec2(0.0, back.size().y), back, egui::Color32::WHITE);
+                    if response.clicked() {
+                        match response.interact_pointer_pos() {
+                            Some(p) if p.y > rect.bottom() - 26.0 => player.seek((p.x - bar.left()) / bar.width()),
+                            _ => player.toggle(),
+                        }
+                    }
+                }
+                Some(Video::Failed) => {
+                    painter.text(rect.center(), egui::Align2::CENTER_CENTER, "Не удалось загрузить.\nНажмите, чтобы повторить", egui::FontId::proportional(14.0), egui::Color32::WHITE);
+                    if response.clicked() {
+                        self.videos.remove(&id);
+                    }
+                }
+                _ => {
+                    ui.put(egui::Rect::from_center_size(rect.center(), egui::vec2(28.0, 28.0)), egui::Spinner::new());
+                }
+            }
+        }
     }
 
     fn apply(&mut self, act: Act, channel: i64) {
@@ -609,6 +725,7 @@ impl App {
                 if let Some(ext) = crate::video::kind(text(&file, "name"), text(&file, "mime")) {
                     let tag = self.next_tag();
                     self.plays.insert(tag, (text(&file, "id").to_string(), ext));
+                    #[cfg(not(windows))]
                     self.toast("Загружаем видео…");
                     if let Some(cmd) = &self.cmd {
                         let _ = cmd.send(Cmd::Download { tag, file });
@@ -917,6 +1034,33 @@ mod tests {
         let forms = ["участник", "участника", "участников"];
         for (n, want) in [(0, 2), (1, 0), (2, 1), (4, 1), (5, 2), (11, 2), (12, 2), (21, 0), (22, 1), (111, 2)] {
             assert_eq!(super::plural(n, forms), forms[want], "{n}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+
+    /// Длинное имя файла не должно делать строку шире облачка.
+    #[test]
+    fn long_file_name_stays_inside_the_bubble() {
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        for width in [180.0_f32, 290.0, 320.0] {
+            let mut used = 0.0;
+            for _ in 0..3 {
+                let _ = ctx.run(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0))), ..Default::default() }, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        ui.allocate_ui(egui::vec2(width, 200.0), |ui| {
+                            ui.set_width(width);
+                            file_row(ui, "Desktop 2026.12.19 - 17.41.11.01 — очень длинное имя ролика.mp4", "32.6 МБ");
+                            used = ui.min_rect().width();
+                        });
+                    });
+                });
+            }
+            assert!(used <= width + 0.5, "строка {used} шире облачка {width}");
         }
     }
 }

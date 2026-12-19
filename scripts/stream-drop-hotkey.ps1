@@ -6,7 +6,7 @@
     Ctrl+Shift+F12  включить или выключить розыгрыши по таймеру
 
   Запуск:  powershell -ExecutionPolicy Bypass -File stream-drop-hotkey.ps1 -Server "https://адрес-сервера" -OverlayKey "КЛЮЧ"
-  Адрес и ключ показывает меню сервера: пункт 15, «Адреса для эфира».
+  Адрес и ключ показывает меню сервера: пункт 5, «Адреса для эфира».
 #>
 param(
     [Parameter(Mandatory = $true)][string]$Server,

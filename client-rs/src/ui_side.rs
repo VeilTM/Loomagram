@@ -364,6 +364,10 @@ impl App {
                 ui.add_space(8.0);
                 ui.separator();
                 let mut picked = false;
+                // на маленьком экране пункты не помещаются: прокручиваем их, шапка с аватаркой остаётся
+                let room = screen.bottom() - ui.cursor().top() - 14.0;
+                egui::ScrollArea::vertical().max_height(room).auto_shrink([false, true]).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
                 let mut item = |ui: &mut egui::Ui, icon, label: &str| {
                     let clicked = ui_kit::row(ui, icon, label, theme::TEXT);
                     picked |= clicked;
@@ -422,6 +426,16 @@ impl App {
                     picked = true;
                     self.dialogs.confirm_logout = true;
                 }
+                ui.add_space(14.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(8.0);
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.label(egui::RichText::new("Loomagram Desktop").color(theme::MUTED).size(theme::SECONDARY));
+                        ui.label(egui::RichText::new(format!("Версия {} · личные чаты зашифрованы", env!("CARGO_PKG_VERSION"))).color(theme::MUTED).size(12.5));
+                    });
+                });
+                });
                 close |= picked;
             });
         });
@@ -437,7 +451,7 @@ impl App {
         let selected = self.selected == Some(id);
         let painter = ui.painter_at(rect);
         let hover = ui.ctx().animate_bool_with_time(response.id, response.hovered(), 0.12);
-        painter.rect_filled(rect.shrink2(egui::vec2(0.0, 1.0)), 12.0, if selected { theme::ACCENT } else { theme::RAISED.gamma_multiply(hover) });
+        painter.rect_filled(rect, 0.0, if selected { theme::OWN } else { theme::HOVER.gamma_multiply(hover) });
         let title = self.data.title(channel);
         let kind = text(channel, "kind");
         let (color, peer) = if kind == "dm" {
@@ -452,7 +466,7 @@ impl App {
         avatar(&mut child, 54.0, &title, color, image, self.data.is_online(channel));
         let left = rect.min.x + 72.0;
         let strong = if selected { theme::ACCENT_INK } else { theme::TEXT };
-        let weak = if selected { Color32::from_rgb(0x55, 0x55, 0x5b) } else { theme::MUTED };
+        let weak = if selected { Color32::from_rgb(0xb6, 0xd0, 0xec) } else { theme::MUTED };
         let right = rect.max.x - 12.0;
         let time = channel.pointer("/last/createdAt").and_then(Value::as_i64).map(fmt_time).unwrap_or_default();
         let time_galley = painter.layout_no_wrap(time, FontId::proportional(12.5), weak);
@@ -472,7 +486,7 @@ impl App {
             let center = egui::pos2(right - 11.0, rect.min.y + 50.0);
             let muted = flag(channel, "muted");
             painter.circle_filled(center, 11.0, if selected { theme::ACCENT_INK } else if muted { theme::LINE } else { theme::ACCENT });
-            painter.text(center, Align2::CENTER_CENTER, if unread > 99 { "99+".into() } else { unread.to_string() }, FontId::proportional(11.5), if selected { theme::ACCENT } else if muted { theme::SOFT } else { theme::ACCENT_INK });
+            painter.text(center, Align2::CENTER_CENTER, if unread > 99 { "99+".into() } else { unread.to_string() }, FontId::proportional(11.5), if selected { theme::OWN } else if muted { theme::SOFT } else { theme::ACCENT_INK });
         }
         if response.clicked() {
             self.select(id);

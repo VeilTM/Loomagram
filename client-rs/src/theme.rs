@@ -1,21 +1,21 @@
-//! Чёрно-белая палитра Loomagram (как в mono.css) и вид элементов.
+//! Палитра Loomagram в духе ночной темы Telegram и вид элементов.
 use eframe::egui::{self, Color32, FontData, FontDefinitions, FontFamily, Rounding, Stroke, Style, Visuals};
 
-pub const CANVAS: Color32 = Color32::from_rgb(0x0b, 0x0b, 0x0c);
-pub const DEEP: Color32 = Color32::from_rgb(0x11, 0x11, 0x12);
-pub const SIDE: Color32 = Color32::from_rgb(0x18, 0x18, 0x1a);
-pub const MAIN: Color32 = Color32::from_rgb(0x0e, 0x0e, 0x10);
-pub const RAISED: Color32 = Color32::from_rgb(0x23, 0x23, 0x26);
-pub const HOVER: Color32 = Color32::from_rgb(0x2e, 0x2e, 0x32);
-pub const LINE: Color32 = Color32::from_rgb(0x2b, 0x2b, 0x2e);
-pub const TEXT: Color32 = Color32::from_rgb(0xf1, 0xf1, 0xf2);
-pub const SOFT: Color32 = Color32::from_rgb(0xc9, 0xc9, 0xcc);
-pub const MUTED: Color32 = Color32::from_rgb(0x9a, 0x9a, 0xa1);
-pub const ACCENT: Color32 = Color32::from_rgb(0xed, 0xed, 0xee);
-pub const ACCENT_INK: Color32 = Color32::from_rgb(0x0b, 0x0b, 0x0c);
-pub const OWN: Color32 = Color32::from_rgb(0xe9, 0xe9, 0xec);
+pub const CANVAS: Color32 = Color32::from_rgb(0x0e,0x16,0x21);
+pub const DEEP: Color32 = Color32::from_rgb(0x0f,0x19,0x23);
+pub const SIDE: Color32 = Color32::from_rgb(0x17,0x21,0x2b);
+pub const MAIN: Color32 = Color32::from_rgb(0x0e,0x16,0x21);
+pub const RAISED: Color32 = Color32::from_rgb(0x18,0x25,0x33);
+pub const HOVER: Color32 = Color32::from_rgb(0x20,0x2b,0x36);
+pub const LINE: Color32 = Color32::from_rgb(0x10,0x19,0x21);
+pub const TEXT: Color32 = Color32::from_rgb(0xf5,0xf5,0xf5);
+pub const SOFT: Color32 = Color32::from_rgb(0xc5,0xcc,0xd3);
+pub const MUTED: Color32 = Color32::from_rgb(0x70,0x84,0x99);
+pub const ACCENT: Color32 = Color32::from_rgb(0x52,0x88,0xc1);
+pub const ACCENT_INK: Color32 = Color32::from_rgb(0xff,0xff,0xff);
+pub const OWN: Color32 = Color32::from_rgb(0x2b,0x52,0x78);
 /// Приглушённый текст на своём (светлом) облачке.
-pub const PAPER_MUTED: Color32 = Color32::from_rgb(0x66, 0x66, 0x6d);
+pub const PAPER_MUTED: Color32 = Color32::from_rgb(0x7d,0xa8,0xd3);
 /// Размеры, общие для всех экранов: кнопка-значок, основной и второстепенный текст.
 pub const TAP: f32 = 40.0;
 pub const BODY: f32 = 15.5;
@@ -97,8 +97,8 @@ pub fn apply(ctx: &egui::Context) {
     visuals.popup_shadow = egui::epaint::Shadow { offset: egui::vec2(0.0, 8.0), blur: 24.0, spread: 0.0, color: Color32::from_black_alpha(120) };
     visuals.extreme_bg_color = DEEP;
     visuals.faint_bg_color = SIDE;
-    visuals.hyperlink_color = Color32::from_rgb(0x9d, 0xc7, 0xff);
-    visuals.selection.bg_fill = Color32::from_rgb(0x4a, 0x4a, 0x52);
+    visuals.hyperlink_color = Color32::from_rgb(0x6a, 0xb3, 0xf3);
+    visuals.selection.bg_fill = OWN;
     visuals.selection.stroke = Stroke::new(1.0, ACCENT);
     visuals.window_rounding = Rounding::same(18.0);
     visuals.menu_rounding = Rounding::same(14.0);
@@ -118,8 +118,8 @@ pub fn apply(ctx: &egui::Context) {
     w.hovered.weak_bg_fill = HOVER;
     w.hovered.bg_stroke = Stroke::NONE;
     w.hovered.fg_stroke = Stroke::new(1.0, Color32::WHITE);
-    w.active.bg_fill = Color32::from_rgb(0x33, 0x33, 0x37);
-    w.active.weak_bg_fill = Color32::from_rgb(0x33, 0x33, 0x37);
+    w.active.bg_fill = Color32::from_rgb(0x26, 0x33, 0x40);
+    w.active.weak_bg_fill = Color32::from_rgb(0x26, 0x33, 0x40);
     w.active.bg_stroke = Stroke::NONE;
     w.active.fg_stroke = Stroke::new(1.0, Color32::WHITE);
     w.open.bg_fill = HOVER;
@@ -149,20 +149,20 @@ pub fn color(text: Option<&str>) -> Color32 {
             return Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8);
         }
     }
-    Color32::from_rgb(0x65, 0x65, 0x6b)
+    Color32::from_rgb(0x52, 0x88, 0xc1)
 }
 
 /// Читаемый цвет текста на фоне цвета аватарки.
 pub fn ink_on(bg: Color32) -> Color32 {
     let l = 0.299 * bg.r() as f32 + 0.587 * bg.g() as f32 + 0.114 * bg.b() as f32;
-    if l > 150.0 { ACCENT_INK } else { Color32::WHITE }
+    if l > 150.0 { Color32::from_rgb(0x0b, 0x0b, 0x0c) } else { Color32::WHITE }
 }
 
-/// Внутри своего облачка всё рисуется тёмным по светлому.
+/// Своё облачко синее: текст и кнопки внутри светлые.
 pub fn paper(ui: &mut egui::Ui) {
     let v = ui.visuals_mut();
     v.override_text_color = Some(ACCENT_INK);
-    v.hyperlink_color = Color32::from_rgb(0x1f, 0x4f, 0x9c);
+    v.hyperlink_color = Color32::from_rgb(0xa8, 0xd4, 0xff);
     for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active] {
         w.bg_fill = Color32::from_black_alpha(20);
         w.weak_bg_fill = Color32::from_black_alpha(20);

@@ -79,6 +79,7 @@ pub enum Pend {
     Bought,
     OrderUrl,
     Redeemed,
+    Media(i64),
     /// Ответ с ключом бота (юзернейм).
     BotKey(String),
     Scheduled,
@@ -147,6 +148,13 @@ pub struct App {
     pub saves: HashMap<u64, String>,
     /// Ролики, которые скачиваются для просмотра: тег → (id файла, расширение).
     pub plays: HashMap<u64, (String, &'static str)>,
+    /// Из них те, что открыть снаружи, а не в переписке.
+    pub outside: std::collections::HashSet<u64>,
+    /// Картинка из буфера обмена, ждущая подтверждения отправки (PNG).
+    pub pasted: Option<Vec<u8>>,
+    /// Ролики в переписке: по id файла.
+    #[cfg(windows)]
+    pub videos: HashMap<String, Video>,
     pub toasts: Vec<(String, Instant)>,
     pub dialogs: Dialogs,
     pub last_typing: Instant,
@@ -191,7 +199,7 @@ impl App {
             rt, sink, rx, cmd: None, screen: Screen::Login, step: Step::Email, forms: Forms::default(), session: None,
             data: Data::default(), conn: Conn::Connecting, ready: false, selected: None, folder: Folder::All, filter: String::new(), lookup: Default::default(),
             drafts: HashMap::new(), reply_to: None, editing: None, tag: 0, pend: HashMap::new(), images: HashMap::new(),
-            image_tags: HashMap::new(), saves: HashMap::new(), plays: HashMap::new(), toasts: vec![], dialogs: Dialogs::default(),
+            image_tags: HashMap::new(), saves: HashMap::new(), plays: HashMap::new(), outside: Default::default(), pasted: None, #[cfg(windows)] videos: HashMap::new(), toasts: vec![], dialogs: Dialogs::default(),
             last_typing: Instant::now().checked_sub(Duration::from_secs(10)).unwrap_or_else(Instant::now), stick: true, focused: true, ctx, build, call: None, callui: Default::default(), update: None, updating: false, staff: Default::default(), tray: crate::desktop::tray(cc), start_hidden: std::env::args().any(|a| a == "--hidden"), narrow: false, picking: None, drawer: false, ttl: HashMap::new(), send_at: None, voices: Default::default(), settings: crate::settings::load(),
         };
         app.watch_updates();
@@ -522,13 +530,35 @@ impl App {
         }
         #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
         if let Some((id, ext)) = self.plays.remove(&tag) {
-            match result {
-                Ok(bytes) => {
-                    if crate::video::open(&id, ext, &bytes).is_err() {
+            if self.outside.remove(&tag) {
+                match result.and_then(|bytes| crate::video::store(&id, ext, &bytes).map_err(|e| e.to_string())) {
+                    Ok(path) => {
+                        if crate::video::open_external(&path).is_err() {
+                            self.toast("Не удалось открыть видео: сохраните файл и откройте вручную");
+                        }
+                    }
+                    Err(error) => self.toast(error),
+                }
+                return;
+            }
+            let stored = result.and_then(|bytes| crate::video::store(&id, ext, &bytes).map_err(|e| format!("Не удалось записать видео: {e}")));
+            match stored {
+                #[cfg(windows)]
+                Ok(path) => {
+                    let player = crate::video_player::Player::open(path, self.ctx.clone());
+                    self.videos.insert(id, Video::Ready { player, texture: None, seen: 0 });
+                }
+                #[cfg(not(windows))]
+                Ok(path) => {
+                    if crate::video::open_external(&path).is_err() {
                         self.toast("Не удалось открыть видео: сохраните файл и откройте вручную");
                     }
                 }
-                Err(error) => self.toast(error),
+                Err(error) => {
+                    #[cfg(windows)]
+                    self.videos.insert(id, Video::Failed);
+                    self.toast(error);
+                }
             }
             return;
         }
@@ -645,6 +675,15 @@ impl App {
             Pend::Bought => {
                 if let Some(crate::ui_extra::Extra::Shop { order, .. }) = self.dialogs.extra.as_mut() {
                     *order = ok["orderId"].as_i64();
+                }
+            }
+            Pend::Media(wanted) => {
+                if let Some(crate::ui_extra::Extra::Media { channel, items, more, loaded }) = self.dialogs.extra.as_mut() {
+                    if *channel == wanted {
+                        items.extend(ok["messages"].as_array().cloned().unwrap_or_default());
+                        *more = ok["hasMore"].as_bool() == Some(true);
+                        *loaded = true;
+                    }
                 }
             }
             Pend::Redeemed => {
@@ -781,6 +820,13 @@ impl App {
             sink.emit(Event::Reply { tag, result });
         });
     }
+}
+
+#[cfg(windows)]
+pub enum Video {
+    Loading,
+    Ready { player: crate::video_player::Player, texture: Option<egui::TextureHandle>, seen: u64 },
+    Failed,
 }
 
 pub fn guess_mime(name: &str) -> String {

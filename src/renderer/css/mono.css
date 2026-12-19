@@ -1,25 +1,30 @@
-/* Чёрно-белая палитра Loomagram: спокойная, без ярких пятен. Подключается последней.
-   Цветными остаются только аватарки и цвета имён, которые выбрали сами люди, стикеры и красный для опасного. */
+/* Палитра Loomagram в духе ночной темы Telegram, та же, что в приложении (client-rs/src/theme.rs). Подключается последней. */
 :root {
-  --canvas: #0b0b0c; --deep: #111112; --side: #161617; --main: #131314;
-  --raised: #1f1f21; --hover: #28282b; --line: #2b2b2e;
-  --text: #f1f1f2; --soft: #c9c9cc; --muted: #8b8b91;
-  --amber: #ededee; --amber-ink: #0b0b0c;
-  --mint: #d4d4d7; --mint-ink: #0b0b0c;
+  --canvas: #0e1621; --deep: #0f1923; --side: #17212b; --main: #0e1621;
+  --raised: #182533; --hover: #202b36; --line: #101921;
+  --text: #f5f5f5; --soft: #c5ccd3; --muted: #708499;
+  --amber: #5288c1; --amber-ink: #ffffff;
+  --mint: #5288c1; --mint-ink: #ffffff;
   --danger: #e2706a; --danger-ink: #1c0807;
-  --own: #2d2d30; --own-meta: #a3a3a9;
+  --own: #2b5278; --own-meta: #7da8d3;
   --wall-ink: 255, 255, 255;
 }
 :root[data-theme="light"] {
-  --canvas: #e7e7e9; --deep: #f3f3f4; --side: #ffffff; --main: #f8f8f9;
-  --raised: #efeff1; --hover: #e4e4e7; --line: #dcdcdf;
-  --text: #121213; --soft: #3c3c40; --muted: #6c6c72;
-  --amber: #141415; --amber-ink: #ffffff;
-  --mint: #3a3a3d; --mint-ink: #ffffff;
-  --danger: #b5372e; --danger-ink: #ffffff;
-  --own: #e1e1e4; --own-meta: #6a6a70;
+  --canvas: #e6ebee; --deep: #f1f4f6; --side: #ffffff; --main: #f1f4f6;
+  --raised: #eef2f5; --hover: #f0f2f5; --line: #dfe5ec;
+  --text: #000000; --soft: #3c4a57; --muted: #707579;
+  --amber: #3390ec; --amber-ink: #ffffff;
+  --mint: #3390ec; --mint-ink: #ffffff;
+  --danger: #e53935; --danger-ink: #ffffff;
+  --own: #d9ebfc; --own-meta: #4f86b8;
   --wall-ink: 0, 0, 0;
 }
+/* выбранный чат — синей полосой, как в Telegram */
+.chat-row.current, :root[data-theme="light"] .chat-row.current { background: var(--own); }
+.chat-row.current .avatar .presence { border-color: var(--own); }
+.chat-row.current .chat-row-time, .chat-row.current .chat-row-sub { color: var(--own-meta); }
+/* то, чего нет в Telegram: личная переписка зашифрована всегда */
+.chat-sub .sealed { color: var(--amber); }
 
 /* то, что было вписано цветом прямо в правила */
 .msg.own .bubble, :root[data-theme="light"] .msg.own .bubble { background: var(--own); }
@@ -66,8 +71,8 @@
 /* мини-макет переписки в цветах темы — не зависит от выбранной сейчас */
 .look-shot { display: flex; height: 74px; border-radius: 10px; overflow: hidden; }
 .look-mini { flex: 1; display: flex; min-width: 0; background: var(--m-bg); }
-.look-mini[data-mode="dark"] { --m-bg: #111112; --m-side: #1b1b1d; --m-in: #2a2a2d; --m-out: #4a4a4e; --m-line: #2b2b2e; }
-.look-mini[data-mode="light"] { --m-bg: #f3f3f4; --m-side: #ffffff; --m-in: #e2e2e5; --m-out: #141415; --m-line: #dcdcdf; }
+.look-mini[data-mode="dark"] { --m-bg: #0e1621; --m-side: #17212b; --m-in: #182533; --m-out: #2b5278; --m-line: #101921; }
+.look-mini[data-mode="light"] { --m-bg: #f1f4f6; --m-side: #ffffff; --m-in: #ffffff; --m-out: #d9ebfc; --m-line: #dfe5ec; }
 .look-mini .s-side { width: 26%; background: var(--m-side); border-right: 1px solid var(--m-line); }
 .look-mini .s-feed { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; gap: 5px; padding: 8px; }
 .look-mini b { display: block; height: 9px; border-radius: 5px; background: var(--m-in); width: 62%; }
@@ -93,8 +98,8 @@
 .switch { background: var(--line); transition: background-color .22s var(--ease), box-shadow .22s var(--ease); }
 .switch::after { background: var(--muted); box-shadow: 0 1px 3px rgba(0, 0, 0, .35);
   transition: transform .34s var(--spring), width .16s var(--ease), background-color .22s var(--ease); }
-[aria-checked="true"] > .switch { background: var(--text); }
-[aria-checked="true"] > .switch::after { background: var(--canvas); }
+[aria-checked="true"] > .switch { background: var(--amber); }
+[aria-checked="true"] > .switch::after { background: #ffffff; }
 :root[data-theme="light"] [aria-checked="true"] > .switch::after { background: #ffffff; }
 /* при нажатии ручка вытягивается, как в системе */
 button:active > .switch::after { width: 22px; }

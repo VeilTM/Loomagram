@@ -251,7 +251,7 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, size: f32, look: Look) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(size, size), Sense::click());
     let hovered = response.hovered() && enabled;
     let (fill, ink) = match (look, enabled) {
-        (Look::Solid, true) => (if hovered { Color32::WHITE } else { theme::ACCENT }, theme::ACCENT_INK),
+        (Look::Solid, true) => (if hovered { Color32::from_rgb(0x64, 0x9a, 0xd3) } else { theme::ACCENT }, theme::ACCENT_INK),
         (Look::Solid, false) => (theme::LINE, theme::MUTED),
         (Look::Danger, _) => (if hovered { Color32::from_rgb(0xec, 0x86, 0x80) } else { theme::DANGER }, theme::ACCENT_INK),
         (Look::Ghost, _) => (if hovered { theme::HOVER } else { Color32::TRANSPARENT }, if hovered { theme::TEXT } else { theme::SOFT }),

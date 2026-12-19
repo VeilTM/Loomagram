@@ -1,6 +1,7 @@
 //! Меню настройки в терминале: `loomagram-server menu` (на Linux также просто `sudo loomagram-server`).
 //! Всё, что нужно владельцу сервера, выбирается цифрой: приглашение, почта, порт, копия данных, служба.
 use crate::db::Db;
+use crate::ui;
 use crate::p;
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
@@ -122,6 +123,7 @@ fn backup_command() -> PathBuf {
 }
 
 async fn setup_mail(data: &Path) {
+    ui::clear();
     println!("\nКак отправлять письма с кодом входа?");
     println!("  1. Через Gmail (нужен адрес Gmail и «пароль приложения»)");
     println!("  2. Через скрипт Google (адрес скрипта вида https://script.google.com/…/exec)");
@@ -168,6 +170,7 @@ async fn setup_mail(data: &Path) {
 }
 
 fn setup_port(data: &Path) {
+    ui::clear();
     let now = current_port(data).map(|p| p.to_string()).unwrap_or_else(|| "47600 (по умолчанию)".into());
     println!("\nСейчас порт: {now}");
     let answer = ask("Новый порт (число от 1024 до 65535, Enter — не менять): ");
@@ -342,6 +345,7 @@ fn subcommand(args: &[&str]) -> bool {
 }
 
 fn manage_delete() {
+    ui::clear();
     subcommand(&["users"]);
     let name = ask("\nКого удалить НАСОВСЕМ (юзернейм, Enter — назад): ");
     if name.is_empty() {
@@ -487,6 +491,7 @@ fn chrono_free_time(ms: i64) -> String {
 
 fn manage_promo() {
     loop {
+        ui::clear();
         println!("\nПромокоды для эфира");
         println!("  1. Создать код");
         println!("  2. Список кодов");
@@ -521,6 +526,7 @@ fn manage_promo() {
 
 fn manage_raffle() {
     loop {
+        ui::clear();
         subcommand(&["raffle"]);
         println!("\n  1. Включить   2. Выключить   3. Раз в сколько минут   4. Какой подарок   5. Разыграть сейчас   6. Отменить раунд   0. Назад");
         match ask("\nВыберите пункт: ").as_str() {
@@ -537,6 +543,7 @@ fn manage_raffle() {
 }
 
 fn manage_owner() {
+    ui::clear();
     subcommand(&["users"]);
     let name = ask("\nКому передать права владельца (юзернейм, Enter — назад): ");
     if name.is_empty() {
@@ -549,6 +556,7 @@ fn manage_owner() {
 }
 
 fn manage_admins() {
+    ui::clear();
     subcommand(&["users"]);
     let name = ask("\nЮзернейм, кому выдать или снять права (Enter — назад): ");
     if name.is_empty() {
@@ -564,53 +572,274 @@ fn manage_admins() {
     pause();
 }
 
-pub async fn run(data: &Path, invite: &str, version: &str) {
+/// `loomagram-server header` — состояние для шапки меню одной строкой JSON.
+/// Отдельной командой, чтобы базу открывал тот же пользователь, что и служба.
+pub fn print_header(db: &Db, db_dir: &Path) -> Result<(), String> {
+    let count = db.get("SELECT COUNT(*) AS n FROM users WHERE bot_owner IS NULL", p![]).map_err(|e| e.message)?.map_or(0, |r| r.int("n"));
+    let last = crate::notify::setting(db, "last_backup").and_then(|v| v.parse::<i64>().ok());
+    let disk = crate::notify::disk_free(db_dir);
+    let pay = ["da_token", "crm_key", "yk_secret", "pay_token", "card_number"].iter().any(|n| crate::notify::setting(db, n).map_or(false, |v| !v.is_empty()));
+    println!(
+        "{}",
+        json!({
+            "users": count,
+            "online": online_now(db),
+            "raffle": crate::raffle::config(db).on,
+            "ntfy": crate::notify::enabled(db),
+            "autobackup": crate::notify::setting(db, "auto_backup").as_deref() != Some("0"),
+            "backupHours": last.map(|t| (crate::util::now_ms() - t) / 3_600_000),
+            "diskGb": disk.map(|d| d.0), "diskPercent": disk.map(|d| d.1),
+            "pay": pay,
+        })
+    );
+    Ok(())
+}
+
+fn header_info() -> Value {
+    Command::new(backup_command())
+        .arg("header")
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8_lossy(&o.stdout).lines().rev().find_map(|l| serde_json::from_str::<Value>(l).ok()))
+        .unwrap_or(Value::Null)
+}
+
+fn age(hours: Option<i64>) -> String {
+    match hours {
+        None => "ещё не было".into(),
+        Some(0) => "меньше часа назад".into(),
+        Some(h) if h < 48 => format!("{h} ч назад"),
+        Some(h) => format!("{} дн назад", h / 24),
+    }
+}
+
+fn draw_header(version: &str, width: usize) {
+    let info = header_info();
+    ui::logo(width);
+    let running = service_state();
+    let (dot, state) = if running == "работает" { (ui::GREEN, "● работает".to_string()) } else { (ui::RED, format!("● {running}")) };
+    let number = |v: &Value| v.as_i64().map_or("—".to_string(), |n| n.to_string());
+    let backup_old = info["backupHours"].as_i64().map_or(true, |h| h > 48);
+    let disk_low = info["diskPercent"].as_i64().map_or(false, |p| p < 10);
+    let disk = match (info["diskGb"].as_f64(), info["diskPercent"].as_i64()) {
+        (Some(gb), Some(p)) => format!("{gb:.0} ГБ ({p}%)"),
+        _ => "—".into(),
+    };
+    let on = |v: &Value| if v.as_bool() == Some(true) { (ui::GREEN, "вкл".to_string()) } else { (ui::DIM, "выкл".to_string()) };
+    // пара «подпись — значение»; в узком окне каждая пара на своей строке
+    let pairs: Vec<Vec<ui::Part>> = vec![
+        vec![(dot, state)],
+        vec![(ui::DIM, "версия ".into()), (ui::BOLD, version.to_string())],
+        vec![(ui::DIM, "онлайн ".into()), (ui::BOLD, number(&info["online"]))],
+        vec![(ui::DIM, "людей ".into()), (ui::BOLD, number(&info["users"]))],
+        vec![(ui::DIM, "свободно ".into()), (if disk_low { ui::RED } else { ui::BOLD }, disk)],
+        vec![(ui::DIM, "копия ".into()), (if backup_old { ui::AMBER } else { ui::BOLD }, age(info["backupHours"].as_i64()))],
+        vec![(ui::DIM, "розыгрыш ".into()), on(&info["raffle"])],
+        vec![(ui::DIM, "уведомления ".into()), on(&info["ntfy"])],
+    ];
+    let lines: Vec<Vec<ui::Part>> = if width < 60 {
+        pairs
+    } else {
+        pairs
+            .chunks(2)
+            .map(|two| {
+                let mut line = two[0].clone();
+                if let Some(second) = two.get(1) {
+                    line.push((ui::DIM, "   ".into()));
+                    line.extend(second.clone());
+                }
+                line
+            })
+            .collect()
+    };
+    ui::panel(&lines, width);
+}
+
+const SECTIONS: [ui::Section; 3] = [
+    ui::Section { title: "ЛЮДИ", color: ui::BLUE, items: &[("1", "Статистика"), ("2", "Администраторы"), ("3", "Удалить аккаунт"), ("4", "Передать владельца")] },
+    ui::Section { title: "ЭФИР И ОПЛАТА", color: ui::VIOLET, items: &[("5", "Промокоды"), ("6", "Розыгрыш в чате"), ("7", "Настройка оплаты"), ("8", "Выдать вручную"), ("9", "Переводы")] },
+    ui::Section { title: "СЕРВЕР", color: ui::GREEN, items: &[("10", "Монитор (live)"), ("11", "Проверка здоровья"), ("12", "Уведомления"), ("13", "Приглашение"), ("14", "Почта для кодов"), ("15", "Порт"), ("16", "Копии данных"), ("17", "Перезапуск"), ("18", "Журнал"), ("19", "Запуск в окне"), ("20", "Откатить версию")] },
+];
+
+fn mark(ok: bool, name: &str, detail: &str) {
+    let (color, sign) = if ok { (ui::GREEN, "✔") } else { (ui::RED, "✖") };
+    println!("  {} {name}: {}", ui::paint(color, sign), ui::paint(if ok { ui::DIM } else { ui::AMBER }, detail));
+}
+
+async fn answers(url: &str) -> bool {
+    let client = crate::notify::client();
+    matches!(client.get(url).send().await, Ok(r) if r.status().is_success())
+}
+
+async fn health(data: &Path) {
+    println!("{}\n", ui::paint(ui::BOLD, "Проверка здоровья"));
+    let info = header_info();
+    let service = service_state();
+    mark(service == "работает", "Служба", if service == "работает" { "работает" } else { "не работает: пункт 17 или 18" });
+    let port = std::fs::read_to_string(data.join("server-address.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| v["port"].as_u64()).unwrap_or(47600);
+    let local = answers(&format!("http://127.0.0.1:{port}/health")).await;
+    mark(local, "Сервер отвечает", if local { "да" } else { "нет: посмотрите журнал, пункт 18" });
+    let public = std::env::var("LOOMAGRAM_PUBLIC_URL").unwrap_or_else(|_| "https://web.loomagram.site".into());
+    let outside = answers(&format!("{}/health", public.trim_end_matches('/'))).await;
+    mark(outside, "Сайт из интернета", if outside { &public } else { "не открывается: проверьте интернет и туннель" });
+    let mail = mail_summary(data);
+    mark(configured(data), "Почта для кодов входа", &mail);
+    let pay = info["pay"].as_bool() == Some(true);
+    mark(pay, "Оплата", if pay { "настроена" } else { "не настроена: пункт 7" });
+    let percent = info["diskPercent"].as_i64();
+    let room = percent.map_or(true, |p| p >= 10);
+    mark(room, "Место на диске", &percent.map_or("неизвестно".to_string(), |p| format!("свободно {p}%")));
+    let hours = info["backupHours"].as_i64();
+    let fresh = hours.map_or(false, |h| h <= 48);
+    mark(fresh, "Копия данных", &age(hours));
+    let ntfy = info["ntfy"].as_bool() == Some(true);
+    mark(ntfy, "Уведомления на телефон", if ntfy { "включены" } else { "выключены: пункт 12" });
+}
+
+fn manage_notify() {
     loop {
-        println!("\n=== Loomagram Server {version} ===");
-        println!("Служба:  {}", service_state());
-        println!("Порт:    {}", current_port(data).map(|p| p.to_string()).unwrap_or_else(|| "47600".into()));
-        println!("Почта:   {}", mail_summary(data));
-        println!("Интернет: через cloudflared, его запускают отдельно (адрес http://localhost:{})", current_port(data).unwrap_or(47600));
-        println!("Данные:  {}", data.display());
-        println!();
-        println!("  1. Показать приглашение (его вводят в приложении)");
-        println!("  2. Настроить почту для кодов входа");
-        println!("  3. Сменить порт");
-        println!("  4. Сделать копию данных");
-        println!("  5. Перезапустить сервер");
-        println!("  6. Показать журнал (последние строки)");
-        println!("  7. Запустить сервер в этом окне");
-        println!("  8. Статистика");
-        println!("  9. Администраторы (выдать или снять права)");
-        println!("  10. Удалить аккаунт насовсем");
-        println!("  11. Передать права владельца");
-        println!("  12. Оплата переводом на карту");
-        println!("  13. Выдать за перевод вручную");
-        println!("  14. Какие переводы приходили");
-        println!("  15. Промокоды для эфира");
-        println!("  16. Розыгрыш подарков в чате эфира");
-        println!("  0. Выйти");
+        ui::clear();
+        subcommand(&["notify"]);
+        println!("\n  1. Включить   2. Выключить   3. Отправить пробное   4. Отчёт за сутки вкл   5. Отчёт выкл   0. Назад");
         match ask("\nВыберите пункт: ").as_str() {
-            "1" => {
+            "1" => { subcommand(&["notify", "on"]); pause(); }
+            "2" => { subcommand(&["notify", "off"]); pause(); }
+            "3" => { subcommand(&["notify", "test"]); pause(); }
+            "4" => { subcommand(&["notify", "report", "on"]); pause(); }
+            "5" => { subcommand(&["notify", "report", "off"]); pause(); }
+            "0" | "q" | "" => return,
+            _ => {}
+        }
+    }
+}
+
+fn manage_backups(data: &Path) {
+    loop {
+        ui::clear();
+        let info = header_info();
+        let auto = info["autobackup"].as_bool() != Some(false);
+        println!("{}\n", ui::paint(ui::BOLD, "Копии данных"));
+        println!("Последняя: {}", age(info["backupHours"].as_i64()));
+        println!("Автокопия раз в сутки: {} (хранится 7 последних, папка loomagram-backups/auto)", if auto { "включена" } else { "выключена" });
+        println!("\n  1. Сделать копию сейчас   2. {} автокопию   0. Назад", if auto { "Выключить" } else { "Включить" });
+        match ask("\nВыберите пункт: ").as_str() {
+            "1" => { make_backup(data); pause(); }
+            "2" => { subcommand(&["autobackup", if auto { "off" } else { "on" }]); pause(); }
+            "0" | "q" | "" => return,
+            _ => {}
+        }
+    }
+}
+
+fn local_port(data: &Path) -> u64 {
+    std::env::var("LOOMAGRAM_PORT").ok().and_then(|v| v.parse().ok()).or_else(|| {
+        std::fs::read_to_string(data.join("server-address.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| v["port"].as_u64())
+    }).unwrap_or(47600)
+}
+
+/// Живая статистика: перерисовывается раз в секунду, выход по Enter.
+async fn monitor(data: &Path) {
+    let url = format!("http://127.0.0.1:{}/local/stats", local_port(data));
+    let client = crate::notify::client();
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = stop.clone();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        let _ = std::io::stdin().lock().read_line(&mut line);
+        flag.store(true, std::sync::atomic::Ordering::Relaxed);
+    });
+    let mut history = crate::monitor::History::default();
+    ui::clear();
+    while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+        let stats = match client.get(&url).send().await {
+            Ok(r) => r.json::<Value>().await.unwrap_or(Value::Null),
+            Err(_) => Value::Null,
+        };
+        history.push(&stats);
+        if ui::fancy() {
+            // курсор в начало и стереть хвост: экран не мигает
+            print!("\x1b[H\x1b[J");
+        }
+        print!("{}", crate::monitor::render(&stats, &history, ui::width()));
+        println!("\n  {}", ui::paint(ui::DIM, "обновляется раз в секунду · Enter — назад"));
+        let _ = std::io::stdout().flush();
+        for _ in 0..10 {
+            if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    }
+}
+
+/// Вернуть прошлую версию программы, если новая сломалась. Прошлая лежит рядом как `.prev`.
+fn rollback() {
+    println!("{}\n", ui::paint(ui::BOLD, "Откат версии"));
+    let Ok(current) = std::env::current_exe() else { println!("Не нашёл файл программы."); pause(); return };
+    let previous = PathBuf::from(format!("{}.prev", current.display()));
+    if !previous.is_file() {
+        println!("Прошлой версии рядом нет ({}).", previous.display());
+        pause();
+        return;
+    }
+    let version = |p: &Path| Command::new(p).arg("--version").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+    println!("Сейчас:  {}", version(&current));
+    println!("Вернуть: {}", version(&previous));
+    println!("\n{}", ui::paint(ui::AMBER, "Данные и переписка останутся. Функции новой версии пропадут, пока не обновите снова."));
+    if ask("\nОткатить? Напишите «да»: ").to_lowercase() != "да" {
+        return;
+    }
+    // меняем местами: тогда откат можно отменить тем же пунктом
+    let spare = PathBuf::from(format!("{}.swap", current.display()));
+    let done = std::fs::copy(&current, &spare)
+        .and_then(|_| std::fs::rename(&previous, &current))
+        .and_then(|_| std::fs::rename(&spare, &previous));
+    match done {
+        Ok(()) => {
+            println!("Версия заменена.");
+            restart_service();
+            println!("Меню откроется уже старое: выйдите и зайдите снова.");
+        }
+        Err(e) => println!("Не получилось: {e}. Если сервер ставился пакетом, обновляйте его пакетом."),
+    }
+    pause();
+}
+
+pub async fn run(data: &Path, invite: &str, version: &str) {
+    let mut note = String::new();
+    loop {
+        ui::clear();
+        let width = ui::width();
+        draw_header(version, width);
+        ui::menu(&SECTIONS, width);
+        println!("\n  {} Выйти", ui::paint(ui::DIM, "  0"));
+        if !note.is_empty() {
+            println!("\n  {}", ui::paint(ui::AMBER, &note));
+            note.clear();
+        }
+        let choice = ask(&format!("\n  {} ", ui::paint(ui::VIOLET, "Выберите пункт ›")));
+        ui::clear();
+        match choice.as_str() {
+            "13" => {
                 println!("\nПриглашение:\n\n{invite}\n\nОтправьте его людям: оно нужно для входа в приложении.");
                 pause();
             }
-            "2" => { setup_mail(data).await; pause(); }
-            "3" => { setup_port(data); pause(); }
-            "4" => { make_backup(data); pause(); }
-            "5" => { restart_service(); pause(); }
-            "6" => { show_logs(); pause(); }
-            "7" => {
+            "14" => { setup_mail(data).await; pause(); }
+            "15" => { setup_port(data); pause(); }
+            "16" => manage_backups(data),
+            "17" => { restart_service(); pause(); }
+            "18" => { show_logs(); pause(); }
+            "19" => {
                 println!("Запускаю. Остановить: Ctrl+C.");
                 let _ = Command::new(backup_command()).arg("serve").status();
                 return;
             }
-            "8" => { subcommand(&["stats"]); pause(); }
-            "9" => manage_admins(),
-            "10" => manage_delete(),
-            "11" => manage_owner(),
-            "12" => { subcommand(&["pay"]); pause(); }
-            "13" => {
+            "1" => { subcommand(&["stats"]); pause(); }
+            "2" => manage_admins(),
+            "3" => manage_delete(),
+            "4" => manage_owner(),
+            "7" => { subcommand(&["pay"]); pause(); }
+            "8" => {
                 let name = ask("Кому выдать (юзернейм): ");
                 let rub = ask("Сколько рублей пришло: ");
                 if !name.is_empty() && !rub.is_empty() && subcommand(&["paid", &name, &rub]) {
@@ -618,11 +847,16 @@ pub async fn run(data: &Path, invite: &str, version: &str) {
                 }
                 pause();
             }
-            "14" => { subcommand(&["transfers"]); pause(); }
-            "15" => manage_promo(),
-            "16" => manage_raffle(),
+            "9" => { subcommand(&["transfers"]); pause(); }
+            "5" => manage_promo(),
+            "6" => manage_raffle(),
+            "11" => { health(data).await; pause(); }
+            "12" => manage_notify(),
+            "10" => monitor(data).await,
+            "20" => rollback(),
             "0" | "q" => return,
-            _ => println!("Нет такого пункта."),
+            "" => {}
+            _ => note = format!("Нет такого пункта: {choice}"),
         }
     }
 }

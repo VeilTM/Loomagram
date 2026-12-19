@@ -80,6 +80,9 @@ fn finish(db: &Db, round: &crate::db::Row, now: i64) -> R<Option<i64>> {
     match crate::shop::grant_row(db, user, None, "gift", round.str("gift")) {
         Ok(()) => {
             db.run("UPDATE raffle_rounds SET status = 'drawn', winner_id = ?, drawn_at = ? WHERE id = ?", p![user, now, id])?;
+            if let Some(winner) = db.get("SELECT username FROM users WHERE id = ?", p![user])? {
+                crate::notify::push("🎁 Розыгрыш", format!("@{} получает: {}", winner.str("username"), crate::notify::what("gift", round.str("gift"))));
+            }
             Ok(Some(user))
         }
         // подарок закончился или сломался: раунд закрывается без победителя

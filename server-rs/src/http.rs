@@ -126,6 +126,12 @@ async fn route(ctx: &Arc<Ctx>, addr: SocketAddr, method: Method, uri: Uri, heade
         }
         return Ok(send_json(200, &ctx.login(request, ip, local).await?));
     }
+    // Монитор в меню сервера: только с самого компьютера (не через туннель) и только числа.
+    if method == Method::GET && pathname == "/local/stats" {
+        check_s(is_local(&addr, &headers), "Нет доступа", 403)?;
+        let _g = ctx.lock();
+        return Ok(send_json(200, &crate::monitor::snapshot(ctx)?));
+    }
     if method == Method::POST && pathname == "/api/logout" {
         check_s(ctx.hellos.hit(&ip), "Слишком много запросов", 429)?;
         let request = read_json(body).await?;

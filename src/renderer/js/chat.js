@@ -531,7 +531,8 @@
       face,
       el('span', { class: 'title-text' },
         el('h1', { text: store.title(channel) + (channel.kind === 'dm' && !saved && store.dmPeer(channel)?.badge ? ' ✔' : '') }),
-        el('span', { class: 'chat-sub', text: subtitle(channel) }))));
+        el('span', { class: 'chat-sub', text: subtitle(channel) },
+          channel.kind === 'dm' && !saved && !store.dmPeer(channel)?.isBot ? el('span', { class: 'sealed', text: ' · зашифровано', title: 'Сообщения в этом чате шифруются на устройствах. Сервер их прочитать не может.' }) : null))));
 
     const inThisCall = VG.voice.channelId === channel.id;
     const lock = VG.encryption.button(channel);

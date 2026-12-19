@@ -31,6 +31,8 @@ pub enum Extra {
     Schedule { channel: i64, when: String },
     Scheduled { channel: i64, items: Vec<Value> },
     Forward(i64, bool),
+    /// Вложения и ссылки чата, новые сверху.
+    Media { channel: i64, items: Vec<Value>, more: bool, loaded: bool },
     Switcher(String),
     ClearDm(i64),
     Block(i64),
@@ -118,6 +120,35 @@ impl App {
     pub fn open_profile(&mut self, user: i64) {
         self.dialogs.extra = Some(Extra::Profile { user, gifts: vec![] });
         self.request("user_gifts", json!({ "userId": user }), Pend::UserGifts);
+    }
+
+    pub fn open_media(&mut self, channel: i64) {
+        self.dialogs.extra = Some(Extra::Media { channel, items: vec![], more: false, loaded: false });
+        self.request("media", json!({ "channelId": channel }), Pend::Media(channel));
+    }
+
+    pub fn save_file_of(&mut self, file: Value) {
+        let tag = self.next_tag();
+        self.saves.insert(tag, text(&file, "name").to_string());
+        if let Some(cmd) = &self.cmd {
+            let _ = cmd.send(crate::net::Cmd::Download { tag, file });
+        }
+    }
+
+    /// Ролик из вкладки «Медиа» открывается в системном проигрывателе.
+    pub fn watch_outside(&mut self, file: Value) {
+        #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+        if let Some(ext) = crate::video::kind(text(&file, "name"), text(&file, "mime")) {
+            let tag = self.next_tag();
+            self.outside.insert(tag);
+            self.plays.insert(tag, (text(&file, "id").to_string(), ext));
+            self.toast("Загружаем видео…");
+            if let Some(cmd) = &self.cmd {
+                let _ = cmd.send(crate::net::Cmd::Download { tag, file });
+            }
+        }
+        #[cfg(any(target_os = "android", target_arch = "wasm32"))]
+        let _ = file;
     }
 
     pub fn open_shop(&mut self, to: Option<i64>) {
@@ -288,6 +319,9 @@ impl App {
                 let image = self.avatar_file(user);
                 let me = self.data.me_id();
                 let mut gift_to = false;
+                let mut write = false;
+                let mut media = false;
+                let dm = self.data.channels.iter().find(|c| text(c, "kind") == "dm" && self.data.peer(c) == user).map(|c| int(c, "id"));
                 modal(ctx, "Профиль", &mut open, |ui| {
                     ui.horizontal(|ui| {
                         avatar(ui, 64.0, &name, color, image, false);
@@ -303,6 +337,15 @@ impl App {
                                 ui.add(egui::Label::new(RichText::new(text(&info, "status")).color(theme::SOFT)).wrap());
                             }
                         });
+                    });
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        if user != me {
+                            write = ui.button("Написать").clicked();
+                        }
+                        if dm.is_some() {
+                            media = ui.button("Медиа и файлы").clicked();
+                        }
                     });
                     ui_kit::caption(ui, "Подарки");
                     if gifts.is_empty() {
@@ -323,6 +366,13 @@ impl App {
                 });
                 if gift_to {
                     then = Some(Box::new(move |app| app.open_shop(Some(user))));
+                }
+                if write {
+                    open = false;
+                    then = Some(Box::new(move |app| app.request("open_dm", json!({ "userId": user }), Pend::Open)));
+                }
+                if let (true, Some(channel)) = (media, dm) {
+                    then = Some(Box::new(move |app| app.open_media(channel)));
                 }
             }
             Extra::Shop { data, tab, to, order, asked, promo } => {
@@ -610,6 +660,76 @@ impl App {
                         }
                     });
                 });
+            }
+            Extra::Media { channel, items, more, loaded } => {
+                let (channel, more, loaded) = (*channel, *more, *loaded);
+                // картинки запрашиваем заранее: внутри окна приложение уже занято
+                let thumbs: Vec<Option<String>> = items
+                    .iter()
+                    .map(|m| if text(&m["file"], "mime").starts_with("image/") && int(&m["file"], "size") < 25 * 1024 * 1024 { self.image(&m["file"]) } else { None })
+                    .collect();
+                let mut save: Option<Value> = None;
+                let mut watch: Option<Value> = None;
+                let mut older: Option<i64> = None;
+                modal(ctx, "Медиа и файлы", &mut open, |ui| {
+                    if !loaded {
+                        ui.label(RichText::new("Загрузка…").color(theme::MUTED));
+                        return;
+                    }
+                    if items.is_empty() {
+                        ui.label(RichText::new("Здесь пока нет фото, файлов и ссылок").color(theme::MUTED));
+                    }
+                    ui.horizontal_wrapped(|ui| {
+                        for (m, uri) in items.iter().zip(&thumbs) {
+                            if let Some(uri) = uri {
+                                let picture = egui::Image::new(uri.clone()).fit_to_exact_size(egui::vec2(116.0, 116.0)).maintain_aspect_ratio(false).rounding(10.0).sense(egui::Sense::click());
+                                if ui.add(picture).on_hover_text("Нажмите, чтобы сохранить").clicked() {
+                                    save = Some(m["file"].clone());
+                                }
+                            }
+                        }
+                    });
+                    for (m, uri) in items.iter().zip(&thumbs) {
+                        let file = &m["file"];
+                        let date = chrono::DateTime::from_timestamp_millis(int(m, "createdAt")).map(|d| d.with_timezone(&chrono::Local).format("%d.%m.%Y %H:%M").to_string()).unwrap_or_default();
+                        if file.is_object() && uri.is_none() {
+                            let video = cfg!(not(any(target_os = "android", target_arch = "wasm32"))) && text(file, "mime").starts_with("video/");
+                            let title = match text(m, "media") {
+                                "voice" => "Голосовое сообщение".to_string(),
+                                "circle" => "Видеокружок".to_string(),
+                                _ => text(file, "name").to_string(),
+                            };
+                            ui.label(RichText::new(title).family(theme::bold()));
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(date.clone()).color(theme::MUTED).size(13.0));
+                                if video && ui.button("Смотреть").clicked() {
+                                    watch = Some(file.clone());
+                                }
+                                if ui.button("Сохранить").clicked() {
+                                    save = Some(file.clone());
+                                }
+                            });
+                            ui.separator();
+                        }
+                        for link in text(m, "text").split_whitespace().filter(|w| w.starts_with("https://") || w.starts_with("http://")) {
+                            ui.hyperlink_to(link, link);
+                            ui.label(RichText::new(date.clone()).color(theme::MUTED).size(13.0));
+                            ui.separator();
+                        }
+                    }
+                    if more && ui.button("Показать ещё").clicked() {
+                        older = items.last().map(|m| int(m, "id"));
+                    }
+                });
+                if let Some(file) = save {
+                    then = Some(Box::new(move |app| app.save_file_of(file)));
+                }
+                if let Some(file) = watch {
+                    then = Some(Box::new(move |app| app.watch_outside(file)));
+                }
+                if let Some(before) = older {
+                    then = Some(Box::new(move |app| app.request("media", json!({ "channelId": channel, "before": before }), Pend::Media(channel))));
+                }
             }
             Extra::Forward(message, sealed) => {
                 let (message, sealed) = (*message, *sealed);

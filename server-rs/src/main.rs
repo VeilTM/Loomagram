@@ -12,10 +12,13 @@ mod hub;
 mod identity;
 mod mail;
 mod menu;
+mod monitor;
 mod model;
+mod notify;
 mod promo;
 mod raffle;
 mod shop;
+mod ui;
 mod util;
 mod voice;
 mod web;
@@ -125,6 +128,14 @@ async fn run() -> Result<(), String> {
             let target = args.get(1).ok_or("Использование: loomagram-server backup <папка>")?;
             return backup(&database, &db_dir, std::path::Path::new(target));
         }
+        Some("header") => return menu::print_header(&database, &db_dir),
+        Some("notify") => return notify::command(&database, &args[1..]).await,
+        Some("autobackup") => {
+            let on = args.get(1).map(String::as_str) != Some("off");
+            notify::set_setting(&database, "auto_backup", if on { "1" } else { "0" });
+            println!("Автокопия {}.", if on { "включена" } else { "выключена" });
+            return Ok(());
+        }
         Some("pay") => return menu::pay_setup(&database),
         Some("paid") => {
             let rub = args.get(2).and_then(|v| v.parse().ok()).ok_or("Использование: loomagram-server paid <юзернейм> <рубли>")?;
@@ -159,7 +170,7 @@ async fn run() -> Result<(), String> {
         }
         _ => {}
     }
-    let ctx = Arc::new(app::Ctx::new(database, data.clone(), db_dir, assets_dir(), identity));
+    let ctx = Arc::new(app::Ctx::new(database, data.clone(), db_dir.clone(), assets_dir(), identity));
     ctx.files_init();
 
     let llm = std::env::var("LOOMAGRAM_LLM")
@@ -196,6 +207,9 @@ async fn run() -> Result<(), String> {
     };
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     println!("[loomagram] сервер запущен на порту {port}, данные: {}", data.display());
+    monitor::mark_started();
+    notify::start(ctx.clone(), db_dir.clone());
+    notify::push("🟢 Сервер запущен", format!("Loomagram {}", env!("CARGO_PKG_VERSION")));
     println!("[loomagram] приглашение: {}", ctx.identity.invite);
     if std::io::stdin().is_terminal() {
         println!("[loomagram] настройка (почта, порт): запустите эту программу с аргументом menu");
@@ -211,7 +225,7 @@ async fn run() -> Result<(), String> {
 }
 
 /// Копия: <папка>/vibegram-backup/<дата>/vibegram.db и общая для всех копий папка files; хранится 7 последних.
-fn backup(database: &db::Db, db_dir: &std::path::Path, target: &std::path::Path) -> Result<(), String> {
+pub(crate) fn backup(database: &db::Db, db_dir: &std::path::Path, target: &std::path::Path) -> Result<(), String> {
     use crate::p;
     let root = target.join("vibegram-backup");
     let files = root.join("files");
@@ -241,6 +255,7 @@ fn backup(database: &db::Db, db_dir: &std::path::Path, target: &std::path::Path)
     for old in copies.into_iter().take(extra) {
         let _ = std::fs::remove_dir_all(root.join(old));
     }
+    notify::set_setting(database, "last_backup", &stamp.to_string());
     println!("[loomagram] копия: {} (новых файлов: {copied})", dir.display());
     Ok(())
 }

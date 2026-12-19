@@ -24,18 +24,23 @@ pub fn clear() {
     let _ = std::fs::remove_dir_all(folder());
 }
 
-/// Записывает ролик и открывает его. Имя на диске своё: из id остаются только буквы и цифры.
-pub fn open(id: &str, ext: &str, bytes: &[u8]) -> std::io::Result<()> {
+/// Записывает ролик во временную папку. Имя на диске своё: из id остаются только буквы и цифры.
+pub fn store(id: &str, ext: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
     let id: String = id.chars().filter(char::is_ascii_alphanumeric).take(64).collect();
     let dir = folder();
     std::fs::create_dir_all(&dir)?;
     let path = dir.join(format!("{}.{ext}", if id.is_empty() { "video" } else { &id }));
     std::fs::write(&path, bytes)?;
+    Ok(path)
+}
+
+/// Открывает записанный ролик в системном проигрывателе.
+pub fn open_external(path: &std::path::Path) -> std::io::Result<()> {
     #[cfg(windows)]
     let mut command = std::process::Command::new("explorer");
     #[cfg(not(windows))]
     let mut command = std::process::Command::new("xdg-open");
-    command.arg(&path).spawn()?;
+    command.arg(path).spawn()?;
     Ok(())
 }
 

@@ -94,6 +94,7 @@ pub fn accept_transfer(db: &crate::db::Db, text: &str, rate: i64) -> R<(i64, Str
     for nick in &nicks {
         if let Some(user) = db.get("SELECT id FROM users WHERE username_lower = ? AND bot_owner IS NULL", p![nick])? {
             grant_row(db, user.int("id"), None, kind, item)?;
+            crate::notify::push("💰 Покупка", format!("@{nick}: {}", crate::notify::what(kind, item)));
             return Ok((user.int("id"), format!("выдано @{nick}: {kind} {item}")));
         }
     }
@@ -519,6 +520,12 @@ pub async fn run(ctx: Arc<Ctx>) {
                 // сначала помечаем, потом выдаём: повторная проверка не выдаст дважды
                 if ctx.db.run("UPDATE orders SET status = 'paid' WHERE id = ? AND status = 'pending'", p![id]).map_or(0, |r| r.0) == 1 {
                     let result = ctx.grant(order.int("to_user_id"), Some(order.int("user_id")), order.str("kind"), order.str("item"));
+                    if result.is_ok() {
+                        let name = ctx.user_row(order.int("to_user_id")).map(|r| r.str("username").to_string()).unwrap_or_default();
+                        crate::notify::push("💰 Покупка", format!("@{name}: {}", crate::notify::what(order.str("kind"), order.str("item"))));
+                    } else {
+                        crate::notify::push("⚠️ Оплата без выдачи", format!("Заказ {id} оплачен, но выдать не вышло. Загляните в журнал."));
+                    }
                     if let Err(e) = &result {
                         eprintln!("[loomagram] оплачен заказ {id}, но выдать не вышло: {} — верните деньги вручную", e.message);
                     }
