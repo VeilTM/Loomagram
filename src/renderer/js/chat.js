@@ -223,6 +223,37 @@
     });
   }
 
+  // «Медиа и файлы»: то же окно, что в приложении
+  function mediaList(channel) {
+    const list = el('div', { class: 'media-list' }, el('p', { text: 'Загрузка…' }));
+    const more = el('button', { type: 'button', class: 'btn-ghost', text: 'Показать ещё', hidden: true });
+    let before;
+    const load = async () => {
+      more.disabled = true;
+      try {
+        const reply = await net.request('media', { channelId: channel.id, before });
+        if (!before) list.textContent = '';
+        for (const message of reply.messages) {
+          before = message.id;
+          // у ссылки с точкой на конце linkify возвращает фрагмент: берём из него саму ссылку
+          const links = VG.linkify(message.text || '').map((node) => (node.nodeName === '#document-fragment' ? node.firstChild : node)).filter((node) => node.nodeName === 'A');
+          list.append(el('div', { class: 'media-item' },
+            message.file ? attachment(message.file) : null,
+            ...links,
+            el('small', { text: VG.when(message.createdAt) })));
+        }
+        if (!list.childElementCount) list.append(el('p', { text: 'Здесь пока нет фото, файлов и ссылок' }));
+        more.hidden = !reply.hasMore;
+      } catch (error) {
+        VG.toast(error.message, 'error');
+      }
+      more.disabled = false;
+    };
+    more.addEventListener('click', load);
+    VG.modal({ title: 'Медиа и файлы', wide: true, body: [list, more] });
+    load();
+  }
+
   function fileCard(file) {
     return fileLink(file, { class: 'file-card' },
       icon('file', 26),
@@ -543,6 +574,7 @@
     }
     actionsBox.append(iconButton('more', 'Ещё', (e) => VG.sidebar.menu(e.currentTarget, [
       ['users', 'Информация', () => VG.app.togglePanel('members')],
+      ['file', 'Медиа и файлы', () => mediaList(channel)],
       ...VG.sidebar.prefEntries(channel),
       channel.kind !== 'dm' && store.canManage(channel) && ['users', 'Пригласить', () => VG.extras.invite(channel)],
       channel.kind !== 'dm' && store.canManage(channel) && ['plus', 'Добавить бота', () => VG.dialogs.addBot(channel)],

@@ -88,6 +88,8 @@ impl eframe::App for App {
                 }
             }
         }
+        #[cfg(windows)]
+        self.show_theater(ctx);
         self.show_toasts(ctx);
         #[cfg(target_os = "android")]
         platform::android::sync_keyboard(ctx);

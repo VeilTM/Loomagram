@@ -111,6 +111,58 @@ fn file_row(ui: &mut egui::Ui, name: &str, size: &str) -> bool {
     .inner
 }
 
+/// Значок «на весь экран»: четыре уголка.
+#[cfg(windows)]
+fn expand_mark(p: &egui::Painter, rect: egui::Rect, hovered: bool) {
+    p.rect_filled(rect, 8.0, egui::Color32::from_black_alpha(if hovered { 210 } else { 140 }));
+    let stroke = egui::Stroke::new(2.0_f32, egui::Color32::WHITE);
+    let c = rect.center();
+    for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+        let tip = c + egui::vec2(7.0 * x, 7.0 * y);
+        p.line_segment([tip, tip - egui::vec2(5.0 * x, 0.0)], stroke);
+        p.line_segment([tip, tip - egui::vec2(0.0, 5.0 * y)], stroke);
+    }
+}
+
+/// Кадр, кнопка пуска, полоска и время — одинаково в облачке и на весь экран.
+/// `clicks` выключают, когда нажали на значок в углу.
+#[cfg(windows)]
+#[allow(clippy::too_many_arguments)]
+fn video_screen(ui: &mut egui::Ui, rect: egui::Rect, rounding: f32, player: &crate::video_player::Player, texture: Option<&egui::TextureHandle>, response: &egui::Response, clicks: bool) {
+    let painter = ui.painter_at(rect);
+    let state = player.state();
+    if let Some(t) = texture {
+        // вписываем кадр целиком, не растягивая
+        let size = t.size_vec2();
+        let scale = (rect.width() / size.x).min(rect.height() / size.y);
+        let image = egui::Rect::from_center_size(rect.center(), size * scale);
+        egui::Image::from_texture((t.id(), size)).rounding(Rounding::same(rounding)).paint_at(ui, image);
+    }
+    if state.error {
+        painter.text(rect.center(), egui::Align2::CENTER_CENTER, "Не получилось воспроизвести.\nСохраните файл.", egui::FontId::proportional(14.0), egui::Color32::WHITE);
+        return;
+    }
+    if !state.playing {
+        play_mark(&painter, rect.center(), response.hovered());
+    }
+    let bar = egui::Rect::from_min_max(egui::pos2(rect.left() + 10.0, rect.bottom() - 12.0), egui::pos2(rect.right() - 10.0, rect.bottom() - 8.0));
+    let part = if state.duration > 0.0 { (state.position / state.duration).clamp(0.0, 1.0) } else { 0.0 };
+    painter.rect_filled(bar, 2.0, egui::Color32::from_white_alpha(60));
+    painter.rect_filled(egui::Rect::from_min_size(bar.min, egui::vec2(bar.width() * part, bar.height())), 2.0, egui::Color32::WHITE);
+    let clock = |s: f32| format!("{}:{:02}", s as u32 / 60, s as u32 % 60);
+    let label = format!("{} / {}", clock(state.position), clock(state.duration));
+    let at = egui::pos2(rect.left() + 10.0, bar.top() - 6.0);
+    let back = painter.layout_no_wrap(label, egui::FontId::proportional(12.0), egui::Color32::WHITE);
+    painter.rect_filled(egui::Rect::from_min_size(at - egui::vec2(4.0, back.size().y + 2.0), back.size() + egui::vec2(8.0, 4.0)), 6.0, egui::Color32::from_black_alpha(150));
+    painter.galley(at - egui::vec2(0.0, back.size().y), back, egui::Color32::WHITE);
+    if clicks && response.clicked() {
+        match response.interact_pointer_pos() {
+            Some(p) if p.y > rect.bottom() - 26.0 => player.seek((p.x - bar.left()) / bar.width()),
+            _ => player.toggle(),
+        }
+    }
+}
+
 fn play_mark(painter: &egui::Painter, center: egui::Pos2, hovered: bool) {
     painter.circle_filled(center, 26.0, egui::Color32::from_black_alpha(if hovered { 190 } else { 140 }));
     painter.add(egui::Shape::convex_polygon(vec![center + egui::vec2(-7.0, -11.0), center + egui::vec2(13.0, 0.0), center + egui::vec2(-7.0, 11.0)], egui::Color32::WHITE, egui::Stroke::NONE));
@@ -635,61 +687,25 @@ impl App {
                 self.videos.insert(id.clone(), Video::Loading);
                 acts.push(Act::Play(file.clone()));
             }
-            let pass = ui.ctx().cumulative_pass_nr();
             let mut height = width * 0.56;
-            if let Some(Video::Ready { player, texture, seen }) = self.videos.get_mut(&id) {
-                *seen = pass;
-                if let Some(frame) = player.take_frame() {
-                    match texture {
-                        Some(t) => t.set(frame, egui::TextureOptions::LINEAR),
-                        None => *texture = Some(ui.ctx().load_texture(format!("video-{id}"), frame, egui::TextureOptions::LINEAR)),
-                    }
-                }
-                if let Some(t) = texture {
-                    let size = t.size_vec2();
-                    height = (width * size.y / size.x.max(1.0)).clamp(120.0, 380.0);
-                }
+            if let Some(size) = self.video_frame(ui.ctx(), &id) {
+                height = (width * size.y / size.x.max(1.0)).clamp(120.0, 380.0);
             }
             let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
-            let painter = ui.painter_at(rect);
-            painter.rect_filled(rect, Rounding::same(12.0), egui::Color32::from_rgb(0x12, 0x10, 0x18));
+            ui.painter_at(rect).rect_filled(rect, Rounding::same(12.0), egui::Color32::from_rgb(0x12, 0x10, 0x18));
             match self.videos.get(&id) {
                 Some(Video::Ready { player, texture, .. }) => {
-                    let state = player.state();
-                    if let Some(t) = texture {
-                        // вписываем кадр целиком, не растягивая
-                        let size = t.size_vec2();
-                        let scale = (rect.width() / size.x).min(rect.height() / size.y);
-                        let image = egui::Rect::from_center_size(rect.center(), size * scale);
-                        egui::Image::from_texture((t.id(), size)).rounding(Rounding::same(12.0)).paint_at(ui, image);
-                    }
-                    if state.error {
-                        painter.text(rect.center(), egui::Align2::CENTER_CENTER, "Не получилось воспроизвести.\nСохраните файл.", egui::FontId::proportional(14.0), egui::Color32::WHITE);
-                        return;
-                    }
-                    if !state.playing {
-                        play_mark(&painter, rect.center(), response.hovered());
-                    }
-                    // полоска и время
-                    let bar = egui::Rect::from_min_max(egui::pos2(rect.left() + 10.0, rect.bottom() - 12.0), egui::pos2(rect.right() - 10.0, rect.bottom() - 8.0));
-                    let part = if state.duration > 0.0 { (state.position / state.duration).clamp(0.0, 1.0) } else { 0.0 };
-                    painter.rect_filled(bar, 2.0, egui::Color32::from_white_alpha(60));
-                    painter.rect_filled(egui::Rect::from_min_size(bar.min, egui::vec2(bar.width() * part, bar.height())), 2.0, egui::Color32::WHITE);
-                    let clock = |s: f32| format!("{}:{:02}", s as u32 / 60, s as u32 % 60);
-                    let label = format!("{} / {}", clock(state.position), clock(state.duration));
-                    let at = egui::pos2(rect.left() + 10.0, bar.top() - 6.0);
-                    let back = painter.layout_no_wrap(label, egui::FontId::proportional(12.0), egui::Color32::WHITE);
-                    painter.rect_filled(egui::Rect::from_min_size(at - egui::vec2(4.0, back.size().y + 2.0), back.size() + egui::vec2(8.0, 4.0)), 6.0, egui::Color32::from_black_alpha(150));
-                    painter.galley(at - egui::vec2(0.0, back.size().y), back, egui::Color32::WHITE);
-                    if response.clicked() {
-                        match response.interact_pointer_pos() {
-                            Some(p) if p.y > rect.bottom() - 26.0 => player.seek((p.x - bar.left()) / bar.width()),
-                            _ => player.toggle(),
-                        }
+                    let corner = egui::Rect::from_min_size(egui::pos2(rect.right() - 38.0, rect.top() + 8.0), egui::vec2(30.0, 30.0));
+                    let expand = response.clicked() && response.interact_pointer_pos().map_or(false, |p| corner.contains(p));
+                    let open = expand || response.double_clicked();
+                    video_screen(ui, rect, 12.0, player, texture.as_ref(), &response, !expand);
+                    expand_mark(&ui.painter_at(rect), corner, response.hover_pos().map_or(false, |p| corner.contains(p)));
+                    if open {
+                        self.open_theater(ui.ctx(), id);
                     }
                 }
                 Some(Video::Failed) => {
-                    painter.text(rect.center(), egui::Align2::CENTER_CENTER, "Не удалось загрузить.\nНажмите, чтобы повторить", egui::FontId::proportional(14.0), egui::Color32::WHITE);
+                    ui.painter_at(rect).text(rect.center(), egui::Align2::CENTER_CENTER, "Не удалось загрузить.\nНажмите, чтобы повторить", egui::FontId::proportional(14.0), egui::Color32::WHITE);
                     if response.clicked() {
                         self.videos.remove(&id);
                     }
@@ -698,6 +714,68 @@ impl App {
                     ui.put(egui::Rect::from_center_size(rect.center(), egui::vec2(28.0, 28.0)), egui::Spinner::new());
                 }
             }
+        }
+    }
+
+    /// Забирает свежий кадр в текстуру и отмечает, что ролик на экране. Возвращает размер кадра.
+    #[cfg(windows)]
+    fn video_frame(&mut self, ctx: &egui::Context, id: &str) -> Option<egui::Vec2> {
+        let Some(crate::app::Video::Ready { player, texture, seen }) = self.videos.get_mut(id) else { return None };
+        *seen = ctx.cumulative_pass_nr();
+        if let Some(frame) = player.take_frame() {
+            match texture {
+                Some(t) => t.set(frame, egui::TextureOptions::LINEAR),
+                None => *texture = Some(ctx.load_texture(format!("video-{id}"), frame, egui::TextureOptions::LINEAR)),
+            }
+        }
+        texture.as_ref().map(|t| t.size_vec2())
+    }
+
+    #[cfg(windows)]
+    fn open_theater(&mut self, ctx: &egui::Context, id: String) {
+        self.theater = Some(id);
+        // пробел должен управлять роликом, а не печататься в поле сообщения
+        ctx.memory_mut(|m| {
+            if let Some(focused) = m.focused() {
+                m.surrender_focus(focused);
+            }
+        });
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+    }
+
+    /// Ролик на весь экран: Esc или крестик — назад, пробел — пауза.
+    #[cfg(windows)]
+    pub fn show_theater(&mut self, ctx: &egui::Context) {
+        let Some(id) = self.theater.clone() else { return };
+        self.video_frame(ctx, &id);
+        let (escape, space) = ctx.input_mut(|i| (i.consume_key(egui::Modifiers::NONE, egui::Key::Escape), i.consume_key(egui::Modifiers::NONE, egui::Key::Space)));
+        let mut close = escape;
+        match self.videos.get(&id) {
+            Some(crate::app::Video::Ready { player, texture, .. }) => {
+                if space {
+                    player.toggle();
+                }
+                egui::Area::new(egui::Id::new("theater")).fixed_pos(ctx.screen_rect().min).order(egui::Order::Foreground).show(ctx, |ui| {
+                    let screen = ctx.screen_rect();
+                    let response = ui.allocate_response(screen.size(), egui::Sense::click());
+                    ui.painter().rect_filled(screen, 0.0, egui::Color32::BLACK);
+                    let corner = egui::Rect::from_min_size(egui::pos2(screen.right() - 52.0, screen.top() + 12.0), egui::vec2(40.0, 40.0));
+                    let on_cross = |p: egui::Pos2| corner.contains(p);
+                    let cross = response.clicked() && response.interact_pointer_pos().map_or(false, on_cross);
+                    close |= cross || response.double_clicked();
+                    video_screen(ui, screen, 0.0, player, texture.as_ref(), &response, !cross);
+                    let p = ui.painter();
+                    p.circle_filled(corner.center(), 20.0, egui::Color32::from_black_alpha(if response.hover_pos().map_or(false, on_cross) { 220 } else { 150 }));
+                    let (c, stroke) = (corner.center(), egui::Stroke::new(2.0_f32, egui::Color32::WHITE));
+                    p.line_segment([c + egui::vec2(-7.0, -7.0), c + egui::vec2(7.0, 7.0)], stroke);
+                    p.line_segment([c + egui::vec2(-7.0, 7.0), c + egui::vec2(7.0, -7.0)], stroke);
+                });
+            }
+            _ => close = true,
+        }
+        if close {
+            self.theater = None;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
         }
     }
 

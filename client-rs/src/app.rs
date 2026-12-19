@@ -155,6 +155,9 @@ pub struct App {
     /// Ролики в переписке: по id файла.
     #[cfg(windows)]
     pub videos: HashMap<String, Video>,
+    /// Ролик, открытый на весь экран.
+    #[cfg(windows)]
+    pub theater: Option<String>,
     pub toasts: Vec<(String, Instant)>,
     pub dialogs: Dialogs,
     pub last_typing: Instant,
@@ -199,7 +202,7 @@ impl App {
             rt, sink, rx, cmd: None, screen: Screen::Login, step: Step::Email, forms: Forms::default(), session: None,
             data: Data::default(), conn: Conn::Connecting, ready: false, selected: None, folder: Folder::All, filter: String::new(), lookup: Default::default(),
             drafts: HashMap::new(), reply_to: None, editing: None, tag: 0, pend: HashMap::new(), images: HashMap::new(),
-            image_tags: HashMap::new(), saves: HashMap::new(), plays: HashMap::new(), outside: Default::default(), pasted: None, #[cfg(windows)] videos: HashMap::new(), toasts: vec![], dialogs: Dialogs::default(),
+            image_tags: HashMap::new(), saves: HashMap::new(), plays: HashMap::new(), outside: Default::default(), pasted: None, #[cfg(windows)] videos: HashMap::new(), #[cfg(windows)] theater: None, toasts: vec![], dialogs: Dialogs::default(),
             last_typing: Instant::now().checked_sub(Duration::from_secs(10)).unwrap_or_else(Instant::now), stick: true, focused: true, ctx, build, call: None, callui: Default::default(), update: None, updating: false, staff: Default::default(), tray: crate::desktop::tray(cc), start_hidden: std::env::args().any(|a| a == "--hidden"), narrow: false, picking: None, drawer: false, ttl: HashMap::new(), send_at: None, voices: Default::default(), settings: crate::settings::load(),
         };
         app.watch_updates();

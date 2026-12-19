@@ -14,8 +14,8 @@ use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 
 const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
 const AUDIO: u32 = MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32;
-/// Шире этого кадр уменьшаем: в облачке всё равно не видно, а рисовать вчетверо дешевле.
-const MAX_WIDTH: usize = 960;
+/// Шире этого кадр уменьшаем: больше экрана всё равно не показать.
+const MAX_WIDTH: usize = 1920;
 /// Звук длиннее двадцати минут не раскладываем в память.
 const MAX_SAMPLES: usize = 48_000 * 60 * 20;
 
