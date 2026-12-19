@@ -118,9 +118,15 @@ impl Ctx {
             let bytes = std::fs::read(&file).ok()?;
             return Some(send(method, StatusCode::OK, bytes, content_type(&file), "private, no-cache"));
         }
+        if pathname == "/overlay" || pathname == "/overlay/" {
+            let bytes = std::fs::read(web.join("overlay").join("index.html")).ok()?;
+            return Some(send(method, StatusCode::OK, bytes, "text/html; charset=utf-8", "no-store"));
+        }
         let pathname = if pathname == "/manifest.webmanifest" { "/phone/manifest.webmanifest" } else { pathname };
         let file = if let Some(rest) = pathname.strip_prefix("/site/") {
             inside(&site, rest)
+        } else if let Some(rest) = pathname.strip_prefix("/overlay/") {
+            inside(&web.join("overlay"), rest)
         } else if let Some(rest) = pathname.strip_prefix("/phone/") {
             inside(&web, rest)
         } else if ["/css/", "/js/", "/fonts/", "/img/"].iter().any(|p| pathname.starts_with(p)) {

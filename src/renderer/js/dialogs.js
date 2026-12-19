@@ -520,6 +520,7 @@
     let tab = 0;
     let data = null;
     let status = '';
+    let promoText = '';
     let payLink = null;
 
     async function pay(kind, item, method) {
@@ -563,11 +564,32 @@
       return row;
     }
 
+    // Промокод с эфира: открывается в назначенный момент, получают только самые быстрые.
+    function promoRow() {
+      const input = el('input', { type: 'text', placeholder: 'Промокод с эфира', maxlength: '24', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Промокод' });
+      input.value = promoText;
+      input.addEventListener('input', () => { promoText = input.value; });
+      const go = async () => {
+        if (!promoText.trim()) return;
+        try {
+          const got = await net.request('redeem', { code: promoText });
+          VG.toast(`Вы получили: ${got.name}`);
+          promoText = '';
+          data = await net.request('shop');
+          tab = got.kind === 'gift' ? 2 : 1;
+          paint();
+        } catch (e) { VG.toast(e.message, 'error'); }
+      };
+      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+      return el('div', { class: 'row' }, input, button('Получить', 'btn-primary', go));
+    }
+
     function paint() {
       body.textContent = '';
       if (!data) return;
       body.append(el('div', { class: 'row' },
         ...['Подарки', 'Галочка', 'Мои подарки'].map((label, i) => button(label, i === tab ? 'btn-primary' : '', () => { tab = i; paint(); }))));
+      if (!toUserId) body.append(promoRow());
       if (!data.card && !data.crypto && !data.transfer && tab < 2) body.append(el('p', { class: 'hint', text: 'На этом сервере оплата пока не подключена.' }));
       if (status) body.append(el('p', { class: 'hint', text: status }));
       if (payLink) body.append(el('a', { class: 'btn btn-primary', href: payLink, target: '_blank', rel: 'noopener', text: 'Перейти к оплате' }));

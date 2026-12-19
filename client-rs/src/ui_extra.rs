@@ -23,7 +23,7 @@ pub enum Extra {
     /// Профиль человека: кто, и его подарки.
     Profile { user: i64, gifts: Vec<Value> },
     /// Магазин: ответ сервера, вкладка, кому дарим, номер заказа в ожидании ссылки.
-    Shop { data: Value, tab: u8, to: Option<i64>, order: Option<i64>, asked: f64 },
+    Shop { data: Value, tab: u8, to: Option<i64>, order: Option<i64>, asked: f64, promo: String },
     /// Команды и описание бота: по строке «команда - описание».
     BotEdit { id: i64, handle: String, commands: String, about: String },
     AddBot(i64),
@@ -121,7 +121,7 @@ impl App {
     }
 
     pub fn open_shop(&mut self, to: Option<i64>) {
-        self.dialogs.extra = Some(Extra::Shop { data: Value::Null, tab: 0, to, order: None, asked: 0.0 });
+        self.dialogs.extra = Some(Extra::Shop { data: Value::Null, tab: 0, to, order: None, asked: 0.0, promo: String::new() });
         self.request("shop", json!({}), Pend::Shop);
     }
 
@@ -325,7 +325,7 @@ impl App {
                     then = Some(Box::new(move |app| app.open_shop(Some(user))));
                 }
             }
-            Extra::Shop { data, tab, to, order, asked } => {
+            Extra::Shop { data, tab, to, order, asked, promo } => {
                 let now = ctx.input(|i| i.time);
                 let waiting = *order;
                 if let Some(id) = waiting {
@@ -348,6 +348,7 @@ impl App {
                 let mut give: Option<i64> = None;
                 let mut open_page: Option<String> = None;
                 let mut buy: Option<(&'static str, String, &'static str)> = None;
+                let mut redeem: Option<String> = None;
                 modal(ctx, title, &mut open, |ui| {
                     if data.is_null() {
                         ui.label(RichText::new("Загрузка…").color(theme::MUTED));
@@ -363,6 +364,16 @@ impl App {
                             }
                         }
                     });
+                    if to.is_none() {
+                        // промокод с эфира: открывается в назначенный момент, получают самые быстрые
+                        ui.horizontal(|ui| {
+                            let field = ui.add(egui::TextEdit::singleline(promo).hint_text("Промокод с эфира").desired_width(240.0).char_limit(24));
+                            let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                            if (ui.button("Получить").clicked() || enter) && !promo.trim().is_empty() {
+                                redeem = Some(promo.clone());
+                            }
+                        });
+                    }
                     ui.add_space(6.0);
                     if waiting.is_some() {
                         ui.label(RichText::new("Готовим оплату…").color(theme::SOFT));
@@ -461,6 +472,9 @@ impl App {
                         crate::platform::copy(&value);
                         app.toast("Скопировано");
                     }));
+                }
+                if let Some(code) = redeem {
+                    then = Some(Box::new(move |app| app.request("redeem", json!({ "code": code }), Pend::Redeemed)));
                 }
                 if let Some((kind, item, method)) = buy {
                     let mut body = json!({ "kind": kind, "item": item, "method": method });

@@ -100,7 +100,7 @@ pub fn accept_transfer(db: &crate::db::Db, text: &str, rate: i64) -> R<(i64, Str
     Err(ApiError::new(404, "такого @ника нет на сервере"))
 }
 
-fn gift(id: &str) -> Option<&'static Gift> {
+pub(crate) fn gift(id: &str) -> Option<&'static Gift> {
     GIFTS.iter().find(|g| g.id == id)
 }
 

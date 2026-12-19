@@ -375,6 +375,19 @@ CREATE TABLE IF NOT EXISTS transfers (
   result TEXT NOT NULL, ok INTEGER NOT NULL, created_at INTEGER NOT NULL
 );
 "),
+    (17, "
+CREATE TABLE IF NOT EXISTS promo_codes (
+  code TEXT PRIMARY KEY, kind TEXT NOT NULL, item TEXT NOT NULL,
+  uses INTEGER NOT NULL, left INTEGER NOT NULL, created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS promo_used (
+  code TEXT NOT NULL, user_id INTEGER NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (code, user_id)
+);
+CREATE TABLE IF NOT EXISTS promo_drops (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL, starts_at INTEGER NOT NULL,
+  reveal_at INTEGER NOT NULL, ends_at INTEGER NOT NULL
+);
+"),
 ];
 
 /// Открывает базу в папке и доводит схему до последней версии.

@@ -405,6 +405,41 @@ pub fn paid(db: &Db, username: &str, rub: i64) -> Result<(), String> {
     Ok(())
 }
 
+/// Промокоды для эфира: `promo add <код|auto> <gift|badge> <подарок|-> <сколько человек>`, `promo list`, `promo del <код>`, `promo drop [код] [секунд]`.
+pub fn promo_command(db: &Db, args: &[String]) -> Result<(), String> {
+    match args.first().map(String::as_str) {
+        Some("add") => {
+            let usage = "Использование: promo add <код|auto> <gift|badge> <подарок или -> <сколько человек успеет>";
+            let code = args.get(1).map(String::as_str).filter(|c| *c != "auto");
+            let kind = args.get(2).ok_or(usage)?;
+            let item = args.get(3).map(String::as_str).unwrap_or("-");
+            let uses = args.get(4).and_then(|v| v.parse().ok()).ok_or(usage)?;
+            let made = crate::promo::add_code(db, code, kind, item, uses).map_err(|e| e.message)?;
+            println!("Код создан: {made}");
+            Ok(())
+        }
+        Some("del") => {
+            crate::promo::delete_code(db, args.get(1).ok_or("Использование: promo del <код>")?).map_err(|e| e.message)?;
+            println!("Код удалён.");
+            Ok(())
+        }
+        Some("drop") => {
+            let seconds = args.get(2).and_then(|v| v.parse().ok()).unwrap_or(30);
+            let d = crate::promo::launch_drop(db, args.get(1).map(String::as_str), seconds, crate::util::now_ms()).map_err(|e| e.message)?;
+            println!("Слив запущен: код {} откроется через {seconds} с.", d["code"].as_str().unwrap_or(""));
+            Ok(())
+        }
+        _ => crate::promo::print_list(db),
+    }
+}
+
+/// Адреса для эфира: оверлей в TikTok LIVE Studio и кнопка запуска слива.
+pub fn print_overlay(db: &Db) -> Result<(), String> {
+    let key = crate::promo::overlay_key(db).map_err(|e| e.message)?;
+    println!("Оверлей (добавьте в LIVE Studio как «Ссылка»):\n  /overlay?key={key}\nЗапуск слива (кнопка на эфире):\n  /overlay/drop?key={key}&seconds=30\nЭти адреса идут после адреса вашего сервера. Ключ никому не показывайте.");
+    Ok(())
+}
+
 /// Последние пересланные уведомления и что с ними сделано.
 pub fn print_transfers(db: &Db) -> Result<(), String> {
     let rows = db.all("SELECT text, result, ok, created_at FROM transfers ORDER BY id DESC LIMIT 15", p![]).map_err(|e| e.message)?;
@@ -421,6 +456,40 @@ pub fn print_transfers(db: &Db) -> Result<(), String> {
 fn chrono_free_time(ms: i64) -> String {
     let s = ms / 1000;
     format!("{:02}.{:02} {:02}:{:02}", 1 + (s / 86400) % 31, 1 + (s / 86400 / 31) % 12, (s / 3600) % 24, (s / 60) % 60)
+}
+
+fn manage_promo() {
+    loop {
+        println!("\nПромокоды для эфира");
+        println!("  1. Создать код");
+        println!("  2. Список кодов");
+        println!("  3. Удалить код");
+        println!("  4. Адреса для эфира (оверлей и кнопка)");
+        println!("  0. Назад");
+        match ask("\nВыберите пункт: ").as_str() {
+            "1" => {
+                let code = ask("Код (Enter — придумать самому): ");
+                let kind = ask("Что дарить: подарок (gift) или галочку (badge) [gift]: ");
+                let kind = if kind.is_empty() { "gift".to_string() } else { kind };
+                let item = if kind == "badge" { "-".to_string() } else { ask("Какой подарок (iskra, pulsar, prizma, kometa, avrora, singularnost): ") };
+                let uses = ask("Сколько человек успеет [1]: ");
+                let uses = if uses.is_empty() { "1".to_string() } else { uses };
+                let code = if code.is_empty() { "auto".to_string() } else { code };
+                subcommand(&["promo", "add", &code, &kind, &item, &uses]);
+                pause();
+            }
+            "2" => { subcommand(&["promo", "list"]); pause(); }
+            "3" => {
+                subcommand(&["promo", "list"]);
+                let code = ask("\nКакой код удалить (Enter — назад): ");
+                if !code.is_empty() { subcommand(&["promo", "del", &code]); }
+                pause();
+            }
+            "4" => { subcommand(&["overlay"]); pause(); }
+            "0" | "q" | "" => return,
+            _ => println!("Нет такого пункта."),
+        }
+    }
 }
 
 fn manage_owner() {
@@ -474,6 +543,7 @@ pub async fn run(data: &Path, invite: &str, version: &str) {
         println!("  12. Оплата переводом на карту");
         println!("  13. Выдать за перевод вручную");
         println!("  14. Какие переводы приходили");
+        println!("  15. Промокоды для эфира");
         println!("  0. Выйти");
         match ask("\nВыберите пункт: ").as_str() {
             "1" => {
@@ -504,6 +574,7 @@ pub async fn run(data: &Path, invite: &str, version: &str) {
                 pause();
             }
             "14" => { subcommand(&["transfers"]); pause(); }
+            "15" => manage_promo(),
             "0" | "q" => return,
             _ => println!("Нет такого пункта."),
         }

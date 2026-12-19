@@ -114,6 +114,22 @@ async fn route(ctx: &Arc<Ctx>, addr: SocketAddr, method: Method, uri: Uri, heade
         }
         return Ok(send_json(200, &ctx.login(request, ip, local).await?));
     }
+    // Оверлей для эфира: состояние слива промокода и кнопка запуска. Ключ в адресе знает только владелец.
+    if matches!(method, Method::GET | Method::POST) && matches!(pathname, "/overlay/state" | "/overlay/drop") {
+        check_s(ctx.hellos.hit(&ip), "Слишком много запросов", 429)?;
+        let param = |name: &str| url.1.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone());
+        let wanted = crate::promo::overlay_key(&ctx.db)?;
+        use subtle::ConstantTimeEq;
+        check_s(bool::from(param("key").unwrap_or_default().as_bytes().ct_eq(wanted.as_bytes())), "Нет доступа", 403)?;
+        let now = now_ms();
+        let _g = ctx.lock();
+        if pathname == "/overlay/state" {
+            return Ok(send_json(200, &crate::promo::state(&ctx.db, now)?));
+        }
+        let seconds = param("seconds").and_then(|v| v.parse().ok()).unwrap_or(30);
+        let started = crate::promo::launch_drop(&ctx.db, param("code").as_deref(), seconds, now)?;
+        return Ok(send_json(200, &json!({"ok": true, "drop": started})));
+    }
     // Телефон владельца пересылает сюда уведомление банка о переводе; ключ в адресе знает только владелец.
     if method == Method::POST && pathname == "/pay/hook" {
         check_s(ctx.hellos.hit(&ip), "Слишком много запросов", 429)?;

@@ -13,6 +13,7 @@ mod identity;
 mod mail;
 mod menu;
 mod model;
+mod promo;
 mod shop;
 mod util;
 mod voice;
@@ -129,6 +130,8 @@ async fn run() -> Result<(), String> {
             return menu::paid(&database, args.get(1).ok_or("Нужен юзернейм")?, rub);
         }
         Some("transfers") => return menu::print_transfers(&database),
+        Some("promo") => return menu::promo_command(&database, &args[1..]),
+        Some("overlay") => return menu::print_overlay(&database),
         Some("stats") => return menu::print_stats(&database),
         Some("users") => return menu::print_users(&database),
         Some("admin") => {

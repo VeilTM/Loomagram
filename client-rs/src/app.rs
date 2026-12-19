@@ -78,6 +78,7 @@ pub enum Pend {
     /// Заказ создан: ждём ссылку на оплату.
     Bought,
     OrderUrl,
+    Redeemed,
     /// Ответ с ключом бота (юзернейм).
     BotKey(String),
     Scheduled,
@@ -625,6 +626,16 @@ impl App {
                 if let Some(crate::ui_extra::Extra::Shop { order, .. }) = self.dialogs.extra.as_mut() {
                     *order = ok["orderId"].as_i64();
                 }
+            }
+            Pend::Redeemed => {
+                let name = text(&ok, "name").to_string();
+                let kind = text(&ok, "kind").to_string();
+                if let Some(crate::ui_extra::Extra::Shop { tab, promo, .. }) = self.dialogs.extra.as_mut() {
+                    *tab = if kind == "gift" { 2 } else { 1 };
+                    promo.clear();
+                }
+                self.toast(format!("Вы получили: {name}"));
+                self.request("shop", json!({}), Pend::Shop);
             }
             Pend::OrderUrl => {
                 let url = text(&ok, "url").to_string();
