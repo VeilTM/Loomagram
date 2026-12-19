@@ -111,7 +111,7 @@
       key: 'c' + channel.id,
       sig: JSON.stringify([title, sub, time, current, channel.unread, channel.muted, channel.pinned, channel.mentions,
         participants.length, VG.voice.channelId === channel.id,
-        peer && [peer.color, peer.avatarFileId, peer.online], net.endpoint?.url]),
+        peer && [peer.color, peer.avatarFileId, peer.online, peer.badge], net.endpoint?.url]),
       make: () => el('button', {
         type: 'button',
         class: 'chat-row' + (current ? ' current' : '') + (VG.voice.channelId === channel.id ? ' joined' : '') + (voiced ? ' has-voice' : ''),
@@ -123,6 +123,7 @@
       el('span', { class: 'chat-row-text' },
         el('span', { class: 'chat-row-line' },
           el('span', { class: 'chat-row-name' }, VG.kindIcon(channel.kind, 14), el('span', { text: title }),
+            peer?.badge ? el('span', { class: 'verified', text: '✔', title: 'Подтверждённый аккаунт' }) : null,
             el('span', { class: 'row-flags' }, channel.pinned ? icon('star', 12) : null, channel.muted ? icon('micOff', 12) : null)),
           el('span', { class: 'chat-row-time', text: time })),
         el('span', { class: 'chat-row-line' },

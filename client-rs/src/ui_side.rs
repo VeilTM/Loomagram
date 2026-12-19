@@ -476,7 +476,13 @@ impl App {
         if flag(channel, "pinned") {
             shown = format!("{shown}  ·  закреплён");
         }
-        painter.with_clip_rect(title_clip).text(egui::pos2(left, rect.min.y + 13.0), Align2::LEFT_TOP, shown, FontId::new(theme::BODY, theme::bold()), strong);
+        let verified = peer.map_or(false, |p| self.data.users.get(&p).map_or(false, |u| flag(u, "badge")));
+        // длинное имя обрезается раньше, чтобы галочка осталась видна
+        let title_clip = if verified { title_clip.with_max_x(title_clip.max.x - 20.0) } else { title_clip };
+        let drawn = painter.with_clip_rect(title_clip).text(egui::pos2(left, rect.min.y + 13.0), Align2::LEFT_TOP, shown, FontId::new(theme::BODY, theme::bold()), strong);
+        if verified {
+            crate::ui_extra::paint_badge(&painter, egui::pos2(drawn.max.x.min(title_clip.max.x) + 12.0, drawn.center().y), 16.0);
+        }
         let unread = int(channel, "unread");
         let badge_w = if unread > 0 { 26.0 } else { 0.0 };
         let line = self.line_for(channel);

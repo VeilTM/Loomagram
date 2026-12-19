@@ -25,6 +25,7 @@
 .chat-row.current .chat-row-time, .chat-row.current .chat-row-sub { color: var(--own-meta); }
 /* то, чего нет в Telegram: личная переписка зашифрована всегда */
 .chat-sub .sealed { color: var(--amber); }
+.chat-row-name .verified { flex: none; margin-left: 4px; width: 15px; height: 15px; border-radius: 50%; background: var(--amber); color: var(--amber-ink); font-size: 9px; line-height: 15px; text-align: center; }
 
 /* то, что было вписано цветом прямо в правила */
 .msg.own .bubble, :root[data-theme="light"] .msg.own .bubble { background: var(--own); }

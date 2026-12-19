@@ -44,10 +44,13 @@ pub enum Extra {
 /// Значок платной галочки: круг цвета бренда с белой отметкой.
 pub fn badge(ui: &mut egui::Ui, size: f32) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
-    let p = ui.painter();
-    p.circle_filled(rect.center(), size * 0.5, theme::ACCENT);
-    let (c, k) = (rect.center(), size);
-    let stroke = egui::Stroke::new((size * 0.11).max(1.5), theme::ACCENT_INK);
+    paint_badge(ui.painter(), rect.center(), size);
+}
+
+/// Та же галочка там, где строка рисуется вручную (список чатов).
+pub fn paint_badge(p: &egui::Painter, c: egui::Pos2, k: f32) {
+    p.circle_filled(c, k * 0.5, theme::ACCENT);
+    let stroke = egui::Stroke::new((k * 0.11).max(1.5), theme::ACCENT_INK);
     p.line_segment([c + egui::vec2(-0.2 * k, 0.02 * k), c + egui::vec2(-0.05 * k, 0.17 * k)], stroke);
     p.line_segment([c + egui::vec2(-0.05 * k, 0.17 * k), c + egui::vec2(0.22 * k, -0.15 * k)], stroke);
 }
