@@ -74,6 +74,7 @@ pub enum Pend {
     Invite(i64),
     Bots,
     Shop,
+    UserGifts,
     /// Заказ создан: ждём ссылку на оплату.
     Bought,
     OrderUrl,
@@ -613,6 +614,11 @@ impl App {
             Pend::Shop => {
                 if let Some(crate::ui_extra::Extra::Shop { data, .. }) = self.dialogs.extra.as_mut() {
                     *data = ok;
+                }
+            }
+            Pend::UserGifts => {
+                if let Some(crate::ui_extra::Extra::Profile { gifts, .. }) = self.dialogs.extra.as_mut() {
+                    *gifts = ok["gifts"].as_array().cloned().unwrap_or_default();
                 }
             }
             Pend::Bought => {

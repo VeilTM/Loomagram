@@ -114,6 +114,26 @@ async fn route(ctx: &Arc<Ctx>, addr: SocketAddr, method: Method, uri: Uri, heade
         }
         return Ok(send_json(200, &ctx.login(request, ip, local).await?));
     }
+    // Телефон владельца пересылает сюда уведомление банка о переводе; ключ в адресе знает только владелец.
+    if method == Method::POST && pathname == "/pay/hook" {
+        check_s(ctx.hellos.hit(&ip), "Слишком много запросов", 429)?;
+        let given = url.1.iter().find(|(k, _)| k == "key").map(|(_, v)| v.as_str()).unwrap_or("");
+        let wanted = ctx.setting("hook_key").unwrap_or_default();
+        use subtle::ConstantTimeEq;
+        check_s(!wanted.is_empty() && bool::from(given.as_bytes().ct_eq(wanted.as_bytes())), "Нет доступа", 403)?;
+        let bytes = tokio::time::timeout(JSON_TIMEOUT, axum::body::to_bytes(body, 8 * 1024))
+            .await
+            .map_err(|_| ApiError::new(400, "Запрос прерван"))?
+            .map_err(|_| ApiError::new(413, "Слишком большой запрос"))?;
+        let raw = String::from_utf8_lossy(&bytes).to_string();
+        // допускаем и просто текст, и JSON с полем text/message/body
+        let text = serde_json::from_str::<Value>(&raw)
+            .ok()
+            .and_then(|v| ["text", "message", "body", "content"].iter().find_map(|k| v[*k].as_str().map(String::from)))
+            .unwrap_or(raw);
+        let _g = ctx.lock();
+        return Ok(send_json(200, &json!({"ok": true, "result": ctx.take_transfer(&text)})));
+    }
     if method == Method::POST && pathname == "/api/upload" {
         let token = headers
             .get(header::AUTHORIZATION)

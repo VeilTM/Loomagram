@@ -22,6 +22,7 @@ mod ui_call;
 mod ui_chat;
 mod ui_kit;
 mod ui_dialogs;
+mod gift_art;
 mod ui_extra;
 mod ui_login;
 mod ui_side;

@@ -356,29 +356,71 @@ fn manage_delete() {
     pause();
 }
 
-/// Ключи платёжных сервисов. Пустой ввод оставляет прежнее значение, «-» стирает.
+/// Оплата: Cryptomus и DonationAlerts (без документов), перевод на карту с пересылкой уведомлений, курс.
 pub fn pay_setup(db: &Db) -> Result<(), String> {
     let get = |name: &str| db.get("SELECT value FROM settings WHERE name = ?", p![name]).ok().flatten().map(|r| r.str("value").to_string()).unwrap_or_default();
-    let put = |name: &str, label: &str, secret: bool| {
-        let now = get(name);
-        let shown = if now.is_empty() { "не задано".to_string() } else if secret { "задано".to_string() } else { now.clone() };
-        let value = ask(&format!("{label} [{shown}] (Enter — оставить, «-» — стереть): "));
+    let put = |name: &str, value: &str| {
         if value == "-" {
             let _ = db.run("DELETE FROM settings WHERE name = ?", p![name]);
         } else if !value.is_empty() {
             let _ = db.run("INSERT INTO settings (name, value) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value", p![name, value]);
         }
     };
-    println!("\nОплата картой (ЮKassa): магазин и секретный ключ из личного кабинета ЮKassa.");
-    put("yk_shop", "Номер магазина (shopId)", false);
-    put("yk_secret", "Секретный ключ", true);
-    println!("\nОплата криптой (Crypto Pay): ключ из @CryptoBot → Crypto Pay → Создать приложение.");
-    put("pay_token", "API-токен", true);
-    put("pay_testnet", "Тестовая сеть (1 — да, пусто — нет)", false);
-    println!("\nКурс для цен в рублях.");
-    put("rub_rate", "Сколько рублей за 1 доллар (по умолчанию 100)", false);
-    println!("Готово. Настройки подхватятся в течение нескольких секунд.");
+    let field = |name: &str, label: &str, secret: bool| {
+        let now = get(name);
+        let shown = if now.is_empty() { "не задано".to_string() } else if secret { "задано".to_string() } else { now };
+        put(name, &ask(&format!("{label} [{shown}] (Enter — оставить, «-» — стереть): ")));
+    };
+    println!("\nCryptomus (оплата криптой по ссылке, кнопка «Криптой»): ключи из личного кабинета Cryptomus, раздел «Мерчант».");
+    field("crm_merchant", "Merchant ID (UUID)", false);
+    field("crm_key", "Payment API key", true);
+    println!("\nDonationAlerts (донат на вашу страницу с @ником в сообщении): страница доната и токен доступа.");
+    field("da_page", "Адрес вашей страницы доната, например https://www.donationalerts.com/r/имя", false);
+    let before = get("da_token");
+    field("da_token", "Токен доступа (scope oauth-donation-index)", true);
+    if get("da_token") != before {
+        let _ = db.run("DELETE FROM settings WHERE name = 'da_primed'", p![]); // старые донаты не выдают задним числом
+    }
+    println!("\nПеревод на карту с пересылкой уведомлений банка (запасной способ, если донаты не подключены).");
+    field("card_number", "Номер карты для показа людям", false);
+    if get("hook_key").is_empty() {
+        put("hook_key", &hex::encode(rand::random::<[u8; 16]>()));
+    }
+    if ask("Выпустить новый секретный ключ пересылки? Старый перестанет работать. (д/н): ").to_lowercase() == "д" {
+        put("hook_key", &hex::encode(rand::random::<[u8; 16]>()));
+    }
+    println!("Адрес пересылки: https://web.loomagram.site/pay/hook?key={} (никому не показывайте)", get("hook_key"));
+    field("rub_rate", "Сколько рублей за 1 доллар (по умолчанию 100)", false);
+    println!("\nГотово. Настройки подхватятся в течение нескольких секунд.");
     Ok(())
+}
+
+/// Ручная выдача за перевод: `paid <юзернейм> <рубли>`.
+pub fn paid(db: &Db, username: &str, rub: i64) -> Result<(), String> {
+    let rate = db.get("SELECT value FROM settings WHERE name = 'rub_rate'", p![]).ok().flatten().and_then(|r| r.str("value").parse().ok()).filter(|v: &i64| *v > 0).unwrap_or(100);
+    let (kind, item) = crate::shop::item_for(rub, rate).ok_or_else(|| format!("сумма {rub} ₽ не совпадает ни с одной ценой"))?;
+    let user = db.get("SELECT id FROM users WHERE username_lower = ? AND bot_owner IS NULL", p![username.trim_start_matches('@').to_lowercase()]).map_err(|e| e.message)?.ok_or("Нет такого человека")?;
+    crate::shop::grant_row(db, user.int("id"), None, kind, item).map_err(|e| e.message)?;
+    println!("Выдано: {kind} {item} для @{}", username.trim_start_matches('@'));
+    Ok(())
+}
+
+/// Последние пересланные уведомления и что с ними сделано.
+pub fn print_transfers(db: &Db) -> Result<(), String> {
+    let rows = db.all("SELECT text, result, ok, created_at FROM transfers ORDER BY id DESC LIMIT 15", p![]).map_err(|e| e.message)?;
+    if rows.is_empty() {
+        println!("Уведомлений пока не было.");
+    }
+    for r in rows {
+        let when = chrono_free_time(r.int("created_at"));
+        println!("{} {} {}\n    {}", when, if r.int("ok") == 1 { "выдано " } else { "НЕ ВЫДАНО" }, r.str("result"), r.str("text").replace('\n', " "));
+    }
+    Ok(())
+}
+
+fn chrono_free_time(ms: i64) -> String {
+    let s = ms / 1000;
+    format!("{:02}.{:02} {:02}:{:02}", 1 + (s / 86400) % 31, 1 + (s / 86400 / 31) % 12, (s / 3600) % 24, (s / 60) % 60)
 }
 
 fn manage_owner() {
@@ -429,7 +471,9 @@ pub async fn run(data: &Path, invite: &str, version: &str) {
         println!("  9. Администраторы (выдать или снять права)");
         println!("  10. Удалить аккаунт насовсем");
         println!("  11. Передать права владельца");
-        println!("  12. Оплата (ЮKassa и Crypto Pay)");
+        println!("  12. Оплата переводом на карту");
+        println!("  13. Выдать за перевод вручную");
+        println!("  14. Какие переводы приходили");
         println!("  0. Выйти");
         match ask("\nВыберите пункт: ").as_str() {
             "1" => {
@@ -451,6 +495,15 @@ pub async fn run(data: &Path, invite: &str, version: &str) {
             "10" => manage_delete(),
             "11" => manage_owner(),
             "12" => { subcommand(&["pay"]); pause(); }
+            "13" => {
+                let name = ask("Кому выдать (юзернейм): ");
+                let rub = ask("Сколько рублей пришло: ");
+                if !name.is_empty() && !rub.is_empty() && subcommand(&["paid", &name, &rub]) {
+                    restart_service();
+                }
+                pause();
+            }
+            "14" => { subcommand(&["transfers"]); pause(); }
             "0" | "q" => return,
             _ => println!("Нет такого пункта."),
         }

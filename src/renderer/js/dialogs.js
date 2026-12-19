@@ -408,7 +408,112 @@
     load().catch(fail);
   }
 
+  /* Картинки подарков: узор зависит от номера экземпляра, как у генеративных NFT. Алгоритм тот же, что в приложении (gift_art.rs). */
+  function giftArt(id, color, size = 56, serial = 1, showNumber = false) {
+    const hex = (v) => [parseInt(v.slice(1, 3), 16), parseInt(v.slice(3, 5), 16), parseInt(v.slice(5, 7), 16)];
+    const mix = (a, b, t) => a.map((x, i) => Math.round(x + (b[i] - x) * t));
+    const css = (c, a = 1) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+    const white = [255, 255, 255];
+    let h = 2166136261;
+    for (const ch of id) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0;
+    let state = (h ^ Math.imul(serial, 2654435761)) >>> 0;
+    const rnd = () => {
+      state = (state + 0x6D2B79F5) >>> 0;
+      let t = state;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const S = 100; const C = 50; const TAU = Math.PI * 2;
+    const base = hex(color || '#888888');
+    const tint = mix(base, [base[1], base[2], base[0]], rnd() * 0.25);
+    const bright = mix(tint, white, 0.45);
+    let g = '';
+    const circle = (x, y, r, fill) => { g += `<circle cx="${x}" cy="${y}" r="${r}" fill="${fill}"/>`; };
+    const ring = (x, y, r, w, stroke) => { g += `<circle cx="${x}" cy="${y}" r="${r}" fill="none" stroke="${stroke}" stroke-width="${w}"/>`; };
+    const line = (x1, y1, x2, y2, w, stroke) => { g += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${stroke}" stroke-width="${w}"/>`; };
+    const poly = (pts, w, stroke) => { g += `<polyline fill="none" points="${pts.map((q) => q.join(',')).join(' ')}" stroke="${stroke}" stroke-width="${w}" stroke-linejoin="round"/>`; };
+    for (let k = 0; k < 9; k++) { const t = k / 9; circle(C, C, S * (0.52 - t * 0.42), css(tint, 0.07 + t * 0.08)); }
+    for (let k = 0; k < 10; k++) { const x = S * rnd(); const y = S * rnd(); const r = S * (0.005 + 0.01 * rnd()); circle(x, y, r, css(white, 0.25 + 0.4 * rnd())); }
+    if (id === 'iskra') {
+      const n = 8 + Math.floor(rnd() * 7);
+      for (let i = 0; i < n; i++) {
+        const a = i * TAU / n + (rnd() - 0.5) * 0.2; const dx = Math.cos(a); const dy = Math.sin(a);
+        const len = S * (0.2 + 0.22 * rnd());
+        line(C + dx * S * 0.08, C + dy * S * 0.08, C + dx * len, C + dy * len, S * 0.028, css(bright, 0.9));
+      }
+      circle(C, C, S * 0.12, css(tint, 0.55)); circle(C, C, S * 0.075, css(bright)); circle(C, C, S * 0.035, '#fff');
+    } else if (id === 'pulsar') {
+      const n = 3 + Math.floor(rnd() * 3);
+      for (let i = 0; i < n; i++) { const rad = S * (0.1 + i * (0.06 + 0.02 * rnd())); ring(C, C, rad, S * (0.018 + 0.02 * rnd()), css(bright, 0.95 - i * 0.14)); }
+      const tilt = (rnd() - 0.5) * 0.6;
+      for (const sign of [-1, 1]) line(C, C, C + Math.sin(tilt) * S * 0.5 * sign, C - Math.cos(tilt) * S * 0.5 * sign, S * 0.025, css(bright, 0.6));
+      circle(C, C, S * 0.055, '#fff');
+    } else if (id === 'prizma') {
+      g += `<polygon points="${C},${C - S * 0.22} ${C - S * 0.2},${C + S * 0.15} ${C + S * 0.2},${C + S * 0.15}" fill="rgba(255,255,255,0.14)" stroke="rgba(255,255,255,0.8)" stroke-width="${S * 0.016}"/>`;
+      line(0, C - S * 0.02, C - S * 0.06, C - S * 0.02, S * 0.022, '#fff');
+      const n = 5 + Math.floor(rnd() * 3);
+      for (let i = 0; i < n; i++) {
+        const t = i / (n - 1);
+        const hue = [Math.floor(255 * (1 - t)), Math.floor(180 * (1 - Math.abs(t - 0.5) * 2) + 60), Math.floor(255 * t)];
+        line(C + S * 0.08, C - S * 0.02, S, S * (0.22 + 0.56 * t), S * 0.022, css(mix(hue, tint, 0.25), 0.9));
+      }
+    } else if (id === 'kometa') {
+      const hx = C + S * 0.18; const hy = C - S * 0.18; const d = Math.SQRT1_2;
+      for (let i = 0; i < 34; i++) {
+        const t = i / 34;
+        const x = hx - d * S * (0.05 + 0.5 * t) + (rnd() - 0.5) * S * (0.03 + 0.1 * t);
+        const y = hy + d * S * (0.05 + 0.5 * t) + (rnd() - 0.5) * S * (0.03 + 0.1 * t);
+        circle(x, y, S * (0.032 * (1 - t) + 0.006), css(mix(white, tint, t), 0.85 - t * 0.7));
+      }
+      circle(hx, hy, S * 0.15, css(tint, 0.35)); circle(hx, hy, S * 0.095, css(bright)); circle(hx, hy, S * 0.05, '#fff');
+    } else if (id === 'avrora') {
+      for (let band = 0; band < 3; band++) {
+        const amp = S * (0.06 + 0.07 * rnd()); const phase = rnd() * TAU; const freq = 1.2 + rnd() * 1.5;
+        const y0 = C + S * (band - 1) * 0.17;
+        const col = band === 0 ? bright : band === 1 ? tint : mix(tint, [120, 255, 200], 0.5);
+        const pts = Array.from({ length: 29 }, (_, i) => { const t = i / 28; return [S * (0.06 + 0.88 * t), y0 + Math.sin(t * TAU * freq + phase) * amp]; });
+        poly(pts, S * 0.09, css(col, 0.22)); poly(pts, S * 0.035, css(col, 0.95));
+      }
+    } else {
+      const tilt = (rnd() - 0.5) * 0.7; const st = Math.sin(tilt); const ct = Math.cos(tilt);
+      for (let i = 0; i < 4; i++) {
+        const rx = S * (0.34 - i * 0.05); const ry = S * (0.1 - i * 0.012);
+        const pts = Array.from({ length: 41 }, (_, k) => { const a = k / 40 * TAU; const x = rx * Math.cos(a); const y = ry * Math.sin(a); return [C + x * ct - y * st, C + x * st + y * ct]; });
+        poly(pts, S * (0.028 - i * 0.004), css(mix(bright, tint, i / 4), 0.95));
+      }
+      circle(C, C, S * 0.13, '#000'); ring(C, C, S * 0.13, S * 0.014, css(white, 0.85));
+    }
+    const label = showNumber ? `<text x="93" y="95" text-anchor="end" font-size="14" font-weight="700" fill="#fff" font-family="sans-serif">№${serial}</text>` : '';
+    const wrap = el('span', { class: 'gift-art', style: `display:inline-flex;width:${size}px;height:${size}px;flex:none` });
+    wrap.innerHTML = `<svg viewBox="0 0 100 100" width="${size}" height="${size}"><defs><clipPath id="gc${id}${serial}${size}"><rect width="100" height="100" rx="16"/></clipPath></defs><rect width="100" height="100" rx="16" fill="${css(mix([12, 12, 18], tint, 0.16))}"/><g clip-path="url(#gc${id}${serial}${size})">${g}</g><rect x="0.75" y="0.75" width="98.5" height="98.5" rx="16" fill="none" stroke="${css(mix(tint, white, 0.4), 0.8)}" stroke-width="1.5"/>${label}</svg>`;
+    return wrap;
+  }
+
   /* Магазин: подарки с номерами и платная галочка. Оплата идёт на странице платёжного сервиса. */
+  const giftGrid = (list) => el('div', { class: 'row' }, ...list.map((g) => giftArt(g.gift, g.color, 76, g.serial, true)));
+
+  /* Профиль человека: имя, статус, подарки. */
+  async function userProfile(userId) {
+    const user = store.users.get(userId);
+    if (!user) return;
+    const grid = el('div', { class: 'row' });
+    const body = [
+      el('div', { class: 'row' }, avatar(user, { size: 64 }),
+        el('div', {}, el('strong', { text: user.displayName + (user.badge ? ' ✔' : '') }), el('div', { class: 'hint', text: `@${user.username}` }), user.status ? el('div', { text: user.status }) : null)),
+      el('p', { class: 'hint', text: 'Подарки' }),
+      grid,
+    ];
+    const actions = userId === store.me?.id ? [] : [button('Подарить', 'btn-primary', () => { dialog.close(); shop(userId); })];
+    const dialog = modal({ title: 'Профиль', body, actions });
+    try {
+      const { gifts } = await net.request('user_gifts', { userId });
+      grid.append(...(gifts.length ? gifts.map((g) => giftArt(g.gift, g.color, 76, g.serial, true)) : [el('p', { class: 'hint', text: 'Подарков пока нет' })]));
+    } catch (e) {
+      grid.append(el('p', { class: 'hint', text: e.message }));
+    }
+  }
+
   async function shop(toUserId) {
     const body = el('div', { class: 'shop' });
     const dialog = modal({ title: toUserId ? 'Подарок другу' : 'Подарки и галочка', body: [body] });
@@ -440,8 +545,19 @@
       paint();
     }
 
-    function buttons(kind, item) {
+    function buttons(kind, item, rub) {
       const row = el('div', { class: 'row' });
+      if (data.transfer) {
+        const nick = toUserId ? (store.users.get(toUserId)?.username || '') : data.nick;
+        if (data.transferKind === 'donation') {
+          const sep = data.transfer.includes('?') ? '&' : '?';
+          row.append(el('p', { class: 'hint', text: `Задонатьте ровно ${rub} ₽ и напишите в сообщении @${nick}. Кнопка открывает страницу с подставленными суммой и сообщением; если они не подставились, скопируйте сообщение и вставьте.` }),
+            el('a', { class: 'btn', href: `${data.transfer}${sep}amount=${rub}&currency=RUB&message=${encodeURIComponent('@' + nick)}`, target: '_blank', rel: 'noopener', text: 'Открыть страницу доната' }),
+            button(`Скопировать сообщение @${nick}`, '', () => { navigator.clipboard?.writeText('@' + nick); VG.toast('Скопировано'); }));
+        } else {
+          row.append(el('p', { class: 'hint', text: `Переведите ${rub} ₽ на карту ${data.transfer}. В сообщении к переводу напишите @${nick}: покупка придёт сама через минуту.` }));
+        }
+      }
       if (data.card) row.append(button('Картой', '', () => pay(kind, item, 'card')));
       if (data.crypto) row.append(button('Криптой', '', () => pay(kind, item, 'crypto')));
       return row;
@@ -452,23 +568,36 @@
       if (!data) return;
       body.append(el('div', { class: 'row' },
         ...['Подарки', 'Галочка', 'Мои подарки'].map((label, i) => button(label, i === tab ? 'btn-primary' : '', () => { tab = i; paint(); }))));
-      if (!data.card && !data.crypto && tab < 2) body.append(el('p', { class: 'hint', text: 'На этом сервере оплата пока не подключена.' }));
+      if (!data.card && !data.crypto && !data.transfer && tab < 2) body.append(el('p', { class: 'hint', text: 'На этом сервере оплата пока не подключена.' }));
       if (status) body.append(el('p', { class: 'hint', text: status }));
       if (payLink) body.append(el('a', { class: 'btn btn-primary', href: payLink, target: '_blank', rel: 'noopener', text: 'Перейти к оплате' }));
       if (tab === 0) {
         for (const g of data.gifts) {
           body.append(el('div', { class: 'shop-item' },
+            giftArt(g.id, g.color, 64),
             el('strong', { text: g.name }),
-            el('span', { class: 'hint', text: `${g.rub} ₽ · осталось ${g.left} из ${g.supply}` }),
-            g.left > 0 ? buttons('gift', g.id) : null));
+            el('span', { class: 'hint', text: `${g.rarity} · ${g.rub} ₽ · осталось ${g.left} из ${g.supply}` }),
+            g.left > 0 ? buttons('gift', g.id, g.rub) : null));
         }
       } else if (tab === 1) {
         body.append(el('p', { text: `Галочка рядом с именем, ${data.badge.rub} ₽ на ${data.badge.days} дней. Она отличается от официальной отметки сервера.` }));
         if (data.badge.until > Date.now()) body.append(el('p', { class: 'hint', text: `Действует до ${new Date(data.badge.until).toLocaleDateString('ru')}` }));
-        body.append(buttons('badge', ''));
+        body.append(buttons('badge', '', data.badge.rub));
       } else {
         if (!data.mine.length) body.append(el('p', { class: 'hint', text: 'Подарков пока нет' }));
-        for (const g of data.mine) body.append(el('p', { text: `${g.name} №${g.serial} из ${g.supply}` }));
+        for (const g of data.mine) {
+          body.append(el('div', { class: 'shop-item' }, giftArt(g.gift, g.color, 64, g.serial, true),
+            el('strong', { text: `${g.name} №${g.serial} из ${g.supply}` }),
+            toUserId ? button(`Подарить @${store.users.get(toUserId)?.username || ''}`, 'btn-primary', async () => {
+              try {
+                await net.request('transfer_gift', { giftId: g.id, toUserId });
+                VG.toast('Подарок отправлен');
+                data = await net.request('shop');
+                paint();
+              } catch (e) { VG.toast(e.message, 'error'); }
+            }) : null));
+        }
+        if (!toUserId && data.mine.length) body.append(el('p', { class: 'hint', text: 'Чтобы передарить, откройте чат с человеком и выберите «Подарить подарок».' }));
       }
     }
 
@@ -766,7 +895,7 @@
     });
   }
 
-  VG.dialogs = { shop, backup, forward, folder,
+  VG.dialogs = { shop, userProfile, giftArt, backup, forward, folder,
     bots, addBot, profile, mailSetup, serverPanel, onHostStatus, createChat, findChats, exits, setBlock, newDm, pickScreen,
   };
 })(window.VG);

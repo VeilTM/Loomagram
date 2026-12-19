@@ -179,7 +179,11 @@ impl App {
                 (theme::color(None), None)
             };
             let image = peer.and_then(|p| self.avatar_file(p));
-            avatar(ui, 42.0, &title, color, image, false);
+            if avatar(ui, 42.0, &title, color, image, false).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                if let Some(p) = peer {
+                    self.open_profile(p);
+                }
+            }
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 ui.horizontal(|ui| {

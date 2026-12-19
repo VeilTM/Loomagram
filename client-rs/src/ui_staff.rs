@@ -177,7 +177,7 @@ impl App {
                 }
             });
             ui.separator();
-            egui::ScrollArea::vertical().max_height((ctx.screen_rect().height() - 220.0).max(240.0)).auto_shrink([false, true]).show(ui, |ui| match self.staff.tab {
+            egui::ScrollArea::vertical().max_height((ctx.screen_rect().height() - 220.0).max(240.0)).auto_shrink([false, false]).show(ui, |ui| match self.staff.tab {
                 Tab::Reports => self.tab_reports(ui),
                 Tab::Support => self.tab_support(ui),
                 Tab::People => self.tab_people(ui),
@@ -240,7 +240,7 @@ impl App {
                     ui.label(RichText::new(format!("Решено: {action}")).size(12.0).color(theme::MUTED));
                     return;
                 }
-                ui.horizontal_wrapped(|ui| {
+                ui.horizontal(|ui| {
                     if ui.button("Отклонить").clicked() {
                         self.quiet("admin_report", json!({ "reportId": id, "action": "dismiss" }));
                     }
@@ -316,8 +316,8 @@ impl App {
             let name = self.data.user_name(id);
             // имя сверху, кнопки под ним и с переносом: на телефоне в одну строку они не помещаются
             ui.vertical(|ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(&name).family(theme::bold()));
+                ui.horizontal(|ui| {
+                    ui.add(egui::Label::new(RichText::new(&name).family(theme::bold())).truncate());
                     ui.label(RichText::new(format!("@{}", text(u, "username"))).color(theme::MUTED).size(12.5));
                     if flag(u, "isOwner") {
                         ui.label(RichText::new("владелец").color(theme::SOFT).size(12.0));
@@ -326,7 +326,7 @@ impl App {
                 if flag(u, "isOwner") {
                     return;
                 }
-                ui.horizontal_wrapped(|ui| {
+                ui.horizontal(|ui| {
                     let banned = flag(u, "banned");
                     // администратора может заблокировать только владелец, вечный бан снимает тоже только он
                     let may = (owner || !flag(u, "isAdmin")) && (owner || !flag(u, "bannedForever"));
@@ -340,14 +340,15 @@ impl App {
                         let ask = format!("Удалить {name} насовсем? Пропадут аккаунт, его боты, сообщения и личные чаты. Вернуть это нельзя.");
                         self.staff.confirm = Some((ask, "delete_user", json!({ "userId": id })));
                     }
-                    if owner {
-                        let admin = flag(u, "isAdmin");
-                        if ui.button(if admin { "Снять админа" } else { "Сделать админом" }).clicked() {
-                            let ask = if admin { format!("Снять права администратора у {name}?") } else { format!("Дать {name} права администратора?") };
-                            self.staff.confirm = Some((ask, "set_admin", json!({ "userId": id, "value": !admin })));
-                        }
-                    }
                 });
+                // права отдельной строкой: три кнопки в одну не помещаются на телефоне
+                if owner {
+                    let admin = flag(u, "isAdmin");
+                    if ui.button(if admin { "Снять админа" } else { "Сделать админом" }).clicked() {
+                        let ask = if admin { format!("Снять права администратора у {name}?") } else { format!("Дать {name} права администратора?") };
+                        self.staff.confirm = Some((ask, "set_admin", json!({ "userId": id, "value": !admin })));
+                    }
+                }
             });
             ui.separator();
         }
@@ -397,7 +398,7 @@ fn card(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
 
 /// Лента обращения и поле ответа. -> текст, который надо отправить.
 fn conversation(ui: &mut egui::Ui, thread: &mut Thread, as_staff: bool, empty: &str) -> Option<String> {
-    egui::ScrollArea::vertical().id_salt(("thread", thread.user, as_staff)).max_height(300.0).auto_shrink([false, true]).stick_to_bottom(true).show(ui, |ui| {
+    egui::ScrollArea::vertical().id_salt(("thread", thread.user, as_staff)).max_height(300.0).auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
         if thread.messages.is_empty() {
             ui.label(RichText::new(empty).color(theme::MUTED));
         }

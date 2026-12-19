@@ -20,6 +20,8 @@ pub enum Extra {
     Invite { channel: i64, code: String },
     Bots { list: Vec<Value>, name: String, handle: String },
     BotKey { handle: String, token: String },
+    /// Профиль человека: кто, и его подарки.
+    Profile { user: i64, gifts: Vec<Value> },
     /// Магазин: ответ сервера, вкладка, кому дарим, номер заказа в ожидании ссылки.
     Shop { data: Value, tab: u8, to: Option<i64>, order: Option<i64>, asked: f64 },
     /// Команды и описание бота: по строке «команда - описание».
@@ -48,14 +50,11 @@ pub fn badge(ui: &mut egui::Ui, size: f32) {
     p.line_segment([c + egui::vec2(-0.05 * k, 0.17 * k), c + egui::vec2(0.22 * k, -0.15 * k)], stroke);
 }
 
-/// Карточка подарка: цветной круг с первой буквой, название и пояснение.
+/// Карточка подарка: рисунок, название и пояснение.
 fn gift_card(ui: &mut egui::Ui, gift: &Value, note: Option<String>) {
     ui.horizontal(|ui| {
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(44.0, 44.0), egui::Sense::hover());
-        let color = theme::color(gift.get("color").and_then(Value::as_str));
-        ui.painter().circle_filled(rect.center(), 22.0, color);
-        let letter: String = text(gift, "name").chars().take(1).collect();
-        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, letter, egui::FontId::proportional(20.0), theme::ACCENT_INK);
+        let serial = gift.get("serial").and_then(Value::as_i64);
+        crate::gift_art::tile(ui, 64.0, gift.get("gift").and_then(Value::as_str).or_else(|| gift.get("id").and_then(Value::as_str)).unwrap_or(""), theme::color(gift.get("color").and_then(Value::as_str)), serial.unwrap_or(1), serial.is_some());
         ui.vertical(|ui| {
             ui.label(RichText::new(text(gift, "name")).size(16.0).family(theme::bold()));
             if let Some(note) = note {
@@ -114,6 +113,11 @@ impl App {
     pub fn open_bots(&mut self) {
         self.dialogs.extra = Some(Extra::Bots { list: vec![], name: String::new(), handle: String::new() });
         self.request("my_bots", json!({}), Pend::Bots);
+    }
+
+    pub fn open_profile(&mut self, user: i64) {
+        self.dialogs.extra = Some(Extra::Profile { user, gifts: vec![] });
+        self.request("user_gifts", json!({ "userId": user }), Pend::UserGifts);
     }
 
     pub fn open_shop(&mut self, to: Option<i64>) {
@@ -196,7 +200,7 @@ impl App {
                 let creator = int(&channel, "createdBy");
                 let can_assign = creator == me || flag(&self.data.me, "isOwner");
                 modal(ctx, "Участники", &mut open, |ui| {
-                    egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
+                    egui::ScrollArea::vertical().max_height(380.0).auto_shrink([false, false]).show(ui, |ui| {
                         for user in channel["members"].as_array().into_iter().flatten().filter_map(Value::as_i64) {
                             let admin = channel["admins"].as_array().map_or(false, |a| a.iter().any(|x| x.as_i64() == Some(user)));
                             let role = if user == creator { "создатель" } else if admin { "администратор" } else { "" };
@@ -239,7 +243,7 @@ impl App {
             Extra::Bots { list, name, handle } => {
                 modal(ctx, "Мои боты", &mut open, |ui| {
                     ui.label(RichText::new("Бот отвечает в чатах. Напишите ему лично или добавьте в группу через меню чата.").color(theme::SOFT));
-                    egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+                    egui::ScrollArea::vertical().max_height(220.0).auto_shrink([false, false]).show(ui, |ui| {
                         for bot in list.iter() {
                             let (id, username) = (int(bot, "id"), text(bot, "username").to_string());
                             ui.horizontal(|ui| {
@@ -276,6 +280,51 @@ impl App {
                     }
                 });
             }
+            Extra::Profile { user, gifts } => {
+                let user = *user;
+                let info = self.data.users.get(&user).cloned().unwrap_or(Value::Null);
+                let name = self.data.user_name(user);
+                let color = theme::color(info.get("color").and_then(Value::as_str));
+                let image = self.avatar_file(user);
+                let me = self.data.me_id();
+                let mut gift_to = false;
+                modal(ctx, "Профиль", &mut open, |ui| {
+                    ui.horizontal(|ui| {
+                        avatar(ui, 64.0, &name, color, image, false);
+                        ui.vertical(|ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(&name).size(19.0).family(theme::bold()));
+                                if flag(&info, "badge") {
+                                    badge(ui, 18.0);
+                                }
+                            });
+                            ui.label(RichText::new(format!("@{}", text(&info, "username"))).color(theme::MUTED));
+                            if !text(&info, "status").is_empty() {
+                                ui.add(egui::Label::new(RichText::new(text(&info, "status")).color(theme::SOFT)).wrap());
+                            }
+                        });
+                    });
+                    ui_kit::caption(ui, "Подарки");
+                    if gifts.is_empty() {
+                        ui.label(RichText::new("Подарков пока нет").color(theme::MUTED));
+                    }
+                    egui::ScrollArea::vertical().max_height(260.0).auto_shrink([false, false]).show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            for g in gifts.iter() {
+                                let id = g.get("gift").and_then(Value::as_str).unwrap_or("");
+                                let tip = format!("{} №{} из {}", text(g, "name"), int(g, "serial"), int(g, "supply"));
+                                crate::gift_art::tile(ui, 76.0, id, theme::color(g.get("color").and_then(Value::as_str)), int(g, "serial"), true).on_hover_text(tip);
+                            }
+                        });
+                    });
+                    if user != me && ui_kit::primary(ui, "Подарить", true) {
+                        gift_to = true;
+                    }
+                });
+                if gift_to {
+                    then = Some(Box::new(move |app| app.open_shop(Some(user))));
+                }
+            }
             Extra::Shop { data, tab, to, order, asked } => {
                 let now = ctx.input(|i| i.time);
                 let waiting = *order;
@@ -291,6 +340,13 @@ impl App {
                 let who = to.map(|u| self.data.user_name(u));
                 let title = if who.is_some() { "Подарок другу" } else { "Подарки и галочка" };
                 let (card, crypto) = (flag(data, "card"), flag(data, "crypto"));
+                let transfer = text(data, "transfer").to_string();
+                let donation = text(data, "transferKind") == "donation";
+                // в сообщении к переводу пишут ник того, кто получит покупку
+                let nick = to.and_then(|u| self.data.users.get(&u)).map_or_else(|| text(data, "nick").to_string(), |u| text(u, "username").to_string());
+                let mut copy_text: Option<String> = None;
+                let mut give: Option<i64> = None;
+                let mut open_page: Option<String> = None;
                 let mut buy: Option<(&'static str, String, &'static str)> = None;
                 modal(ctx, title, &mut open, |ui| {
                     if data.is_null() {
@@ -311,14 +367,34 @@ impl App {
                     if waiting.is_some() {
                         ui.label(RichText::new("Готовим оплату…").color(theme::SOFT));
                     }
-                    if !card && !crypto && *tab < 2 {
+                    if !card && !crypto && transfer.is_empty() && *tab < 2 {
                         ui.label(RichText::new("На этом сервере оплата пока не подключена.").color(theme::MUTED));
                     }
-                    let mut pay = |ui: &mut egui::Ui, kind: &'static str, item: &str| {
+                    let mut pay = |ui: &mut egui::Ui, kind: &'static str, item: &str, rub: i64| {
+                        if !transfer.is_empty() {
+                            let line = if donation {
+                                format!("Задонатьте ровно {rub} ₽ и напишите в сообщении @{nick}. Кнопка ниже открывает страницу с уже подставленными суммой и сообщением; если они не подставились, нажмите «Скопировать сообщение» и вставьте.")
+                            } else {
+                                format!("Переведите {rub} ₽ на карту {transfer}. В сообщении к переводу напишите @{nick}: покупка придёт сама через минуту.")
+                            };
+                            ui.add(egui::Label::new(RichText::new(line).color(theme::SOFT).size(13.5)).wrap());
+                            if donation {
+                                // сумма и сообщение подставляются в ссылку; если страница их не понимает, сообщение можно скопировать
+                                let sep = if transfer.contains('?') { '&' } else { '?' };
+                                if ui.button("Открыть страницу доната").clicked() {
+                                    open_page = Some(format!("{transfer}{sep}amount={rub}&currency=RUB&message=%40{nick}"));
+                                }
+                                if ui.button(format!("Скопировать сообщение @{nick}")).clicked() {
+                                    copy_text = Some(format!("@{nick}"));
+                                }
+                            } else if ui.button("Скопировать номер карты").clicked() {
+                                copy_text = Some(transfer.clone());
+                            }
+                        }
                         if waiting.is_some() {
                             return;
                         }
-                        ui.horizontal_wrapped(|ui| {
+                        ui.horizontal(|ui| {
                             if card && ui.button("Картой").clicked() {
                                 buy = Some((kind, item.to_string(), "card"));
                             }
@@ -327,12 +403,12 @@ impl App {
                             }
                         });
                     };
-                    egui::ScrollArea::vertical().max_height((ctx.screen_rect().height() - 260.0).max(200.0)).show(ui, |ui| match *tab {
+                    egui::ScrollArea::vertical().max_height((ctx.screen_rect().height() - 260.0).max(200.0)).auto_shrink([false, false]).show(ui, |ui| match *tab {
                         0 => {
                             for g in data["gifts"].as_array().into_iter().flatten() {
-                                gift_card(ui, g, Some(format!("{} ₽  ·  осталось {} из {}", int(g, "rub"), int(g, "left"), int(g, "supply"))));
+                                gift_card(ui, g, Some(format!("{}  ·  {} ₽  ·  осталось {} из {}", text(g, "rarity"), int(g, "rub"), int(g, "left"), int(g, "supply"))));
                                 if int(g, "left") > 0 {
-                                    pay(ui, "gift", text(g, "id"));
+                                    pay(ui, "gift", text(g, "id"), int(g, "rub"));
                                 }
                                 ui.separator();
                             }
@@ -348,7 +424,7 @@ impl App {
                             if until > chrono::Utc::now().timestamp_millis() {
                                 ui.label(RichText::new(format!("Уже действует до {}", fmt_full(until))).color(theme::MUTED));
                             }
-                            pay(ui, "badge", "");
+                            pay(ui, "badge", "", int(b, "rub"));
                         }
                         _ => {
                             let mine = data["mine"].as_array().cloned().unwrap_or_default();
@@ -356,11 +432,36 @@ impl App {
                                 ui.label(RichText::new("Подарков пока нет").color(theme::MUTED));
                             }
                             for g in &mine {
-                                gift_card(ui, g, Some(format!("№{} из {}", int(g, "serial"), int(g, "supply"))));
+                                gift_card(ui, g, Some(format!("{} · №{} из {}", text(g, "rarity"), int(g, "serial"), int(g, "supply"))));
+                                if to.is_some() {
+                                    if ui.button(format!("Подарить {}", who.as_deref().unwrap_or(""))).clicked() {
+                                        give = Some(int(g, "id"));
+                                    }
+                                }
+                                ui.separator();
+                            }
+                            if to.is_none() && !mine.is_empty() {
+                                ui.label(RichText::new("Чтобы передарить, откройте чат с человеком и выберите «Подарить подарок».").color(theme::MUTED).size(12.5));
                             }
                         }
                     });
                 });
+                if let (Some(row), Some(friend)) = (give, to) {
+                    then = Some(Box::new(move |app| {
+                        app.request("transfer_gift", json!({ "giftId": row, "toUserId": friend }), Pend::Quiet);
+                        app.request("shop", json!({}), Pend::Shop);
+                        app.toast("Подарок отправлен");
+                    }));
+                }
+                if let Some(url) = open_page {
+                    then = Some(Box::new(move |app| app.browse(&url)));
+                }
+                if let Some(value) = copy_text {
+                    then = Some(Box::new(move |app| {
+                        crate::platform::copy(&value);
+                        app.toast("Скопировано");
+                    }));
+                }
                 if let Some((kind, item, method)) = buy {
                     let mut body = json!({ "kind": kind, "item": item, "method": method });
                     if let Some(user) = to {
@@ -413,7 +514,7 @@ impl App {
                     if bots.is_empty() {
                         ui.label(RichText::new("Ботов пока нет. Создать своего можно в меню «Мои боты».").color(theme::MUTED));
                     }
-                    egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                    egui::ScrollArea::vertical().max_height(320.0).auto_shrink([false, false]).show(ui, |ui| {
                         for (user, name, username) in &bots {
                             let user = *user;
                             if person(ui, name, &format!("@{username}"), theme::color(None)).clicked() {
@@ -473,7 +574,7 @@ impl App {
                     if items.is_empty() {
                         ui.label(RichText::new("Отложенных сообщений нет").color(theme::MUTED));
                     }
-                    egui::ScrollArea::vertical().max_height(340.0).show(ui, |ui| {
+                    egui::ScrollArea::vertical().max_height(340.0).auto_shrink([false, false]).show(ui, |ui| {
                         for item in items.iter() {
                             let item_id = int(item, "id");
                             ui.horizontal(|ui| {
@@ -500,7 +601,7 @@ impl App {
                 let message = *message;
                 let chats: Vec<(i64, String)> = self.data.channels.iter().filter(|c| self.can_post(c)).map(|c| (int(c, "id"), self.data.title(c))).collect();
                 modal(ctx, "Переслать", &mut open, |ui| {
-                    egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
+                    egui::ScrollArea::vertical().max_height(380.0).auto_shrink([false, false]).show(ui, |ui| {
                         for (id, title) in &chats {
                             let id = *id;
                             if person(ui, title, "", theme::color(None)).clicked() {

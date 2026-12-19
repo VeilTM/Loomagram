@@ -369,6 +369,12 @@ CREATE TABLE IF NOT EXISTS orders (
   status TEXT NOT NULL, invoice TEXT, pay_url TEXT, created_at INTEGER NOT NULL
 );
 "),
+    (16, "
+CREATE TABLE IF NOT EXISTS transfers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, digest TEXT NOT NULL UNIQUE, text TEXT NOT NULL,
+  result TEXT NOT NULL, ok INTEGER NOT NULL, created_at INTEGER NOT NULL
+);
+"),
 ];
 
 /// Открывает базу в папке и доводит схему до последней версии.

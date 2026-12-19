@@ -527,7 +527,7 @@
     if (!channel) return;
     const saved = store.isSaved(channel);
     const face = VG.chatFace(channel, 40);
-    title.append(el('button', { type: 'button', class: 'title-btn', title: 'Информация', onclick: () => VG.app.togglePanel('members') },
+    title.append(el('button', { type: 'button', class: 'title-btn', title: 'Информация', onclick: () => (channel.kind === 'dm' && !saved ? VG.dialogs.userProfile(store.dmPeer(channel).id) : VG.app.togglePanel('members')) },
       face,
       el('span', { class: 'title-text' },
         el('h1', { text: store.title(channel) + (channel.kind === 'dm' && !saved && store.dmPeer(channel)?.badge ? ' ✔' : '') }),

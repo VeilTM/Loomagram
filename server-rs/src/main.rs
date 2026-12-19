@@ -124,6 +124,11 @@ async fn run() -> Result<(), String> {
             return backup(&database, &db_dir, std::path::Path::new(target));
         }
         Some("pay") => return menu::pay_setup(&database),
+        Some("paid") => {
+            let rub = args.get(2).and_then(|v| v.parse().ok()).ok_or("Использование: loomagram-server paid <юзернейм> <рубли>")?;
+            return menu::paid(&database, args.get(1).ok_or("Нужен юзернейм")?, rub);
+        }
+        Some("transfers") => return menu::print_transfers(&database),
         Some("stats") => return menu::print_stats(&database),
         Some("users") => return menu::print_users(&database),
         Some("admin") => {

@@ -100,7 +100,7 @@ impl App {
         modal(ctx, "Новый опрос", &mut open, |ui| {
             crate::ui_kit::field(ui, &mut question, "Вопрос");
             crate::ui_kit::caption(ui, "Варианты ответа");
-            egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+            egui::ScrollArea::vertical().max_height(260.0).auto_shrink([false, false]).show(ui, |ui| {
                 for (i, option) in options.iter_mut().enumerate() {
                     crate::ui_kit::field(ui, option, &format!("Вариант {}", i + 1));
                 }
@@ -136,7 +136,7 @@ impl App {
                 }
             });
             ui.separator();
-            egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+            egui::ScrollArea::vertical().max_height(320.0).auto_shrink([false, false]).show(ui, |ui| {
                 if chats.is_empty() {
                     ui.label(RichText::new("Открытых групп и каналов пока нет").color(theme::MUTED));
                 }
@@ -180,7 +180,7 @@ impl App {
             let needle = query.trim().trim_start_matches('@').to_lowercase();
             let mut users: Vec<&Value> = self.data.users.values().filter(|u| !flag(u, "banned")).collect();
             users.sort_by_key(|u| text(u, "displayName").to_lowercase());
-            egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+            egui::ScrollArea::vertical().max_height(320.0).auto_shrink([false, false]).show(ui, |ui| {
                 for user in users {
                     let name = text(user, "displayName");
                     let username = text(user, "username");
@@ -203,7 +203,7 @@ impl App {
 
     fn dialog_profile(&mut self, ctx: &egui::Context) {
         let Some((mut name, mut status)) = self.dialogs.profile.clone() else { return };
-        let (mut open, mut save) = (true, false);
+        let (mut open, mut save, mut gifts) = (true, false, false);
         modal(ctx, "Профиль", &mut open, |ui| {
             ui.label(RichText::new("Имя").color(theme::MUTED).size(12.0));
             crate::ui_kit::field(ui, &mut name, "Имя");
@@ -213,7 +213,16 @@ impl App {
             if ui.add_enabled(!name.trim().is_empty(), primary("Сохранить")).clicked() {
                 save = true;
             }
+            if crate::ui_kit::text_link(ui, "Мои подарки") {
+                gifts = true;
+            }
         });
+        if gifts {
+            self.dialogs.profile = None;
+            let me = self.data.me_id();
+            self.open_profile(me);
+            return;
+        }
         if save {
             self.quiet("set_profile", json!({ "displayName": name.trim(), "status": status.trim() }));
             self.dialogs.profile = None;
@@ -307,7 +316,7 @@ impl App {
             if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && query.trim().len() >= 2 {
                 go = true;
             }
-            egui::ScrollArea::vertical().max_height(340.0).show(ui, |ui| {
+            egui::ScrollArea::vertical().max_height(340.0).auto_shrink([false, false]).show(ui, |ui| {
                 for message in &results {
                     let channel = self.data.channel(int(message, "channelId"));
                     let title = channel.map(|c| self.data.title(c)).unwrap_or_default();
