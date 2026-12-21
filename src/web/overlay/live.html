@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Loomagram: виджеты эфира</title>
+<style>
+  /* Виджеты эфира для источника «Ссылка» в TikTok LIVE Studio. События берутся у TikFinity на этом же компьютере.
+     ?w=likes (700×150) — цель по лайкам; ?w=top (380×330) — кто больше всех лайкает; ?w=alert (620×170) — подписки, репосты, подарки; ?w=gifts (620×240) — последние подарки, виден всегда;
+     ?w=pc&cpu=…&gpu=…&ram=…&os=… (560×280) — характеристики компьютера (что не задано, то не показывается).
+     ?goal=1000 — первая цель, ?preview=1 — пример без эфира, &test=1 — выдуманные события по кругу (убрать перед эфиром). */
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: transparent; overflow: hidden; font-family: Bahnschrift, "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; color: #f4f4f7; }
+  .card { margin: 10px; padding: 16px 20px; border-radius: 26px; background: linear-gradient(160deg, rgba(34, 26, 54, .95), rgba(12, 11, 18, .96) 60%); border: 1.5px solid rgba(181, 124, 255, .55); box-shadow: 0 12px 34px rgba(0, 0, 0, .5), 0 0 30px rgba(181, 124, 255, .25); }
+  .title { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 24px; font-weight: 700; }
+  .title b { font-variant-numeric: tabular-nums; color: #cfa8ff; }
+  .bar { height: 26px; margin-top: 12px; border-radius: 99px; background: rgba(255, 255, 255, .1); overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 0; border-radius: inherit; background: linear-gradient(90deg, #7b5cff, #ff6fb1); transition: width .4s ease; }
+  .done { animation: flash .5s ease-in-out 6; }
+  @keyframes flash { 50% { box-shadow: 0 0 60px #ff6fb1; border-color: #ff6fb1; } }
+  .row { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
+  .row .place { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; background: rgba(255, 255, 255, .12); }
+  .row:nth-of-type(2) .place { background: #ffc857; color: #1a1206; }
+  .row img, .alert img { flex: none; border-radius: 50%; object-fit: cover; background: rgba(255, 255, 255, .12); }
+  .row img { width: 46px; height: 46px; }
+  .row .name { flex: 1; min-width: 0; font-size: 22px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .row .count { flex: none; font-size: 22px; font-weight: 700; color: #cfa8ff; font-variant-numeric: tabular-nums; }
+  .empty { margin-top: 12px; font-size: 20px; color: #a9a9b8; }
+  .alert { display: flex; align-items: center; gap: 16px; opacity: 0; transform: translateY(20px) scale(.95); transition: opacity .35s ease, transform .45s cubic-bezier(.2, 1.3, .35, 1); }
+  .alert.show { opacity: 1; transform: none; }
+  .alert img { width: 84px; height: 84px; }
+  .alert div { min-width: 0; }
+  .alert b { display: block; font-size: 32px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .alert span { display: block; font-size: 22px; color: #cfa8ff; }
+  .off { position: fixed; left: 14px; bottom: 2px; font-size: 13px; color: #ff8aa6; text-shadow: 0 1px 3px #000; }
+  @media (prefers-reduced-motion: reduce) { .bar i, .alert { transition: none; } .done { animation: none; } }
+</style>
+<link rel="stylesheet" href="vice.css">
+</head>
+<body>
+<div id="root"></div>
+<div class="off" id="off" hidden>нет связи с TikFinity</div>
+<script>
+(() => {
+  'use strict';
+  const params = new URLSearchParams(location.search);
+  const widget = ['top', 'alert', 'gifts', 'pc'].includes(params.get('w')) ? params.get('w') : 'likes';
+  const step = Math.max(10, Math.min(1000000, Number(params.get('goal')) || 1000));
+  const root = document.getElementById('root');
+  root.dataset.widget = widget;
+  const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
+  // имена и картинки приходят от зрителей: только textContent и только https-картинки
+  const face = (url) => { const img = el('img'); if (/^https:\/\//.test(url || '')) img.src = url; img.alt = ''; return img; };
+  const nameOf = (d) => String(d.nickname || d.uniqueId || 'зритель').slice(0, 40);
+  const num = (n) => Math.round(n).toLocaleString('ru-RU');
+
+  let likes = 0, seen = 0, base = 0, stamps = null, goal = step, per = step, config = {}, showPc = false, turned = 0;
+  const likers = new Map(), queue = [], gifts = [];
+  let busy = false, card;
+
+  // счётчик докручивается до нового значения, а не прыгает
+  let shown = 0, spinning = 0;
+  function count(node, target) {
+    cancelAnimationFrame(spinning);
+    const from = shown, start = performance.now();
+    const step = (now) => {
+      const t = Math.min(1, (now - start) / 700);
+      shown = from + (target - from) * (1 - (1 - t) ** 3);
+      node.textContent = num(shown);
+      if (t < 1) spinning = requestAnimationFrame(step);
+    };
+    spinning = requestAnimationFrame(step);
+  }
+
+  function drawLikes() {
+    const reached = likes >= goal;
+    while (likes >= goal) goal += per;
+    count(card.querySelector('.big b'), likes);
+    card.querySelector('.big small').textContent = `/ ${num(goal)}`;
+    card.querySelector('.left').textContent = `ещё ${num(goal - likes)} до цели`;
+    card.querySelector('.bar i').style.transform = `scaleX(${Math.min(1, likes / goal)})`;
+    if (reached) { card.classList.add('done'); setTimeout(() => card.classList.remove('done'), 2500); }
+  }
+
+  function drawTop() {
+    const best = [...likers.values()].sort((a, b) => b.count - a.count).slice(0, 3);
+    card.replaceChildren(el('div', 'title', 'Больше всех лайков'));
+    if (!best.length) card.append(el('div', 'empty', 'Жмите на экран — попадёте сюда'));
+    best.forEach((p, i) => {
+      const row = el('div', 'row');
+      row.append(el('span', 'place', String(i + 1)), face(p.avatar), el('span', 'name', p.name), el('span', 'count', num(p.count)));
+      card.append(row);
+    });
+  }
+
+  const SPECS = [['cpu', 'Процессор'], ['gpu', 'Видеокарта'], ['ram', 'Память'], ['os', 'Система']];
+  const spec = (name) => String(config[name] || params.get(name) || '').slice(0, 40);
+  function drawSpecs() {
+    card.replaceChildren(el('div', 'title pc', 'Мой ПК'));
+    for (const [name, label] of SPECS) {
+      if (!spec(name)) continue;
+      const row = el('div', 'spec');
+      row.dataset.k = name;
+      row.append(el('span', '', label), el('b', '', spec(name)));
+      card.append(row);
+    }
+  }
+
+  function drawGifts() {
+    if (showPc) { drawSpecs(); return; }
+    card.replaceChildren(el('div', 'title', 'Подарки'));
+    if (!gifts.length) card.append(el('div', 'empty', 'Отправь подарок — попадёшь сюда'));
+    for (const g of gifts) {
+      const row = el('div', 'row');
+      row.append(face(g.avatar), el('span', 'name', g.name), el('span', 'count', g.gift));
+      if (g.picture) row.append(face(g.picture));
+      card.append(row);
+    }
+  }
+
+  // перелистывание карточки: старая сторона уворачивается, новая влетает пружиной
+  function turn(pc) {
+    showPc = pc; turned = Date.now();
+    card.classList.remove('flip'); card.classList.add('out');
+    setTimeout(() => {
+      drawGifts();
+      card.classList.remove('out'); void card.offsetWidth; card.classList.add('flip');
+    }, 230);
+  }
+
+  // серию одинаковых подарков показываем один раз, когда она закончилась
+  const inStreak = (d) => d.giftType === 1 && !d.repeatEnd;
+  const giftText = (d) => `${String(d.giftName || 'подарок').slice(0, 30)}${d.repeatCount > 1 ? ` × ${Number(d.repeatCount)}` : ''}`;
+
+  function nextAlert() {
+    if (busy || !queue.length) return;
+    busy = true;
+    const a = queue.shift(), text = el('div');
+    text.append(el('b', '', a.name), el('span', '', a.text));
+    card.replaceChildren(face(a.avatar), text);
+    card.classList.add('show');
+    setTimeout(() => { card.classList.remove('show'); setTimeout(() => { busy = false; nextAlert(); }, 500); }, 3500);
+  }
+
+  function alertFor(event, d) {
+    if (event === 'follow') return 'подписывается на канал';
+    if (event === 'share') return 'делится эфиром';
+    if (event === 'subscribe') return 'оформляет платную подписку';
+    if (event === 'gift' && !inStreak(d)) return `дарит ${giftText(d)}`;
+    return null;
+  }
+
+  function handle(event, d) {
+    if (widget === 'likes' && event === 'like') {
+      // seen — сколько лайков всего за эфир, base — сколько было в момент сброса
+      seen = Math.max(seen + (Number(d.likeCount) || 0), Number(d.totalLikeCount) || 0);
+      likes = seen - base;
+      drawLikes();
+    } else if (widget === 'top' && event === 'like') {
+      const id = String(d.uniqueId || d.userId || nameOf(d));
+      const p = likers.get(id) || { count: 0 };
+      likers.set(id, { count: p.count + (Number(d.likeCount) || 0), name: nameOf(d), avatar: d.profilePictureUrl });
+      drawTop();
+    } else if (widget === 'gifts' && event === 'gift' && !inStreak(d)) {
+      gifts.unshift({ name: nameOf(d), gift: giftText(d), avatar: d.profilePictureUrl, picture: d.giftPictureUrl });
+      gifts.length = Math.min(gifts.length, 3);
+      // новый подарок показываем сразу, даже если сейчас очередь характеристик
+      if (showPc) turn(false); else { turned = Date.now(); drawGifts(); }
+    } else if (widget === 'alert') {
+      const text = alertFor(event, d);
+      if (!text || queue.length >= 20) return;
+      queue.push({ name: nameOf(d), text, avatar: d.profilePictureUrl });
+      nextAlert();
+    }
+  }
+
+  if (widget === 'pc') {
+    card = el('div', 'card');
+    drawSpecs();
+    root.append(card);
+  }
+
+  if (widget === 'likes') {
+    card = el('div', 'card');
+    card.append(el('div', 'title', 'Лайки'));
+    const big = el('div', 'big'), bar = el('div', 'bar');
+    big.append(el('b', '', '0'), el('small'));
+    bar.append(el('i'));
+    card.append(big, bar, el('p', 'left'));
+    root.append(card);
+    drawLikes();
+  } else if (widget !== 'pc') {
+    card = el('div', widget === 'alert' ? 'card alert' : 'card');
+    root.append(card);
+    if (widget === 'top') drawTop();
+    if (widget === 'gifts') drawGifts();
+  }
+
+  // настройки с пульта эфира: цель по лайкам, характеристики и как часто меняется блок
+  // кнопки «Сбросить» на пульте: первая загрузка только запоминает отметки, дальше — обнуляем при их смене
+  function applyResets() {
+    const now = { likes: config.resetLikes || 0, gifts: config.resetGifts || 0 };
+    if (stamps && now.likes !== stamps.likes) {
+      likers.clear();
+      if (widget === 'likes') { base = seen; likes = 0; goal = per; drawLikes(); }
+      if (widget === 'top') drawTop();
+    }
+    if (stamps && now.gifts !== stamps.gifts) {
+      gifts.length = 0;
+      queue.length = 0;
+      if (widget === 'gifts') drawGifts();
+    }
+    stamps = now;
+  }
+
+  async function loadConfig() {
+    try {
+      const res = await fetch('/overlay/config', { cache: 'no-store' });
+      if (res.ok) {
+        config = await res.json();
+        applyResets();
+        if (widget === 'likes' && config.goal && config.goal !== per) {
+          per = config.goal;
+          goal = (Math.floor(likes / per) + 1) * per;
+          drawLikes();
+        }
+        if (widget === 'pc') drawSpecs();
+      }
+    } catch { /* связи нет: остаёмся с тем, что было */ }
+    setTimeout(loadConfig, 3000);
+  }
+  loadConfig();
+  if (widget === 'gifts') {
+    turned = Date.now();
+    setInterval(() => {
+      const every = (config.swap === undefined ? 10 : config.swap) * 1000;
+      const can = every > 0 && SPECS.some(([name]) => spec(name));
+      if (!can) { if (showPc) turn(false); return; }
+      if (Date.now() - turned >= every) turn(!showPc);
+    }, 500);
+  }
+
+  if (params.get('preview')) {
+    const who = [['Алина', 42], ['Макс с очень длинным именем в тиктоке', 310], ['Дима', 128]];
+    if (widget === 'alert') handle('gift', { nickname: 'Алина', giftName: 'Rose', giftType: 1, repeatEnd: true, repeatCount: 12 });
+    else if (widget === 'gifts') who.forEach(([nickname], i) => handle('gift', { nickname, giftName: ['Rose', 'GG', 'TikTok'][i], repeatCount: [5, 1, 12][i] }));
+    else who.forEach(([nickname, likeCount]) => handle('like', { nickname, uniqueId: nickname, likeCount, totalLikeCount: likeCount + 400 }));
+    return;
+  }
+
+  // проверка прямо в сцене: кнопка Simulate в TikFinity сюда события не присылает
+  if (params.get('test')) {
+    const gift = (giftName, repeatCount) => ['gift', { giftName, giftType: 1, repeatEnd: true, repeatCount }];
+    const fake = [gift('Rose', 5), ['like', { likeCount: 120 }], gift('GG', 1), ['follow', {}], gift('TikTok', 12), ['like', { likeCount: 310 }], gift('Heart Me', 3), ['share', {}]];
+    let n = 0;
+    setInterval(() => {
+      const [event, data] = fake[n % fake.length];
+      const nickname = ['Алина', 'Макс', 'Дима'][n % 3];
+      n += 1;
+      handle(event, { ...data, nickname, uniqueId: nickname });
+    }, 1500);
+    return;
+  }
+
+  if (widget === 'pc') return;
+
+  (function connect() {
+    const ws = new WebSocket('ws://localhost:21213/');
+    ws.onopen = () => { document.getElementById('off').hidden = true; };
+    ws.onmessage = (ev) => {
+      let msg;
+      try { msg = JSON.parse(ev.data); } catch { return; }
+      if (msg && typeof msg.event === 'string' && msg.data) handle(msg.event, msg.data);
+    };
+    ws.onclose = () => { document.getElementById('off').hidden = false; setTimeout(connect, 3000); };
+  })();
+})();
+</script>
+</body>
+</html>

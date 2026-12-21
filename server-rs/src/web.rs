@@ -12,6 +12,7 @@ fn content_type(path: &Path) -> &'static str {
         "html" => "text/html; charset=utf-8",
         "wasm" => "application/wasm",
         "js" => "text/javascript; charset=utf-8",
+        "mp3" => "audio/mpeg",
         "css" => "text/css; charset=utf-8",
         "png" => "image/png",
         "webp" => "image/webp",
@@ -87,9 +88,11 @@ fn csp(html: &str) -> String {
             scripts.push_str(&format!(" 'sha256-{hash}'"));
         }
     }
+    // виджеты эфира берут события у TikFinity на том же компьютере; другим страницам туда нельзя
+    let local = if html.contains("new WebSocket('ws://localhost:21213/')") { " ws://localhost:21213" } else { "" };
     format!(
         "default-src 'self'; script-src {scripts}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; \
-         media-src 'self' blob: data: https:; connect-src 'self' wss:; font-src 'self' data:; worker-src 'self' blob:; \
+         media-src 'self' blob: data: https:; connect-src 'self' wss:{local}; font-src 'self' data:; worker-src 'self' blob:; \
          object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
     )
 }
@@ -183,5 +186,14 @@ mod csp_tests {
         assert_eq!(policy.matches("sha256-").count(), 1);
         assert!(!policy.contains("unsafe-inline' 'sha") && !policy.split("script-src").nth(1).unwrap().split(';').next().unwrap().contains("unsafe-inline"));
         assert_eq!(csp("<script>a()\r\nb()</script>"), csp("<script>a()\nb()</script>"));
+    }
+}
+
+#[cfg(test)]
+mod widget_csp_tests {
+    #[test]
+    fn only_stream_widgets_may_reach_tikfinity() {
+        assert!(super::csp("<script>new WebSocket('ws://localhost:21213/')</script>").contains("connect-src 'self' wss: ws://localhost:21213;"));
+        assert!(super::csp("<p>обычная страница</p>").contains("connect-src 'self' wss:; "));
     }
 }

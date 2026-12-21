@@ -139,8 +139,13 @@ async fn route(ctx: &Arc<Ctx>, addr: SocketAddr, method: Method, uri: Uri, heade
         ctx.drop_session(request["token"].as_str().unwrap_or(""))?;
         return Ok(send_json(200, &json!({"ok": true})));
     }
+    // Настройки виджетов видны на эфире, поэтому читаются без ключа; менять их можно только с ключом (/overlay/widgets).
+    if method == Method::GET && pathname == "/overlay/config" {
+        let _g = ctx.lock();
+        return Ok(send_json(200, &crate::promo::widgets(&ctx.db)?));
+    }
     // Оверлей для эфира: состояние слива промокода и розыгрыша, кнопки управления, участники из чата. Ключ в адресе знает только владелец.
-    if matches!(method, Method::GET | Method::POST) && matches!(pathname, "/overlay/state" | "/overlay/drop" | "/overlay/raffle" | "/overlay/enter") {
+    if matches!(method, Method::GET | Method::POST) && matches!(pathname, "/overlay/state" | "/overlay/drop" | "/overlay/raffle" | "/overlay/enter" | "/overlay/widgets") {
         let param = |name: &str| url.1.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone());
         let wanted = crate::promo::overlay_key(&ctx.db)?;
         use subtle::ConstantTimeEq;
@@ -153,6 +158,7 @@ async fn route(ctx: &Arc<Ctx>, addr: SocketAddr, method: Method, uri: Uri, heade
         let _g = ctx.lock();
         return match pathname {
             "/overlay/state" => Ok(send_json(200, &crate::promo::state(&ctx.db, now)?)),
+            "/overlay/widgets" => Ok(send_json(200, &crate::promo::save_widgets(&ctx.db, param)?)),
             "/overlay/drop" => {
                 let seconds = param("seconds").and_then(|v| v.parse().ok()).unwrap_or(30);
                 let started = crate::promo::launch_drop(&ctx.db, param("code").as_deref(), seconds, now)?;

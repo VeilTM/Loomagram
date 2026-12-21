@@ -19,6 +19,9 @@
   button.danger { background: #3a1d1d; color: #ffb0a8; }
   button:active { transform: scale(.98); }
   input { flex: 1 1 100px; min-height: 52px; border-radius: 12px; border: 1px solid #2b2b2e; background: #0e0e10; color: inherit; font: inherit; padding: 0 12px; }
+  label { display: block; margin-top: 12px; color: #9a9aa1; font-size: 14px; }
+  label select { min-height: 52px; border-radius: 12px; border: 1px solid #2b2b2e; background: #0e0e10; padding: 0 12px; }
+  label select, label input { display: block; width: 100%; margin-top: 4px; color: #f1f1f2; font-size: 16px; }
   #msg { min-height: 22px; margin-top: 10px; color: #c9c9cc; font-size: 14px; }
 </style>
 </head>
@@ -41,6 +44,25 @@
   <div><b>Слив промокода</b></div>
   <div class="muted">Берётся следующий код из меню сервера. Через сколько секунд откроется:</div>
   <div class="row"><input id="sec" type="number" min="0" max="600" value="30" inputmode="numeric"><button class="main" id="drop">Запустить слив</button></div>
+</div>
+<div class="card">
+  <div><b>Виджеты</b></div>
+  <div class="muted">Изменения появляются на эфире за несколько секунд.</div>
+  <form id="wf">
+    <label>Лупи<select name="mute"><option value="0">Говорит</option><option value="1">Молчит</option></select></label>
+    <label>Сколько лайков в цели<input name="goal" type="number" min="10" max="1000000" inputmode="numeric"></label>
+    <label>Менять «подарки ⇄ мой ПК» раз в столько секунд (0 — только подарки)<input name="swap" type="number" min="0" max="600" inputmode="numeric"></label>
+    <label>Процессор<input name="cpu" maxlength="40"></label>
+    <label>Видеокарта<input name="gpu" maxlength="40"></label>
+    <label>Память<input name="ram" maxlength="40"></label>
+    <label>Система<input name="os" maxlength="40"></label>
+    <div class="row"><button class="main" type="submit">Сохранить</button></div>
+  </form>
+  <div class="row">
+    <button type="button" data-reset="likes">Сбросить лайки</button>
+    <button type="button" data-reset="gifts">Сбросить подарки</button>
+    <button type="button" data-reset="all" class="danger">Сбросить всё</button>
+  </div>
 </div>
 <div id="msg"></div>
 <script>
@@ -80,6 +102,17 @@
   $('drop').addEventListener('click', async () => {
     try { const r = await call(`drop?seconds=${encodeURIComponent($('sec').value || 30)}`); say(`Слив запущен: ${r.drop.reward}`); } catch (e) { say(e.message); }
   });
+  const form = $('wf');
+  const fill = (config) => { for (const input of form.querySelectorAll('input, select')) input.value = config[input.name] ?? ''; };
+  fetch('/overlay/config', { cache: 'no-store' }).then((r) => r.json()).then(fill).catch(() => say('Не удалось прочитать настройки виджетов'));
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try { fill(await call(`widgets?${new URLSearchParams(new FormData(form))}`)); say('Настройки виджетов сохранены'); } catch (err) { say(err.message); }
+  });
+  document.querySelectorAll('[data-reset]').forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm(`${b.textContent}? Счётчики на эфире обнулятся.`)) return;
+    try { await call(`widgets?reset=${b.dataset.reset}`); say('Сброшено: эфир обновится за несколько секунд'); } catch (e) { say(e.message); }
+  }));
   poll();
 })();
 </script>

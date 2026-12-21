@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Loomagram: Лупи — ведущий эфира</title>
+<style>
+  /* Один источник «Ссылка» 1080×560 под игрой: маскот, его реплика, лайки и розыгрыш.
+     ?key=… — ключ оверлея (розыгрыш и промокод), &test=1 — выдуманные события по кругу. */
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1080px; height: 560px; overflow: hidden; background: transparent; color: #fff; font-family: Bahnschrift, "Segoe UI", sans-serif; }
+  canvas { position: absolute; left: 0; top: 0; width: 420px; height: 560px; }
+  .bubble { position: absolute; left: 430px; top: 12px; width: 626px; min-height: 186px; display: flex; flex-direction: column; justify-content: center; padding: 28px 40px; border-radius: 48px; background: #fff; color: #121214; font-size: 50px; line-height: 1.18; font-weight: 600; transform-origin: 0 80%; }
+  .bubble::before { content: ""; position: absolute; left: -30px; bottom: 30px; border: 22px solid transparent; border-right: 34px solid #fff; border-left: 0; }
+  .bubble.pop { animation: pop .42s cubic-bezier(.2, 1.6, .4, 1); }
+  @keyframes pop { from { transform: scale(.7); opacity: 0; } }
+  .panel { position: absolute; left: 430px; width: 626px; border-radius: 40px; background: rgba(10, 10, 12, .9); padding: 22px 34px; }
+  .likes { top: 210px; }
+  .likes b { font-size: 92px; line-height: 1; font-variant-numeric: tabular-nums; }
+  .likes span { margin-left: 14px; font-size: 36px; color: #9d9da6; }
+  .bar { position: relative; height: 22px; margin-top: 14px; border-radius: 99px; background: #26262c; overflow: hidden; }
+  .bar i { position: absolute; inset: 0; background: #f2a477; transform-origin: left; transform: scaleX(0); transition: transform .8s cubic-bezier(.2, 1.1, .35, 1); }
+  .extra { top: 394px; line-height: 40px; font-size: 34px; color: #9d9da6; white-space: nowrap; }
+  .extra b { color: #fff; font-size: 40px; font-variant-numeric: tabular-nums; }
+  /* команды чата: рукописный шрифт, под характер маскота */
+  .cmds { position: absolute; left: 20px; right: 24px; top: 496px; display: flex; align-items: center; justify-content: space-between; font-family: "Segoe Print", "Segoe Script", cursive; font-weight: 700; white-space: nowrap; }
+  .cmds i { font-style: normal; font-size: 30px; color: #cfcbdc; }
+  .cmds span { padding: 0 26px 6px; border-radius: 99px; background: rgba(10, 10, 12, .9); font-size: 36px; line-height: 56px; color: #fff; }
+  .cmds b { color: #f2a477; }
+  .extra em { font-style: normal; color: #f2a477; font-weight: 700; }
+</style>
+</head>
+<body>
+<canvas id="c" width="420" height="560"></canvas>
+<div class="bubble" id="bubble">Привет! Я Лупи.</div>
+<div class="panel likes"><b id="n">0</b><span id="goal"></span><div class="bar"><i id="bar"></i></div></div>
+<div class="panel extra" id="extra">loomagram.site</div>
+<div class="cmds"><i>Напиши в чат:</i><span><b>!</b>привет</span><span><b>!</b>танец</span><span><b>!</b>пк</span></div>
+<script>
+(() => {
+'use strict';
+// маскот: копия promo/character/loopi.js, не перерисовывать
+// Лупи — маскот Loomagram. Единственный источник его вида: во всех роликах рисуйте только этой функцией.
+// Чистая функция: всё движение задаётся параметрами, своего состояния нет.
+//
+//   loopi(ctx, x, y, r, { t, mood, look, talk, wave, tilt, squash })
+//     x, y    центр тела          r       половина ширины тела (всё остальное считается от неё)
+//     t       время, секунды (дыхание, моргание, парение)
+//     mood    'calm' | 'happy' | 'wow' | 'wink'
+//     look    [-1..1, -1..1] куда смотрит          talk  0..1 открытие рта (громкость голоса)
+//     wave    0..1 насколько поднята правая рука   tilt  наклон, радианы      squash  -0.3..0.3
+
+const LOOPI = {
+  body: '#f4f4f6', shade: '#cfd0d6', ink: '#121214', cheek: '#f2a477', accent: '#f2a477',
+};
+
+const TAU = Math.PI * 2;
+const ellipse = (ctx, x, y, rx, ry, color) => { ctx.fillStyle = color; ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 0, TAU); ctx.fill(); };
+
+function loopi(ctx, x, y, r, { t = 0, mood = 'calm', look = [0, 0], talk = 0, wave = 0, tilt = 0, squash = 0 } = {}) {
+  if (r <= 1) return;
+  const sq = squash + Math.sin(t * 2.4) * 0.02;
+  ctx.save();
+  ctx.translate(x, y + Math.sin(t * 2.4) * r * 0.05);
+  // тень под ним
+  ellipse(ctx, 0, r * 1.32, r * 0.72, r * 0.12, 'rgba(0,0,0,0.45)');
+  ctx.rotate(tilt);
+  ctx.scale(1 + sq, 1 - sq);
+
+  // петелька на макушке: качается сама по себе
+  ctx.save();
+  ctx.translate(0, -r * 0.98);
+  ctx.rotate(Math.sin(t * 3.1) * 0.12 - tilt * 0.6);
+  ctx.lineCap = 'round'; ctx.lineWidth = r * 0.11; ctx.strokeStyle = LOOPI.body;
+  ctx.beginPath(); ctx.moveTo(0, r * 0.08); ctx.quadraticCurveTo(r * 0.02, -r * 0.14, r * 0.08, -r * 0.24); ctx.stroke();
+  ctx.strokeStyle = LOOPI.accent; ctx.beginPath(); ctx.arc(r * 0.13, -r * 0.4, r * 0.16, 0, TAU); ctx.stroke();
+  ctx.restore();
+
+  // ручки без локтей
+  const lift = Math.max(0, Math.min(1, wave));
+  [-1, 1].forEach((side) => {
+    const up = side === 1 ? lift : 0;
+    ctx.save();
+    ctx.translate(side * r * (1.02 + up * 0.12), r * (0.36 - up * 0.66));
+    ctx.rotate(side * (0.5 - up * 1.4) + (up ? Math.sin(t * 14) * 0.35 * up : 0));
+    ellipse(ctx, 0, 0, r * 0.19, r * 0.27, LOOPI.body);
+    ctx.restore();
+  });
+
+  // ножки
+  ellipse(ctx, -r * 0.42, r * 0.94, r * 0.26, r * 0.17, LOOPI.shade);
+  ellipse(ctx, r * 0.42, r * 0.94, r * 0.26, r * 0.17, LOOPI.shade);
+
+  // тело: мягкий квадрат с лёгкой тенью снизу
+  const body = () => { ctx.beginPath(); ctx.roundRect(-r, -r, r * 2, r * 1.95, [r * 0.92, r * 0.92, r * 0.72, r * 0.72]); };
+  body(); ctx.fillStyle = LOOPI.body; ctx.fill();
+  ctx.save(); body(); ctx.clip(); ellipse(ctx, 0, r * 1.45, r * 1.5, r * 0.8, LOOPI.shade); ctx.restore();
+
+  // глаза — два кольца знака
+  const phase = (t % 3.7) / 3.7;
+  const blink = phase > 0.955 ? Math.abs((phase - 0.9775) / 0.0225) : 1;
+  [-1, 1].forEach((side) => {
+    const ex = side * r * 0.39, ey = -r * 0.16;
+    ctx.strokeStyle = LOOPI.ink; ctx.lineCap = 'round';
+    if (mood === 'happy' || (mood === 'wink' && side === 1)) {
+      ctx.lineWidth = r * 0.12;
+      ctx.beginPath(); ctx.arc(ex, ey + r * 0.08, r * 0.2, Math.PI * 1.12, Math.PI * 1.88); ctx.stroke();
+      return;
+    }
+    const big = mood === 'wow' ? 1.18 : 1;
+    ctx.save(); ctx.translate(ex, ey); ctx.scale(1, Math.max(0.1, blink));
+    ctx.lineWidth = r * 0.15 * big;
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.24 * big, 0, TAU); ctx.stroke();
+    ellipse(ctx, look[0] * r * 0.07, look[1] * r * 0.07, r * 0.085, r * 0.085, LOOPI.ink);
+    ctx.restore();
+  });
+
+  // щёки и рот
+  ctx.save(); ctx.globalAlpha *= 0.75;
+  ellipse(ctx, -r * 0.66, r * 0.2, r * 0.13, r * 0.085, LOOPI.cheek);
+  ellipse(ctx, r * 0.66, r * 0.2, r * 0.13, r * 0.085, LOOPI.cheek);
+  ctx.restore();
+  const open = mood === 'wow' ? 0.8 : Math.max(0, Math.min(1, talk));
+  if (open > 0.12) {
+    ellipse(ctx, 0, r * 0.3, r * (mood === 'wow' ? 0.13 : 0.19), r * (0.05 + open * 0.17), LOOPI.ink);
+  } else {
+    ctx.strokeStyle = LOOPI.ink; ctx.lineWidth = r * 0.085; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.arc(0, r * 0.2, r * 0.18, Math.PI * 0.18, Math.PI * 0.82); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+const params = new URLSearchParams(location.search), key = params.get('key') || '', test = !!params.get('test');
+const $ = (id) => document.getElementById(id), ctx = $('c').getContext('2d');
+const now = () => performance.now() / 1000;
+const num = (n) => Math.round(n).toLocaleString('ru-RU');
+let config = {}, stamps = null;
+let mood = 'calm', moodUntil = 0, waveUntil = 0, danceUntil = 0, glasses = false, asleep = false, lastEvent = now(), lastIdle = now(), idleAt = 0;
+let seen = 0, base = 0, likes = 0, reached = 0;
+const act = (m, sec, extra = {}) => { mood = m; moodUntil = now() + sec; if (extra.wave) waveUntil = now() + sec; if (extra.dance) danceUntil = now() + extra.dance; };
+
+/* ---------- голос: по одной фразе, без имён и названий подарков ---------- */
+const audio = new Audio(), queue = [], last = {};
+let speaking = false, freeAt = 0;
+function say(name, text, cooldown = 0) {
+  if (cooldown && now() - (last[name] || -1e9) < cooldown) return false;
+  last[name] = now();
+  if (queue.length >= 3) return false;
+  queue.push({ name, text });
+  pump();
+  return true;
+}
+function show(text) {
+  const b = $('bubble');
+  b.textContent = text;
+  b.classList.remove('pop'); void b.offsetWidth; b.classList.add('pop');
+}
+function pump() {
+  if (speaking || !queue.length) return;
+  if (now() < freeAt) { setTimeout(pump, (freeAt - now()) * 1000 + 50); return; }
+  const { name, text } = queue.shift();
+  speaking = true;
+  show(text);
+  let finished = false;
+  const done = () => { if (finished) return; finished = true; speaking = false; freeAt = now() + 2.5; pump(); };
+  if (config.mute) { setTimeout(done, 2500); return; }
+  audio.src = `voice/${name}.mp3`;
+  audio.onended = done; audio.onerror = done;
+  audio.play().catch(() => setTimeout(done, 2000));
+  setTimeout(done, 9000);
+}
+
+/* ---------- события эфира ---------- */
+function wake() {
+  lastEvent = now();
+  if (!asleep) return;
+  asleep = false;
+  act('wow', 2);
+  say('wake', 'Ой, я проснулась!', 30);
+}
+const who = (d) => String(d.nickname || d.uniqueId || '').slice(0, 18);
+const hi = (d, text) => (who(d) ? `${who(d)}, ${text[0].toLowerCase()}${text.slice(1)}` : text);
+const specs = () => ['cpu', 'gpu', 'ram'].map((k) => config[k]).filter(Boolean).join(' · ') || 'мощный компьютер';
+
+function command(text) {
+  if (text === '!танец' && say('dance', 'Танцуем!', 20)) act('happy', 4, { dance: 4, wave: true });
+  if (text === '!привет' && say('hello', 'Привет! Я Лупи.', 15)) act('happy', 3, { wave: true });
+  if (text === '!пк' && say('pc', `Вот на чём мы играем: ${specs()}`, 30)) act('wink', 4);
+}
+
+function addLikes(d) {
+  const before = likes;
+  seen = Math.max(seen + (Number(d.likeCount) || 0), Number(d.totalLikeCount) || 0);
+  likes = seen - base;
+  drawLikes();
+  if (before === 0) return; // первое событие приносит всё набранное до загрузки: ничего не празднуем
+  const goal = config.goal || 1000;
+  const steps = [goal / 2, goal, goal * 2];
+  while (reached < steps.length && likes >= steps[reached]) {
+    if (before < steps[reached]) celebrate(reached);
+    reached += 1;
+  }
+}
+async function celebrate(step) {
+  if (step === 0) { say('goal1', 'Половина есть! Не останавливаемся!'); act('happy', 4, { dance: 3, wave: true }); }
+  if (step === 1) { glasses = true; say('goal2', 'Цель взята! Я надеваю очки!'); act('happy', 5, { dance: 5, wave: true }); }
+  if (step === 2) {
+    act('wow', 6, { dance: 6, wave: true });
+    // промокод слетает, только если на сервере есть свободный код; иначе просто радуемся
+    const ok = key && !test && (await fetch(`/overlay/drop?seconds=10&key=${encodeURIComponent(key)}`).then((r) => r.ok).catch(() => false));
+    if (ok) say('goal3', 'Лови промокод! Кто успел, тот и получил.');
+    else say('double', 'Цель удвоена! Вы лучшие!');
+  }
+}
+function drawLikes() {
+  const goal = config.goal || 1000;
+  const next = likes < goal ? goal : goal * 2 > likes ? goal * 2 : (Math.floor(likes / goal) + 1) * goal;
+  $('n').textContent = num(likes);
+  $('goal').textContent = `/ ${num(next)} лайков`;
+  $('bar').style.transform = `scaleX(${Math.min(1, likes / next)})`;
+}
+
+function handle(event, d) {
+  if (event === 'chat') { wake(); command(String(d.comment || '').trim().toLowerCase()); return; }
+  if (event === 'like') { wake(); addLikes(d); return; }
+  if (event === 'gift' && !(d.giftType === 1 && !d.repeatEnd)) {
+    wake();
+    const big = (Number(d.diamondCount) || 0) * (Number(d.repeatCount) || 1) >= 100;
+    act('wow', big ? 5 : 3, big ? { dance: 4, wave: true } : {});
+    if (big) say('big', hi(d, 'Ого! Вот это подарок! Спасибо!'), 8);
+    else say('gift', hi(d, 'Спасибо за подарок!'), 8);
+  }
+  if (event === 'follow') { wake(); act('happy', 3, { wave: true }); say('follow', hi(d, 'Спасибо за подписку!'), 12); }
+  if (event === 'share') { wake(); act('wink', 3, { wave: true }); say('share', hi(d, 'Спасибо, что делишься эфиром!'), 20); }
+}
+
+/* ---------- розыгрыш и промокод ---------- */
+let offset = 0, warned = 0, winnerId = null;
+const mmss = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+function extra(parts) {
+  const box = $('extra');
+  box.replaceChildren(...parts.map(([tag, text]) => { const n = document.createElement(tag); n.textContent = text; return n; }));
+}
+async function pollState() {
+  try {
+    const res = await fetch(`/overlay/state?key=${encodeURIComponent(key)}`, { cache: 'no-store' });
+    if (res.ok) {
+      const s = await res.json();
+      offset = s.now - Date.now();
+      const r = s.raffle || {}, d = s.drop;
+      if (winnerId === null) winnerId = (r.last && r.last.id) || 0;
+      else if (r.last && r.last.id && r.last.id !== winnerId) {
+        winnerId = r.last.id;
+        if (r.last.status === 'drawn' && r.last.winner) { act('wow', 6, { dance: 6, wave: true }); say('winner', `Победитель: ${r.last.winner.name}!`); }
+      }
+      if (d && d.phase === 'open') extra([['span', 'Промокод: '], ['em', d.code], ['span', `  осталось ${d.left}`]]);
+      else if (d && d.phase === 'countdown') extra([['span', 'Промокод через '], ['b', mmss(d.revealAt - (Date.now() + offset))]]);
+      else if (r.on && r.round) {
+        const left = r.round.endsAt - (Date.now() + offset);
+        extra([['b', mmss(left)], ['span', ' · напиши '], ['em', '!подарок @ник']]);
+        if (left <= 60000 && left > 20000 && warned !== r.round.startedAt) { warned = r.round.startedAt; act('wink', 4); say('raffle', 'Минута до подарка! Пиши !подарок и свой ник.'); }
+      } else extra([['span', 'loomagram.site — наш мессенджер']]);
+    }
+  } catch { /* связи нет: попробуем снова */ }
+  setTimeout(pollState, 1000);
+}
+
+async function loadConfig() {
+  try {
+    const res = await fetch('/overlay/config', { cache: 'no-store' });
+    if (res.ok) {
+      config = await res.json();
+      const stamp = config.resetLikes || 0;
+      if (stamps !== null && stamp !== stamps) { base = seen; likes = 0; reached = 0; glasses = false; queue.length = 0; }
+      stamps = stamp;
+      drawLikes();
+    }
+  } catch { /* остаёмся с тем, что было */ }
+  setTimeout(loadConfig, 3000);
+}
+
+/* ---------- тишина ---------- */
+const IDLE = [['idle1', 'Заходи в Loomagram — это наш мессенджер'], ['idle2', 'Ставь лайки, и я покажу кое-что интересное'], ['idle3', 'Напиши в чат !танец, и я станцую']];
+setInterval(() => {
+  if (!asleep && now() - lastEvent > 120) { asleep = true; say('sleep', 'Что-то тихо… я немножко посплю.'); return; }
+  if (!asleep && !speaking && now() - lastIdle > 75) { lastIdle = now(); const [name, text] = IDLE[idleAt++ % IDLE.length]; say(name, text); act('wink', 3); }
+}, 1000);
+
+/* ---------- рисование ---------- */
+function frame() {
+  const t = now();
+  if (t > moodUntil) mood = 'calm';
+  const dance = t < danceUntil;
+  ctx.clearRect(0, 0, 420, 560);
+  const x = 210 + (dance ? Math.sin(t * 9) * 26 : 0), y = 300 - (dance ? Math.abs(Math.sin(t * 9)) * 34 : 0), r = 150;
+  const pose = { t: asleep ? t * 0.45 : t, mood: asleep ? 'happy' : mood, talk: speaking && !config.mute ? 0.25 + Math.abs(Math.sin(t * 13)) * 0.7 : 0,
+    wave: t < waveUntil ? 1 : 0, tilt: dance ? Math.sin(t * 9) * 0.22 : asleep ? 0.16 : 0, squash: dance ? Math.sin(t * 18) * 0.08 : 0, look: [0.5, -0.1] };
+  loopi(ctx, x, y, r, pose);
+  if (glasses && !asleep) {
+    ctx.save(); ctx.translate(x, y + Math.sin(pose.t * 2.4) * r * 0.05); ctx.rotate(pose.tilt);
+    ctx.fillStyle = '#121214';
+    for (const side of [-1, 1]) { ctx.beginPath(); ctx.roundRect(side * r * 0.39 - r * 0.33, -r * 0.38, r * 0.66, r * 0.42, r * 0.14); ctx.fill(); }
+    ctx.fillRect(-r * 0.12, -r * 0.28, r * 0.24, r * 0.07);
+    ctx.strokeStyle = 'rgba(255,255,255,.7)'; ctx.lineWidth = 6; ctx.lineCap = 'round';
+    for (const side of [-1, 1]) { ctx.beginPath(); ctx.moveTo(side * r * 0.39 - r * 0.2, -r * 0.27); ctx.lineTo(side * r * 0.39 - r * 0.06, -r * 0.31); ctx.stroke(); }
+    ctx.restore();
+  }
+  if (asleep) {
+    ctx.fillStyle = '#fff';
+    for (let i = 0; i < 3; i++) { const p = (t * 0.35 + i / 3) % 1; ctx.globalAlpha = 1 - p; ctx.font = `700 ${28 + p * 34}px Bahnschrift, sans-serif`; ctx.fillText('z', 320 + p * 50, 190 - p * 130); }
+    ctx.globalAlpha = 1;
+  }
+  requestAnimationFrame(frame);
+}
+
+drawLikes();
+loadConfig();
+pollState();
+requestAnimationFrame(frame);
+
+if (test) {
+  const fake = [['like', { likeCount: 200 }], ['gift', { nickname: 'Алина', giftType: 1, repeatEnd: true, repeatCount: 1, diamondCount: 1 }], ['like', { likeCount: 350 }], ['follow', { nickname: 'Дима' }], ['chat', { comment: '!танец' }], ['like', { likeCount: 500 }], ['gift', { nickname: 'Макс', repeatCount: 1, diamondCount: 500 }], ['chat', { comment: '!пк' }], ['like', { likeCount: 1100 }]];
+  let i = 0;
+  setInterval(() => { const [e, d] = fake[i++ % fake.length]; handle(e, d); }, 5000);
+  return;
+}
+(function connect() {
+  const ws = new WebSocket('ws://localhost:21213/');
+  ws.onmessage = (ev) => {
+    let msg;
+    try { msg = JSON.parse(ev.data); } catch { return; }
+    if (msg && typeof msg.event === 'string' && msg.data) handle(msg.event, msg.data);
+  };
+  ws.onclose = () => setTimeout(connect, 3000);
+})();
+})();
+</script>
+</body>
+</html>

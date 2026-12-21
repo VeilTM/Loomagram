@@ -271,3 +271,64 @@ mod tests {
         MISSES.lock().unwrap().remove(&user);
     }
 }
+
+/// Настройки виджетов эфира с пульта: цель по лайкам, характеристики ПК и как часто меняется блок «подарки ⇄ ПК».
+const WIDGET_NUMBERS: [(&str, i64, i64, i64); 3] = [("goal", 1000, 10, 1_000_000), ("swap", 10, 0, 600), ("mute", 0, 0, 1)];
+const WIDGET_TEXTS: [&str; 4] = ["cpu", "gpu", "ram", "os"];
+
+pub fn widgets(db: &Db) -> R<Value> {
+    let stored = db.get("SELECT value FROM settings WHERE name = 'widgets'", p![])?.map(|r| r.str("value").to_string());
+    let mut config: Value = stored.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(|| json!({}));
+    for (name, default, _, _) in WIDGET_NUMBERS {
+        if !config[name].is_i64() {
+            config[name] = json!(default);
+        }
+    }
+    Ok(config)
+}
+
+/// Меняются только присланные поля; числа зажимаются в разумные границы, строки обрезаются.
+pub fn save_widgets(db: &Db, param: impl Fn(&str) -> Option<String>) -> R<Value> {
+    let mut config = widgets(db)?;
+    for (name, _, min, max) in WIDGET_NUMBERS {
+        if let Some(number) = param(name).and_then(|v| v.trim().parse::<i64>().ok()) {
+            config[name] = json!(number.clamp(min, max));
+        }
+    }
+    for name in WIDGET_TEXTS {
+        if let Some(text) = param(name) {
+            config[name] = json!(text.trim().chars().take(40).collect::<String>());
+        }
+    }
+    // «сбросить» — это отметка времени: виджет на эфире видит, что она сменилась, и обнуляет свой счётчик
+    let reset = param("reset").unwrap_or_default();
+    for (name, kind) in [("resetLikes", "likes"), ("resetGifts", "gifts")] {
+        if reset == kind || reset == "all" {
+            config[name] = json!(crate::util::now_ms());
+        }
+    }
+    db.run("INSERT OR REPLACE INTO settings (name, value) VALUES ('widgets', ?)", p![config.to_string()])?;
+    Ok(config)
+}
+
+#[cfg(test)]
+mod widget_tests {
+    use super::*;
+
+    #[test]
+    fn widget_settings_are_clamped_and_kept() {
+        let dir = std::env::temp_dir().join(format!("lg-widgets-{}", std::process::id()));
+        let db = crate::db::open(&dir).unwrap();
+        db.run("DELETE FROM settings WHERE name = 'widgets'", p![]).unwrap();
+        assert_eq!(widgets(&db).unwrap()["goal"], 1000);
+        let saved = save_widgets(&db, |n| match n { "goal" => Some("5".into()), "cpu" => Some(format!("  {}  ", "я".repeat(60))), _ => None }).unwrap();
+        assert_eq!(saved["goal"], 10);
+        assert_eq!(saved["swap"], 10);
+        assert_eq!(saved["cpu"].as_str().unwrap().chars().count(), 40);
+        assert_eq!(widgets(&db).unwrap(), saved);
+        let reset = save_widgets(&db, |n| (n == "reset").then(|| "likes".into())).unwrap();
+        assert!(reset["resetLikes"].as_i64().unwrap() > 0);
+        assert!(reset["resetGifts"].is_null());
+        assert_eq!(reset["goal"], 10);
+    }
+}
