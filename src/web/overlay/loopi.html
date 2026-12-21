@@ -140,6 +140,7 @@ const act = (m, sec, extra = {}) => { mood = m; moodUntil = now() + sec; if (ext
 
 /* ---------- голос: по одной фразе, без имён и названий подарков ---------- */
 const audio = new Audio(), queue = [], last = {};
+audio.volume = 0.65; // громкость голоса: 1 — как записан
 let speaking = false, freeAt = 0;
 function say(name, text, cooldown = 0) {
   if (cooldown && now() - (last[name] || -1e9) < cooldown) return false;
@@ -152,6 +153,7 @@ function say(name, text, cooldown = 0) {
 function show(text) {
   const b = $('bubble');
   b.textContent = text;
+  b.style.fontSize = text.length > 55 ? '36px' : ''; // длинная фраза (характеристики ПК) не должна залезать на счётчик лайков
   b.classList.remove('pop'); void b.offsetWidth; b.classList.add('pop');
 }
 function pump() {
@@ -286,7 +288,11 @@ setInterval(() => {
 }, 1000);
 
 /* ---------- рисование ---------- */
-function frame() {
+let drawnAt = 0;
+function frame(ms) {
+  requestAnimationFrame(frame);
+  if (ms - drawnAt < 29) return; // не чаще 30 кадров: видеокарта нужна игре и эфиру
+  drawnAt = ms;
   const t = now();
   if (t > moodUntil) mood = 'calm';
   const dance = t < danceUntil;
@@ -309,7 +315,6 @@ function frame() {
     for (let i = 0; i < 3; i++) { const p = (t * 0.35 + i / 3) % 1; ctx.globalAlpha = 1 - p; ctx.font = `700 ${28 + p * 34}px Bahnschrift, sans-serif`; ctx.fillText('z', 320 + p * 50, 190 - p * 130); }
     ctx.globalAlpha = 1;
   }
-  requestAnimationFrame(frame);
 }
 
 drawLikes();

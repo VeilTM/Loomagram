@@ -159,6 +159,10 @@ async fn route(ctx: &Arc<Ctx>, addr: SocketAddr, method: Method, uri: Uri, heade
         return match pathname {
             "/overlay/state" => Ok(send_json(200, &crate::promo::state(&ctx.db, now)?)),
             "/overlay/widgets" => Ok(send_json(200, &crate::promo::save_widgets(&ctx.db, param)?)),
+            "/overlay/drop" if param("action").as_deref() == Some("stop") => {
+                crate::promo::stop_drop(&ctx.db, now)?;
+                Ok(send_json(200, &json!({"ok": true})))
+            }
             "/overlay/drop" => {
                 let seconds = param("seconds").and_then(|v| v.parse().ok()).unwrap_or(30);
                 let started = crate::promo::launch_drop(&ctx.db, param("code").as_deref(), seconds, now)?;

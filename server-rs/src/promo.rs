@@ -83,6 +83,12 @@ pub fn launch_drop(db: &Db, code: Option<&str>, seconds: i64, now: i64) -> R<Val
     Ok(json!({"code": row.str("code"), "revealAt": reveal, "reward": reward_name(row.str("kind"), row.str("item"))}))
 }
 
+/// Остановить слив: отсчёт или окно ввода гаснет, а код с остатком мест снова ждёт следующего слива.
+pub fn stop_drop(db: &Db, now: i64) -> R<()> {
+    let gone = db.run("DELETE FROM promo_drops WHERE ends_at > ? AND code IN (SELECT code FROM promo_codes WHERE left > 0)", p![now])?;
+    check(gone.0 > 0, "Сейчас ничего не сливается")
+}
+
 /// Что показывает оверлей: последний слив с отсчётом, кодом (только после открытия) и теми, кто успел.
 pub fn state(db: &Db, now: i64) -> R<Value> {
     let mut v = drop_state(db, now)?;
@@ -256,6 +262,19 @@ mod tests {
         assert_eq!(st["drop"]["phase"], "closed");
         assert_eq!(st["drop"]["winners"].as_array().unwrap().len(), 2);
         assert!(state(&db, t + 120_000).unwrap()["drop"].is_null(), "итог гаснет");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stopped_drop_keeps_the_code_for_later() {
+        let dir = std::env::temp_dir().join(format!("lg-stop-{}", now_ms()));
+        let db = crate::db::open(&dir).unwrap();
+        add_code(&db, Some("prizma-stop"), "gift", "prizma", 2).unwrap();
+        assert!(stop_drop(&db, 1000).is_err(), "останавливать нечего");
+        launch_drop(&db, None, 30, 1000).unwrap();
+        stop_drop(&db, 2000).unwrap();
+        assert!(state(&db, 3000).unwrap()["drop"].is_null());
+        assert_eq!(launch_drop(&db, None, 30, 4000).unwrap()["code"], "PRIZMA-STOP");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

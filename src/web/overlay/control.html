@@ -44,6 +44,8 @@
   <div><b>Слив промокода</b></div>
   <div class="muted">Берётся следующий код из меню сервера. Через сколько секунд откроется:</div>
   <div class="row"><input id="sec" type="number" min="0" max="600" value="30" inputmode="numeric"><button class="main" id="drop">Запустить слив</button></div>
+  <div class="row"><button type="button" class="danger" id="halt">Остановить слив</button></div>
+  <div class="muted">Код не пропадёт: он выйдет при следующем сливе.</div>
 </div>
 <div class="card">
   <div><b>Виджеты</b></div>
@@ -101,6 +103,9 @@
   }));
   $('drop').addEventListener('click', async () => {
     try { const r = await call(`drop?seconds=${encodeURIComponent($('sec').value || 30)}`); say(`Слив запущен: ${r.drop.reward}`); } catch (e) { say(e.message); }
+  });
+  $('halt').addEventListener('click', async () => {
+    try { await call('drop?action=stop'); say('Слив остановлен, код остался'); } catch (e) { say(e.message); }
   });
   const form = $('wf');
   const fill = (config) => { for (const input of form.querySelectorAll('input, select')) input.value = config[input.name] ?? ''; };
