@@ -421,6 +421,32 @@ ALTER TABLE channels ADD COLUMN page_of INTEGER;
 CREATE UNIQUE INDEX channels_page ON channels (page_of) WHERE page_of IS NOT NULL;
 ALTER TABLE reports ADD COLUMN comment_id INTEGER;
 "),
+    (21, "
+ALTER TABLE comments ADD COLUMN reply_to INTEGER REFERENCES comments(id) ON DELETE CASCADE;
+CREATE INDEX comments_reply ON comments (reply_to) WHERE reply_to IS NOT NULL;
+CREATE TABLE comment_likes (
+  comment_id INTEGER NOT NULL REFERENCES comments(id) ON DELETE CASCADE, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  PRIMARY KEY (comment_id, user_id)
+);
+CREATE TABLE notices (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, kind TEXT NOT NULL,
+  actor_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, message_id INTEGER REFERENCES messages(id) ON DELETE CASCADE,
+  comment_id INTEGER REFERENCES comments(id) ON DELETE CASCADE, created_at INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX notices_once ON notices (user_id, kind, actor_id, IFNULL(message_id, 0), IFNULL(comment_id, 0));
+CREATE INDEX notices_message ON notices (message_id);
+CREATE INDEX notices_comment ON notices (comment_id);
+ALTER TABLE users ADD COLUMN notices_seen INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE push_subs (
+  endpoint TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, p256dh TEXT NOT NULL, auth TEXT NOT NULL, created_at INTEGER NOT NULL
+);
+CREATE INDEX push_subs_user ON push_subs (user_id);
+CREATE TABLE referrals (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, inviter_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at INTEGER NOT NULL, rewarded_at INTEGER
+);
+CREATE INDEX referrals_inviter ON referrals (inviter_id);
+"),
 ];
 
 /// Чистит имена, названия и статусы, сохранённые до появления проверки разметки.

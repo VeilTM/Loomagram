@@ -131,6 +131,8 @@ impl Ctx {
             event["nonce"] = n.clone();
         }
         self.to_channel(channel, &event, None)?;
+        self.push_message(channel, &message)?;
+        self.reward_inviter(user_id)?;
         Ok(message)
     }
 
@@ -319,6 +321,7 @@ pub fn handle(ctx: &Arc<Ctx>, conn: &Arc<Conn>, t: &str, req: &Value) -> Option<
                 event["nonce"] = nonce.clone();
             }
             ctx.to_channel(&channel, &event, None)?;
+            ctx.push_message(&channel, &sent)?;
             Ok(json!({"message": sent}))
         })(),
 
@@ -389,6 +392,13 @@ pub fn handle(ctx: &Arc<Ctx>, conn: &Arc<Conn>, t: &str, req: &Value) -> Option<
                     "INSERT INTO reactions (message_id, user_id, emoji, created_at) VALUES (?, ?, ?, ?)",
                     p![mid, uid, emoji, now_ms()],
                 )?;
+            }
+            if channel.opt_str("type") == Some("channel") {
+                if removed == 0 {
+                    ctx.notice(message.int("user_id"), "like", uid, Some(mid), None)?;
+                } else if ctx.db.get("SELECT 1 AS x FROM reactions WHERE message_id = ? AND user_id = ?", p![mid, uid])?.is_none() {
+                    ctx.unnotice("like", uid, Some(mid), None)?;
+                }
             }
             ctx.updated(&channel, mid)
         })(),

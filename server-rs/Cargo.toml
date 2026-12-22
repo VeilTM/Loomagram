@@ -1,6 +1,6 @@
 [package]
 name = "loomagram-server"
-version = "1.19.0"
+version = "1.20.0"
 edition = "2021"
 description = "Loomagram server"
 license-file = "../LICENSE"
@@ -22,6 +22,8 @@ aes-gcm = "0.10"
 base64 = "0.22"
 futures-util = "0.3"
 bytes = "1"
+p256 = { version = "0.13", features = ["ecdh", "ecdsa"] }
+hkdf = "0.12"
 k256 = { version = "0.13", features = ["schnorr"] }
 subtle = "2"
 scrypt = "0.11"

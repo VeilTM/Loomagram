@@ -18,6 +18,7 @@ mod settings;
 mod state;
 mod stickers;
 mod theme;
+mod ui_alerts;
 mod ui_call;
 mod ui_chat;
 mod ui_kit;
@@ -70,6 +71,7 @@ impl eframe::App for App {
             self.back();
         }
         self.focused = !desktop::hidden() && ctx.input(|i| i.viewport().focused.unwrap_or(true));
+        self.alerts_tick();
         match self.screen {
             Screen::Setup | Screen::Login => self.show_auth(ctx),
             Screen::Main => {
@@ -92,6 +94,7 @@ impl eframe::App for App {
         }
         #[cfg(windows)]
         self.show_theater(ctx);
+        self.show_invite(ctx);
         self.show_toasts(ctx);
         #[cfg(target_os = "android")]
         platform::android::sync_keyboard(ctx);

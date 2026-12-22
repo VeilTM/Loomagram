@@ -101,6 +101,14 @@ pub enum Pend {
     Comments { message: i64, older: bool },
     CommentAdded(i64),
     CommentDeleted { message: i64, id: i64 },
+    CommentLiked(i64),
+    /// Один пост: по уведомлению или ссылке.
+    OnePost,
+    Notices,
+    Share,
+    Referral,
+    /// Ответ не важен, а прежний сервер такого запроса и не знает.
+    Silent,
 }
 
 pub enum Img {
@@ -189,6 +197,7 @@ pub struct App {
     pub staff: crate::ui_staff::Staff,
     pub stories: crate::ui_stories::Stories,
     pub feed: crate::ui_feed::Feed,
+    pub alerts: crate::ui_alerts::Alerts,
     pub tray: Option<crate::desktop::Tray>,
     pub start_hidden: bool,
     /// Окно узкое, как на телефоне.
@@ -223,7 +232,7 @@ impl App {
             data: Data::default(), conn: Conn::Connecting, ready: false, selected: None, folder: Folder::All, filter: String::new(), lookup: Default::default(),
             drafts: HashMap::new(), reply_to: None, editing: None, tag: 0, pend: HashMap::new(), images: HashMap::new(),
             image_tags: HashMap::new(), saves: HashMap::new(), plays: HashMap::new(), outside: Default::default(), pasted: None, #[cfg(windows)] videos: HashMap::new(), #[cfg(windows)] theater: None, toasts: vec![], dialogs: Dialogs::default(),
-            last_typing: Instant::now().checked_sub(Duration::from_secs(10)).unwrap_or_else(Instant::now), stick: true, focused: true, ctx, build, call: None, callui: Default::default(), update: None, updating: false, staff: Default::default(), stories: Default::default(), feed: Default::default(), tray: crate::desktop::tray(cc), start_hidden: std::env::args().any(|a| a == "--hidden"), narrow: false, picking: None, drawer: false, ttl: HashMap::new(), send_at: None, voices: Default::default(), settings: crate::settings::load(),
+            last_typing: Instant::now().checked_sub(Duration::from_secs(10)).unwrap_or_else(Instant::now), stick: true, focused: true, ctx, build, call: None, callui: Default::default(), update: None, updating: false, staff: Default::default(), stories: Default::default(), feed: Default::default(), alerts: Default::default(), tray: crate::desktop::tray(cc), start_hidden: std::env::args().any(|a| a == "--hidden"), narrow: false, picking: None, drawer: false, ttl: HashMap::new(), send_at: None, voices: Default::default(), settings: crate::settings::load(),
         };
         app.watch_updates();
         app.ctx.set_zoom_factor(app.settings.scale);
@@ -321,6 +330,9 @@ impl App {
         self.staff = Default::default();
         self.stories = Default::default();
         self.feed = Default::default();
+        self.alerts = Default::default();
+        #[cfg(target_os = "android")]
+        crate::platform::android::push_service(None);
         if let Some(cmd) = self.cmd.take() {
             let _ = cmd.send(Cmd::Stop);
         }
@@ -476,6 +488,7 @@ impl App {
                 Event::Ready(msg) => {
                     self.data.ready(&msg);
                     self.feed.reconnected();
+                    self.alerts.unread = int(&msg, "notices");
                     self.ready = true;
                     self.call_reconnected();
                     self.request("stories", json!({}), Pend::Stories);
@@ -526,6 +539,7 @@ impl App {
                     self.staff_push(&msg);
                     self.story_push(&msg);
                     self.feed_push(&msg);
+                    self.alerts_push(&msg);
                     if kind == "voice_state" {
                         self.voice_changed(int(&msg, "channelId"));
                     }
@@ -644,12 +658,13 @@ impl App {
                         self.forms.error = error;
                     }
                     Pend::EnterCode => self.dialogs.enter_error = error,
-                    Pend::Stories | Pend::StorySeen => {} // сервер без историй или история уже исчезла
+                    Pend::Stories | Pend::StorySeen | Pend::Silent => {} // сервер без историй или история уже исчезла
                     Pend::StoryFile(id) | Pend::StoryPosted(id) => {
                         self.story_failed(id);
                         self.toast(error);
                     }
-                    pend @ (Pend::Feed { .. } | Pend::Comments { .. } | Pend::CommentAdded(_) | Pend::PageInfo(_) | Pend::PageCreated | Pend::PagePosted) => self.feed_failed(pend, error),
+                    Pend::Notices => self.alerts_failed(error),
+                    pend @ (Pend::OnePost | Pend::Feed { .. } | Pend::Comments { .. } | Pend::CommentAdded(_) | Pend::PageInfo(_) | Pend::PageCreated | Pend::PagePosted) => self.feed_failed(pend, error),
                     Pend::VoiceJoin(_) => {
                         self.callui.joined = false;
                         self.call = None; // сервер не пустил: освобождаем микрофон
@@ -779,11 +794,12 @@ impl App {
                 #[cfg(debug_assertions)]
                 self.debug_story();
             }
-            Pend::StorySeen => {}
+            Pend::StorySeen | Pend::Silent => {}
+            pend @ (Pend::Notices | Pend::Share | Pend::Referral) => self.alerts_reply(pend, ok),
             Pend::StoryViews => self.story_viewers(ok["views"].as_array().cloned().unwrap_or_default()),
             Pend::StoryFile(id) => self.story_uploaded(id, &ok),
             Pend::StoryPosted(id) => self.story_posted(id, ok["story"].clone()),
-            pend @ (Pend::Feed { .. } | Pend::Fresh | Pend::PageInfo(_) | Pend::PageGifts(_) | Pend::PageCreated | Pend::PagePosted | Pend::Joined | Pend::Comments { .. } | Pend::CommentAdded(_) | Pend::CommentDeleted { .. }) => self.feed_reply(pend, ok),
+            pend @ (Pend::OnePost | Pend::CommentLiked(_) | Pend::Feed { .. } | Pend::Fresh | Pend::PageInfo(_) | Pend::PageGifts(_) | Pend::PageCreated | Pend::PagePosted | Pend::Joined | Pend::Comments { .. } | Pend::CommentAdded(_) | Pend::CommentDeleted { .. }) => self.feed_reply(pend, ok),
             Pend::Report => self.toast("Жалоба отправлена"),
             Pend::Find => self.dialogs.find = Some(ok["chats"].as_array().cloned().unwrap_or_default()),
             Pend::Users | Pend::Quiet | Pend::Fingerprint | Pend::EnterCode => {

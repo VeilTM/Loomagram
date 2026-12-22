@@ -456,7 +456,7 @@ impl App {
         }
     }
 
-    /// Своего проигрывателя здесь нет: ролик открывается в браузере, показ ждёт.
+    /// В самом окне показать ролик нечем: на телефоне открывается свой проигрыватель, на Linux — браузер. Показ ждёт.
     #[cfg(not(windows))]
     fn story_video(&mut self, ui: &mut egui::Ui, stage: egui::Rect, file: &Value, view: &mut View, _paused: bool) -> (bool, bool, Option<f64>) {
         let button = egui::Rect::from_center_size(stage.center(), egui::vec2(160.0, 40.0));
@@ -764,7 +764,11 @@ impl App {
     /// Файл истории или жалобы не зашифрован: его можно открыть в браузере.
     pub fn browse_file(&self, id: &str) {
         if let Some(session) = &self.session {
-            self.browse(&format!("{}/files/{id}", crate::api::base(&session.url)));
+            let url = format!("{}/files/{id}", crate::api::base(&session.url));
+            #[cfg(target_os = "android")]
+            crate::platform::android::play(&[(url, String::new())], 0);
+            #[cfg(not(target_os = "android"))]
+            self.browse(&url);
         }
     }
 

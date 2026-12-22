@@ -201,7 +201,7 @@ impl Ctx {
         }
     }
 
-    fn mentioned(text: &str, username: &str) -> bool {
+    pub fn mentioned(text: &str, username: &str) -> bool {
         let pattern = format!(r"(?i)(?:^|[^\p{{L}}\p{{N}}_.-])@{}(?:[^\p{{L}}\p{{N}}_-]|$)", regex::escape(username));
         regex::Regex::new(&pattern).map_or(false, |re| re.is_match(text))
     }

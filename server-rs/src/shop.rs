@@ -20,12 +20,12 @@ pub struct Gift {
 }
 
 pub const GIFTS: [Gift; 6] = [
-    Gift { id: "iskra", name: "Искра", color: "#ffb454", rarity: "Обычный", cents: 100, supply: 1000 },
-    Gift { id: "pulsar", name: "Пульсар", color: "#4fd1d9", rarity: "Необычный", cents: 200, supply: 500 },
-    Gift { id: "prizma", name: "Призма", color: "#b57cff", rarity: "Редкий", cents: 500, supply: 200 },
-    Gift { id: "kometa", name: "Комета", color: "#5ba6ff", rarity: "Эпический", cents: 1000, supply: 100 },
-    Gift { id: "avrora", name: "Аврора", color: "#46e3a0", rarity: "Легендарный", cents: 2500, supply: 25 },
-    Gift { id: "singularnost", name: "Сингулярность", color: "#ff5c8a", rarity: "Мифический", cents: 10000, supply: 5 },
+    Gift { id: "iskra", name: "Искра", color: "#ffb454", rarity: "Обычный", cents: 100, supply: 10000 },
+    Gift { id: "pulsar", name: "Пульсар", color: "#4fd1d9", rarity: "Необычный", cents: 200, supply: 5000 },
+    Gift { id: "prizma", name: "Призма", color: "#b57cff", rarity: "Редкий", cents: 500, supply: 2000 },
+    Gift { id: "kometa", name: "Комета", color: "#5ba6ff", rarity: "Эпический", cents: 1000, supply: 1000 },
+    Gift { id: "avrora", name: "Аврора", color: "#46e3a0", rarity: "Легендарный", cents: 2500, supply: 250 },
+    Gift { id: "singularnost", name: "Сингулярность", color: "#ff5c8a", rarity: "Мифический", cents: 10000, supply: 50 },
 ];
 
 pub const BADGE_CENTS: i64 = 300;
@@ -285,6 +285,7 @@ pub fn handle(ctx: &Arc<Ctx>, conn: &Arc<Conn>, t: &str, req: &Value) -> Option<
             check_s(moved.0 == 1, "Этот подарок не ваш", 403)?;
             let _ = ctx.announce_user(to);
             let _ = ctx.announce_user(uid);
+            ctx.notice(to, "gift", uid, None, None)?;
             Ok(empty())
         })(),
 

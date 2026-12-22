@@ -16,6 +16,10 @@ use serde_json::{json, Value};
 const TABS: [(&str, &str); 3] = [("following", "Подписки"), ("popular", "Популярное"), ("videos", "Видео")];
 const POPULAR: usize = 1;
 const VIDEOS: usize = 2;
+/// Без вкладок: поиск, один пост и уведомления открываются кнопками.
+const SEARCH: usize = 3;
+const POST: usize = 4;
+const NOTICES: usize = 5;
 /// Ширина колонки с постами.
 const COLUMN: f32 = 600.0;
 
@@ -57,6 +61,8 @@ struct Comments {
     error: Option<String>,
     draft: String,
     sending: bool,
+    /// Кому отвечаем: номер комментария и имя.
+    reply: Option<(i64, String)>,
 }
 
 #[derive(Default)]
@@ -70,7 +76,11 @@ struct Draft {
 pub struct Feed {
     open: bool,
     tab: usize,
-    tabs: [List; 3],
+    tabs: [List; 5],
+    query: String,
+    asked: String,
+    /// Пост, открытый по уведомлению, и нужны ли сразу его комментарии.
+    post: (i64, bool),
     page: Option<Page>,
     comments: Option<Comments>,
     /// Пост на свою страницу; переживает уход со страницы.
@@ -97,6 +107,7 @@ enum Do {
     Page(i64),
     Open,
     Delete,
+    Share,
 }
 
 fn post_id(post: &Value) -> i64 {
@@ -144,6 +155,10 @@ fn heart(message: &Value, me: i64) -> (usize, bool, String) {
 impl Feed {
     pub fn shown(&self) -> bool {
         self.open || self.page.is_some()
+    }
+
+    pub fn on_notices(&self) -> bool {
+        self.open && self.page.is_none() && self.tab == NOTICES
     }
 
     pub fn commenting(&self) -> bool {
@@ -246,7 +261,10 @@ impl Feed {
 
     fn drop_comment(&mut self, post: i64, id: i64) {
         if let Some(c) = self.panel(post) {
-            c.list.retain(|x| int(x, "id") != id);
+            c.list.retain(|x| int(x, "id") != id && int(x, "replyTo") != id);
+            if c.reply.as_ref().map_or(false, |(to, _)| !c.list.iter().any(|x| int(x, "id") == *to)) {
+                c.reply = None;
+            }
         }
     }
 
@@ -260,6 +278,12 @@ impl Feed {
                 self.set_count(post, &msg["count"]);
                 self.add_comments(post, std::slice::from_ref(&msg["comment"]));
             }
+            "comment_likes" => {
+                let id = int(msg, "id");
+                if let Some(one) = self.panel(int(msg, "messageId")).and_then(|c| c.list.iter_mut().find(|x| int(x, "id") == id)) {
+                    one["likes"] = msg["likes"].clone();
+                }
+            }
             "comment_deleted" => {
                 self.set_count(int(msg, "messageId"), &msg["count"]);
                 self.drop_comment(int(msg, "messageId"), int(msg, "id"));
@@ -267,6 +291,13 @@ impl Feed {
             _ => {}
         }
     }
+}
+
+/// Порядок показа: под комментарием его ответы; ответ, чей комментарий ещё не подгружен, стоит сам по себе.
+fn threads(list: &[Value]) -> Vec<(&Value, bool)> {
+    let known = |id: i64| id > 0 && list.iter().any(|x| int(x, "id") == id);
+    let roots = list.iter().filter(|c| !known(int(c, "replyTo")));
+    roots.flat_map(|c| std::iter::once((c, false)).chain(list.iter().filter(|r| int(r, "replyTo") == int(c, "id")).map(|r| (r, true)))).collect()
 }
 
 /// Подписчики с учётом того, что человек подписался или отписался уже после ответа сервера.
@@ -326,7 +357,22 @@ impl App {
     pub fn open_feed(&mut self) {
         self.feed.leave();
         self.feed.open = true;
-        self.open_tab(self.feed.tab);
+        self.open_tab(if self.alerts.unread > 0 { NOTICES } else if self.feed.tab < SEARCH { self.feed.tab } else { 0 });
+    }
+
+    pub fn search_posts(&mut self, query: String) {
+        self.feed.leave();
+        self.feed.open = true;
+        self.feed.query = query;
+        self.open_tab(SEARCH);
+    }
+
+    pub fn open_post(&mut self, id: i64, comments: bool) {
+        self.feed.leave();
+        self.feed.open = true;
+        self.feed.post = (id, comments);
+        self.feed.tabs[POST] = List::default();
+        self.open_tab(POST);
     }
 
     /// Вкладка каждый раз обновляется; прежние посты видны, пока не придёт ответ.
@@ -334,6 +380,14 @@ impl App {
         self.feed.tab = tab;
         self.feed.comments = None;
         (self.feed.clip, self.feed.paused) = (0, false);
+        if tab == NOTICES {
+            self.open_notices();
+            return;
+        }
+        if tab == SEARCH {
+            self.feed.asked = self.feed.query.trim().to_string();
+            self.feed.tabs[SEARCH].posts.clear();
+        }
         let list = &mut self.feed.tabs[tab];
         (list.loaded, list.error) = (false, None);
     }
@@ -352,16 +406,31 @@ impl App {
             let place = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), theme::TAP));
             ui.painter().rect_filled(place, theme::ROUND, theme::HOVER);
         }
+        let place = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), theme::TAP));
         if ui_kit::row(ui, Icon::Feed, "Лента", theme::TEXT) {
             self.open_feed();
+        }
+        if self.alerts.unread > 0 {
+            let spot = place.right_center() - vec2(20.0, 0.0);
+            ui.painter().circle_filled(spot, 9.0, theme::ACCENT);
+            ui.painter().text(spot, egui::Align2::CENTER_CENTER, self.alerts.unread.min(99), FontId::new(11.0, theme::bold()), theme::ACCENT_INK);
         }
     }
 
     fn pull_posts(&mut self, src: Src, end: bool) {
+        if src == Src::Tab(SEARCH) && self.feed.asked.chars().count() < 2 {
+            return;
+        }
+        let (query, post) = (self.feed.asked.clone(), self.feed.post.0);
         let Some(list) = self.feed.list(src).filter(|l| l.wants(end)) else { return };
         list.busy = true;
         let first = !list.loaded;
+        if src == Src::Tab(POST) {
+            self.request("post", json!({ "messageId": post }), Pend::OnePost);
+            return;
+        }
         let mut data = match src {
+            Src::Tab(SEARCH) => json!({ "tab": "search", "q": query }),
             Src::Tab(i) => json!({ "tab": TABS[i].0 }),
             Src::Page(user) => json!({ "tab": "page", "userId": user }),
         };
@@ -385,19 +454,39 @@ impl App {
             self.show_page(ui);
             return;
         }
+        let mut go = (false, false);
         top_bar(ui, |ui| {
             if self.narrow && ui_kit::icon_button(ui, Icon::Back, theme::TAP, Look::Ghost).on_hover_text("К чатам").clicked() {
                 self.feed.leave();
             }
             ui.add_space(4.0);
-            ui.spacing_mut().item_spacing.x = 20.0;
-            for (i, (_, label)) in TABS.iter().enumerate() {
-                if ui_kit::tab(ui, label, 0, self.feed.tab == i) {
-                    self.open_tab(i);
-                }
-            }
+            ui.spacing_mut().item_spacing.x = if self.narrow { 12.0 } else { 20.0 };
+            // на узком телефоне вкладки прокручиваются: поиск и уведомления должны быть видны всегда
+            let room = ui.available_width() - 2.0 * theme::TAP - 12.0;
+            egui::ScrollArea::horizontal().id_salt("feed-tabs").max_width(room).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
+                ui.horizontal_centered(|ui| {
+                    for (i, (_, label)) in TABS.iter().enumerate() {
+                        if ui_kit::tab(ui, label, 0, self.feed.tab == i) {
+                            self.open_tab(i);
+                        }
+                    }
+                });
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| go = self.alert_buttons(ui));
         });
+        if go.0 {
+            self.search_posts(String::new());
+        } else if go.1 {
+            self.open_tab(NOTICES);
+        }
         let tab = self.feed.tab;
+        if tab == NOTICES {
+            egui::ScrollArea::vertical().id_salt("notices").auto_shrink([false, false]).show(ui, |ui| {
+                ui.add_space(8.0);
+                column(ui, |ui| self.show_notices(ui));
+            });
+            return;
+        }
         self.pull_posts(Src::Tab(tab), false);
         if tab == VIDEOS {
             self.show_clips(ui);
@@ -405,9 +494,36 @@ impl App {
         }
         egui::ScrollArea::vertical().id_salt(("posts", tab)).auto_shrink([false, false]).show(ui, |ui| {
             column(ui, |ui| {
+                if tab == SEARCH {
+                    ui.add_space(12.0);
+                    let mut query = std::mem::take(&mut self.feed.query);
+                    let field = ui_kit::field(ui, &mut query, "Слово или #хештег");
+                    if self.feed.asked.is_empty() && query.is_empty() && !ui.ctx().wants_keyboard_input() {
+                        field.request_focus();
+                    }
+                    self.feed.query = query;
+                    // ищем, когда человек перестал печатать
+                    let now = ui.input(|i| i.time);
+                    if field.changed() {
+                        self.feed.turned = now;
+                    }
+                    if self.feed.query.trim() != self.feed.asked {
+                        if now - self.feed.turned > 0.4 {
+                            self.open_tab(SEARCH);
+                        } else {
+                            ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+                        }
+                    }
+                    if self.feed.asked.chars().count() < 2 {
+                        ui_kit::empty(ui, "Поиск по постам", "Введите хотя бы две буквы");
+                        return;
+                    }
+                }
                 let list = &self.feed.tabs[tab];
                 if !list.loaded || !list.posts.is_empty() {
                     self.show_posts(ui, Src::Tab(tab), true);
+                } else if tab == SEARCH {
+                    ui_kit::empty(ui, "Ничего не нашлось", "Попробуйте другое слово или хештег");
                 } else if tab == POPULAR {
                     ui_kit::empty(ui, "Постов пока нет", "Здесь будут посты открытых каналов и страниц");
                 } else {
@@ -485,6 +601,9 @@ impl App {
                     if !text(m, "text").is_empty() && ui_kit::row(ui, Icon::Copy, "Копировать текст", theme::TEXT) {
                         out.push(Do::Chat(Act::Copy(text(m, "text").to_string())));
                     }
+                    if ui_kit::row(ui, Icon::Clip, "Поделиться ссылкой", theme::TEXT) {
+                        out.push(Do::Share);
+                    }
                     if crate::ui_stories::is_video(&m["file"]) && ui_kit::row(ui, Icon::Download, "Сохранить видео", theme::TEXT) {
                         out.push(Do::Chat(Act::Save(m["file"].clone())));
                     }
@@ -507,7 +626,7 @@ impl App {
         let mut acts = vec![];
         self.attachments(ui, m, theme::MUTED, true, &mut acts);
         out.extend(acts.into_iter().map(Do::Chat));
-        // своего проигрывателя на телефоне нет: пост не зашифрован, ролик открывается в браузере
+        // на телефоне ролик открывается отдельным экраном: посты не зашифрованы, и он играет прямо с сервера
         if cfg!(any(target_os = "android", target_arch = "wasm32")) && crate::ui_stories::is_video(&m["file"]) && ui_kit::soft(ui, "Смотреть видео").clicked() {
             self.browse_file(text(&m["file"], "id"));
         }
@@ -545,6 +664,7 @@ impl App {
             Do::Page(user) => self.open_profile(user),
             Do::Open if self.following(channel) => self.select(channel),
             Do::Open => self.toast("Подпишитесь, чтобы открыть канал"),
+            Do::Share => self.share_post(id),
             Do::Delete => self.quiet("delete", json!({ "messageId": id })),
         }
     }
@@ -731,15 +851,33 @@ impl App {
         stage
     }
 
-    /// Своего проигрывателя здесь нет: ролик открывается в браузере, как и в историях.
+    /// В самом окне показать ролик нечем: на телефоне открывается свой проигрыватель, на Linux — браузер.
     #[cfg(not(windows))]
     fn clip_stage(&mut self, ui: &mut egui::Ui, room: Rect, file: &Value) -> Rect {
         let stage = crate::ui_stories::fit(room, vec2(9.0, 16.0));
         ui.painter().rect(stage, theme::ROUND_ROW, theme::DEEP, Stroke::new(1.0_f32, theme::LINE));
         if ui.put(Rect::from_center_size(stage.center(), vec2(160.0, 44.0)), egui::Button::new("Смотреть видео")).clicked() {
+            #[cfg(target_os = "android")]
+            self.play_clips();
+            #[cfg(not(target_os = "android"))]
             self.browse_file(text(file, "id"));
         }
+        #[cfg(target_os = "android")]
+        let _ = file;
         stage
+    }
+
+    /// Все загруженные ролики подряд: дальше листает проигрыватель.
+    #[cfg(target_os = "android")]
+    fn play_clips(&mut self) {
+        let Some(base) = self.session.as_ref().map(|s| crate::api::base(&s.url)) else { return };
+        let clip = |p: &Value| {
+            let body = ui_chat::plain(text(&p["message"], "text")).replace('\n', " ");
+            let name = self.data.title(&p["channel"]);
+            (format!("{base}/files/{}", text(&p["message"]["file"], "id")), if body.is_empty() { name } else { format!("{name}: {body}") })
+        };
+        let clips: Vec<(String, String)> = self.feed.tabs[VIDEOS].posts.iter().map(clip).collect();
+        crate::platform::android::play(&clips, self.feed.clip);
     }
 
     /* ---------- страница человека ---------- */
@@ -832,6 +970,9 @@ impl App {
                 });
             } else if id > 0 && ui_kit::primary_short(ui, "Подписаться", true) {
                 self.follow(id);
+            }
+            if ui_kit::soft(ui, "Поделиться").clicked() {
+                self.request("share", json!({ "userId": user }), Pend::Share);
             }
             if ui_kit::soft(ui, "Написать").clicked() {
                 self.request("open_dm", json!({ "userId": user }), Pend::Open);
@@ -951,6 +1092,17 @@ impl App {
             });
         });
         egui::TopBottomPanel::bottom("comment-field").frame(egui::Frame::none().inner_margin(egui::Margin::same(12.0))).show_inside(ui, |ui| {
+            if let Some((_, name)) = &c.reply {
+                let line = format!("Ответ: {name}");
+                let cancel = ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                    let cancel = ui_kit::icon_button(ui, Icon::Close, 28.0, Look::Ghost).on_hover_text("Не отвечать").clicked();
+                    ui.with_layout(Layout::left_to_right(Align::Min), |ui| ui.add(egui::Label::new(RichText::new(line).size(13.0).color(theme::MUTED)).truncate()));
+                    cancel
+                });
+                if cancel.inner {
+                    c.reply = None;
+                }
+            }
             ui.horizontal(|ui| {
                 let width = ui.available_width() - theme::TAP - ui.spacing().item_spacing.x;
                 let field = ui.allocate_ui(vec2(width, theme::TAP), |ui| ui_kit::field(ui, &mut c.draft, "Комментарий")).inner;
@@ -977,8 +1129,19 @@ impl App {
                 if c.more && !c.busy && c.error.is_none() {
                     load = ui_kit::text_link(ui, "Показать ранее");
                 }
-                for one in &c.list {
-                    ui.push_id(int(one, "id"), |ui| self.show_comment(ui, one, runs, &mut page));
+                for (one, nested) in threads(&c.list) {
+                    ui.push_id(int(one, "id"), |ui| {
+                        ui.horizontal_top(|ui| {
+                            if nested {
+                                ui.add_space(32.0);
+                            }
+                            ui.vertical(|ui| {
+                                if self.show_comment(ui, one, runs, &mut page) {
+                                    c.reply = Some((int(one, "id"), self.data.user_name(int(one, "userId"))));
+                                }
+                            });
+                        });
+                    });
                 }
                 if c.busy || c.error.is_some() {
                     load |= tail(ui, c.busy, c.error.as_deref());
@@ -998,7 +1161,7 @@ impl App {
         }
         if send {
             c.sending = true;
-            self.request("comment_add", json!({ "messageId": id, "text": c.draft.trim() }), Pend::CommentAdded(id));
+            self.request("comment_add", json!({ "messageId": id, "text": c.draft.trim(), "replyTo": c.reply.as_ref().map(|(to, _)| *to) }), Pend::CommentAdded(id));
         }
         if !close {
             self.feed.comments = Some(c);
@@ -1008,7 +1171,9 @@ impl App {
         }
     }
 
-    fn show_comment(&mut self, ui: &mut egui::Ui, one: &Value, runs: bool, page: &mut Option<i64>) {
+    /// -> нажали ли «Ответить».
+    fn show_comment(&mut self, ui: &mut egui::Ui, one: &Value, runs: bool, page: &mut Option<i64>) -> bool {
+        let mut reply = false;
         let (id, user) = (int(one, "id"), int(one, "userId"));
         let name = self.data.user_name(user);
         let color = theme::color(self.data.users.get(&user).and_then(|u| u["color"].as_str()));
@@ -1037,11 +1202,30 @@ impl App {
                     });
                 });
                 ui.add(egui::Label::new(&*ui_chat::plain(text(one, "text"))).wrap());
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 12.0;
+                    let link = |label: String, ink| egui::Label::new(RichText::new(label).size(12.0).color(ink)).sense(Sense::click());
+                    reply = ui.add(link("Ответить".into(), theme::MUTED)).on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
+                    // прежний сервер лайков у комментариев не знает
+                    if let Some(likes) = one["likes"].as_i64() {
+                        let liked = flag(one, "liked");
+                        let (rect, press) = ui.allocate_exact_size(vec2(if likes > 0 { 36.0 } else { 20.0 }, 24.0), Sense::click());
+                        let ink = if liked { theme::ACCENT_TEXT } else if press.hovered() { theme::TEXT } else { theme::MUTED };
+                        ui_kit::paint(ui, rect.left_center() + vec2(8.0, 0.0), 14.0, if liked { Icon::HeartFull } else { Icon::Heart }, ink);
+                        if likes > 0 {
+                            ui.painter().text(rect.left_center() + vec2(20.0, 0.0), egui::Align2::LEFT_CENTER, likes, FontId::proportional(12.0), ink);
+                        }
+                        if press.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Нравится").clicked() {
+                            self.request("comment_like", json!({ "id": id }), Pend::CommentLiked(int(one, "messageId")));
+                        }
+                    }
+                });
             });
             if open {
                 *page = Some(user);
             }
         });
+        reply
     }
 
     /* ---------- ответы сервера ---------- */
@@ -1055,6 +1239,19 @@ impl App {
             Pend::Feed { list, first } => {
                 if let Some(list) = self.feed.list(list) {
                     list.take(&ok, first);
+                }
+            }
+            Pend::OnePost => {
+                let post = ok["post"].clone();
+                self.feed.tabs[POST].take(&json!({ "posts": [post] }), true);
+                if std::mem::take(&mut self.feed.post.1) && post["message"].is_object() {
+                    self.do_post(&post, Do::Comments);
+                }
+            }
+            Pend::CommentLiked(message) => {
+                let fresh = &ok["comment"];
+                if let Some(one) = self.feed.panel(message).and_then(|c| c.list.iter_mut().find(|x| int(x, "id") == int(fresh, "id"))) {
+                    *one = fresh.clone();
                 }
             }
             Pend::Fresh if ok["message"].is_object() => {
@@ -1109,6 +1306,7 @@ impl App {
             Pend::CommentAdded(message) => {
                 if let Some(c) = self.feed.panel(message) {
                     c.sending = false;
+                    c.reply = None;
                     c.draft.clear();
                 }
                 self.count_comments(message, &ok["count"]);
@@ -1136,6 +1334,10 @@ impl App {
                 if let Some(list) = self.feed.list(list) {
                     (list.busy, list.error) = (false, Some(error));
                 }
+            }
+            Pend::OnePost => {
+                let list = &mut self.feed.tabs[POST];
+                (list.busy, list.error) = (false, Some(error));
             }
             Pend::Comments { message, .. } => {
                 if let Some(c) = self.feed.panel(message) {

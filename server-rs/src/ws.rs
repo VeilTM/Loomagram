@@ -114,6 +114,7 @@ fn authenticate(ctx: &Arc<Ctx>, pre: &Pre, request: &Value) -> Option<Arc<Conn>>
         bot: !user.is_null("bot_owner"),
         media,
         camera: media && request.get("camera") == Some(&json!(1)),
+        active: std::sync::atomic::AtomicBool::new(false),
         voice_channel: Mutex::new(None),
         tx: pre.tx.clone(),
         pending: pre.pending.clone(),
@@ -127,7 +128,7 @@ fn authenticate(ctx: &Arc<Ctx>, pre: &Pre, request: &Value) -> Option<Arc<Conn>>
             "t": "ready", "me": me, "users": ctx.list_users()?, "channels": ctx.list_channels(uid)?,
             "voice": ctx.voice_snapshot(uid)?, "blocked": ctx.blocked_by(uid)?,
             "media": 1, // сервер умеет пересылать звук и экран
-            "e2e": 1, "camera": 1,
+            "e2e": 1, "camera": 1, "notices": ctx.unread_notices(uid)?,
         }))
     })();
     match ready {

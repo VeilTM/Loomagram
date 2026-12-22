@@ -7,7 +7,7 @@
   const MAX_FILE = 50 * 1024 * 1024;
   const TABS = [['following', 'Подписки'], ['popular', 'Популярное'], ['videos', 'Видео']];
 
-  let view = null; // {tab, userId, posts, next, loading, loaded, error, info, gifts}
+  let view = null; // {tab, userId, postId, q, posts, next, loading, loaded, error, info, gifts}
   let panel = null; // открытое окно комментариев
   let quiet = false; // чат открывается сам, а не по выбору человека: ленту не закрываем
   let sound = false;
@@ -24,8 +24,8 @@
 
   /* ---------- открытие и загрузка ---------- */
 
-  function open(tab, userId) {
-    view = { tab: tab || 'following', userId, posts: [], next: null, loading: false, loaded: false, error: '', info: null, gifts: null };
+  function open(tab, userId, more) {
+    view = { tab: tab || 'following', userId, ...more, posts: [], next: null, loading: false, loaded: false, error: '', info: null, gifts: null };
     VG.closePopover();
     VG.sidebar.closeDrawer();
     document.body.classList.remove('list-view');
@@ -48,7 +48,11 @@
     VG.render('rail', 'social');
     load();
     if (userId) loadPage(view);
+    if (view.tab === 'notices') VG.alerts.seen();
   }
+
+  const search = (q) => open('search', null, { q: q || '' });
+  const openPost = (postId, withComments) => open('post', null, { postId, withComments });
 
   const openPage = (userId) => open('page', userId);
 
@@ -65,22 +69,30 @@
 
   function head() {
     const back = el('button', { type: 'button', class: 'icon-btn phone-back', 'aria-label': 'К списку чатов', text: '‹', onclick: () => document.body.classList.add('list-view') });
-    const title = view.userId
-      ? el('h1', { text: view.userId === store.me.id ? 'Моя страница' : 'Страница' })
+    const title = view.userId || view.postId
+      ? el('h1', { text: view.postId ? 'Пост' : view.userId === store.me.id ? 'Моя страница' : 'Страница' })
       : el('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Лента' }, TABS.map(([key, text]) => el('button', {
         type: 'button', role: 'tab', 'aria-selected': String(view.tab === key), text, onclick: () => open(key),
       })));
-    return el('header', { class: 'social-head' }, back, title, iconButton('close', 'Закрыть', () => { close(); document.body.classList.add('list-view'); }));
+    const news = VG.alerts.unread();
+    return el('header', { class: 'social-head' }, back, title,
+      iconButton('search', 'Поиск по постам', () => search(), view.tab === 'search' ? 'active' : ''),
+      el('span', { class: 'bell' }, iconButton('bell', 'Уведомления', () => open('notices'), view.tab === 'notices' ? 'active' : ''), news ? el('span', { class: 'badge', text: news > 99 ? '99+' : String(news) }) : null),
+      iconButton('close', 'Закрыть', () => { close(); document.body.classList.add('list-view'); }));
   }
 
   async function load() {
     const v = view;
     if (!v || v.loading || (v.loaded && !v.next)) return;
+    if (v.tab === 'search' && v.q.trim().length < 2) return;
     v.loading = true;
     v.error = '';
     VG.render('social');
     try {
-      const reply = await net.request('feed', { tab: v.tab, userId: v.userId, cursor: v.next ?? undefined });
+      const reply = v.tab === 'notices' ? await net.request('notices', { before: v.next ?? undefined }).then((r) => ({ posts: [], notices: r.items, next: r.hasMore ? r.items.at(-1).id : null }))
+        : v.postId ? await net.request('post', { messageId: v.postId }).then((r) => ({ posts: [r.post], next: null }))
+          : await net.request('feed', { tab: v.tab, userId: v.userId, q: v.q, cursor: v.next ?? undefined });
+      if (reply.notices) v.notices = [...(v.notices || []), ...reply.notices];
       const known = new Set(v.posts.map((p) => p.message.id));
       v.posts.push(...reply.posts.filter((p) => !known.has(p.message.id)));
       v.next = reply.next;
@@ -91,7 +103,10 @@
       v.loaded = true;
     }
     v.loading = false;
-    if (view === v) VG.render('social');
+    if (view !== v) return;
+    VG.render('social');
+    if (v.withComments && v.posts[0]) comments(v.posts[0].message, mineTo(v.posts[0].channel));
+    v.withComments = false;
   }
 
   async function loadPage(v) {
@@ -148,6 +163,7 @@
     VG.sidebar.menu(anchor, [
       store.channels.has(channel.id) && ['message', 'Открыть в канале', () => VG.chat.jumpTo(channel.id, message.id)],
       message.text && ['copy', 'Копировать текст', () => VG.copy(message.text)],
+      ['link', 'Поделиться ссылкой', () => VG.alerts.share({ messageId: message.id }, VG.plain(message.text || '').slice(0, 100))],
       (own || mineTo(channel)) && ['trash', 'Удалить пост', async () => {
         if (await VG.confirmDialog('Удалить пост?', 'Он исчезнет у всех вместе с комментариями.', 'Удалить')) net.request('delete', { messageId: message.id }).catch(fail);
       }, true],
@@ -170,6 +186,8 @@
     return el('button', { type: 'button', class: 'act', 'aria-label': `Комментарии: ${message.comments || 0}`, onclick: () => comments(message, mineTo(channel)) },
       icon('message', 20), el('span', { text: message.comments || '' }));
   }
+
+  const shareButton = (message) => el('button', { type: 'button', class: 'act', title: 'Поделиться', 'aria-label': 'Поделиться', onclick: () => VG.alerts.share({ messageId: message.id }, VG.plain(message.text || '').slice(0, 100)) }, icon('link', 20));
 
   function followButton(channel, always) {
     if (channel.ownerId === store.me.id || (channel.joined && !always)) return null;
@@ -207,7 +225,7 @@
         message.preview ? VG.extras.linkCard(message.preview) : null,
         el('footer', { class: 'post-foot' })),
       update: (node) => node.querySelector('.post-foot').replaceChildren(
-        likeButton(message), commentButton(message, channel),
+        likeButton(message), commentButton(message, channel), shareButton(message),
         ...(message.reactions || []).filter((r) => r.emoji !== HEART).map((r) => el('button', {
           type: 'button', class: 'reaction' + (r.userIds.includes(store.me.id) ? ' mine' : ''), onclick: () => react(message, r.emoji),
         }, el('span', { text: r.emoji }), el('b', { text: String(r.userIds.length) })))),
@@ -247,7 +265,7 @@
           video.muted = !sound;
           VG.render('social');
         });
-        node.querySelector('.clip-side').replaceChildren(likeButton(message), commentButton(message, channel), mute, iconButton('more', 'Ещё', (e) => menuFor(e.currentTarget, post)));
+        node.querySelector('.clip-side').replaceChildren(likeButton(message), commentButton(message, channel), shareButton(message), mute, iconButton('more', 'Ещё', (e) => menuFor(e.currentTarget, post)));
         const follower = followButton(channel);
         node.querySelector('.clip-info').replaceChildren(el('div', { class: 'row' }, source(channel, 32), ...(follower ? [follower] : [])),
           ...(message.text ? [el('p', { text: VG.plain(message.text) })] : []));
@@ -262,11 +280,18 @@
     const older = el('button', { type: 'button', class: 'link-btn', text: 'Показать ранние', hidden: true, onclick: () => fetchPage() });
     const input = el('textarea', { rows: '1', maxlength: '1000', placeholder: 'Комментарий…', 'aria-label': 'Комментарий' });
     const send = el('button', { type: 'submit', class: 'btn btn-primary', text: 'Отправить' });
-    const form = el('form', { class: 'comment-form' }, input, send);
+    const answering = el('div', { class: 'comment-to', hidden: true });
+    const form = el('form', { class: 'comment-form' }, answering, input, send);
     const items = new Map();
     let loaded = false;
+    let target = null;
 
-    const paint = () => reconcile(list, items.size ? [...items.values()].sort((a, b) => a.id - b.id).map(row)
+    // ответы стоят под своим комментарием; если он ещё не подгружен — на общем уровне
+    const thread = () => {
+      const all = [...items.values()].sort((a, b) => a.id - b.id);
+      return all.filter((c) => !items.has(c.replyTo)).flatMap((c) => [c, ...all.filter((r) => r.replyTo === c.id)]);
+    };
+    const paint = () => reconcile(list, items.size ? thread().map(row)
       : [{ key: 'none', sig: String(loaded), make: () => el('p', { class: 'list-empty', text: loaded ? 'Комментариев пока нет. Напишите первый.' : 'Загружаю…' }) }]);
 
     function row(c) {
@@ -274,17 +299,36 @@
       const own = c.userId === store.me.id;
       return {
         key: 'k' + c.id,
-        sig: JSON.stringify([user.displayName, user.avatarFileId, user.color]),
-        make: () => el('article', { class: 'comment' }, avatar(user, { size: 32 }),
+        sig: JSON.stringify([user.displayName, user.avatarFileId, user.color, c.likes, c.liked, items.has(c.replyTo)]),
+        make: () => el('article', { class: 'comment' + (items.has(c.replyTo) ? ' nested' : '') }, avatar(user, { size: items.has(c.replyTo) ? 24 : 32 }),
           el('div', {}, el('header', {}, el('button', { type: 'button', class: 'comment-name', text: user.displayName, onclick: () => { dialog.close(); openPage(c.userId); } }),
-            el('time', { text: VG.when(c.createdAt) })), el('p', {}, VG.format(c.text))),
+            el('time', { text: VG.when(c.createdAt) })), el('p', {}, VG.format(c.text)),
+            el('footer', {}, el('button', { type: 'button', class: 'comment-act', text: 'Ответить', onclick: () => answer(c) }),
+              el('button', { type: 'button', class: 'comment-act' + (c.liked ? ' liked' : ''), 'aria-pressed': String(Boolean(c.liked)), 'aria-label': `Нравится: ${c.likes || 0}`, onclick: () => like(c) }, icon('heart', 14), c.likes ? String(c.likes) : null))),
           own || manage ? iconButton('trash', 'Удалить комментарий', () => drop(c), 'small') : iconButton('warn', 'Пожаловаться', () => VG.admin.report(c.userId, null, null, c), 'small')),
       };
     }
 
+    function answer(c) {
+      target = c;
+      answering.hidden = !c;
+      answering.replaceChildren(...(c ? [el('span', { text: `Ответ: ${store.user(c.userId).displayName}` }), iconButton('close', 'Не отвечать', () => answer(null), 'small')] : []));
+      if (c) input.focus();
+    }
+
+    function like(c) {
+      net.request('comment_like', { id: c.id }).then(({ comment }) => { items.set(comment.id, comment); paint(); }).catch(fail);
+    }
+
+    function remove(id) {
+      for (const c of [...items.values()]) if (c.id === id || c.replyTo === id) items.delete(c.id);
+      if (target && !items.has(target.id)) answer(null);
+      paint();
+    }
+
     async function drop(c) {
       if (!(await VG.confirmDialog('Удалить комментарий?', `«${c.text.slice(0, 120)}»`, 'Удалить'))) return;
-      net.request('comment_delete', { id: c.id }).then(({ count }) => { items.delete(c.id); paint(); patch(message.id, { comments: count }); }).catch(fail);
+      net.request('comment_delete', { id: c.id }).then(({ count }) => { remove(c.id); patch(message.id, { comments: count }); }).catch(fail);
     }
 
     async function fetchPage() {
@@ -307,10 +351,11 @@
       if (!text || send.disabled) return;
       send.disabled = true;
       try {
-        const { comment, count } = await net.request('comment_add', { messageId: message.id, text });
+        const { comment, count } = await net.request('comment_add', { messageId: message.id, text, replyTo: target?.id });
         input.value = '';
+        answer(null);
         panel?.add(comment);
-        list.scrollTop = list.scrollHeight;
+        if (!comment.replyTo) list.scrollTop = list.scrollHeight;
         patch(message.id, { comments: count });
       } catch (error) { fail(error); }
       send.disabled = false;
@@ -327,7 +372,8 @@
     panel = {
       messageId: message.id,
       add: (c) => { items.set(c.id, c); paint(); },
-      remove: (id) => { items.delete(id); paint(); },
+      remove,
+      likes: (id, likes) => { if (items.has(id)) { items.set(id, { ...items.get(id), likes }); paint(); } },
       close: dialog.close,
     };
     paint();
@@ -416,18 +462,36 @@
           el('span', {}, el('b', { text: String(info?.posts ?? 0) }), ` ${VG.plural(info?.posts ?? 0, 'пост', 'поста', 'постов')}`),
           el('div', { class: 'row' }, ...(self
             ? [button('Изменить профиль', '', () => VG.dialogs.profile())]
-            : [info?.page ? followButton(info.page, true) : null, button('Написать', '', () => VG.sidebar.openDm(user.id)), button('Подарить', '', () => VG.dialogs.shop(user.id))]).filter(Boolean))),
+            : [info?.page ? followButton(info.page, true) : null, button('Написать', '', () => VG.sidebar.openDm(user.id)), button('Подарить', '', () => VG.dialogs.shop(user.id))]).filter(Boolean), iconButton('link', 'Ссылка на страницу', () => VG.alerts.share({ userId: user.id }, user.displayName)))),
         gifts?.length ? el('div', { class: 'page-gifts', role: 'group', 'aria-label': 'Подарки' }, gifts.map((g) => VG.dialogs.giftArt(g.gift, g.color, 72, g.serial, true))) : null),
     };
   }
 
   /* ---------- отрисовка ---------- */
 
+  function finder() {
+    const input = el('input', { type: 'search', value: view.q, maxlength: '100', placeholder: 'Слово или #хештег', 'aria-label': 'Поиск по постам' });
+    let timer = 0;
+    input.addEventListener('input', () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (view?.tab !== 'search') return;
+        view = { ...view, q: input.value, posts: [], next: null, loaded: false, loading: false, error: '' };
+        VG.render('social');
+        load();
+      }, 350);
+    });
+    setTimeout(() => input.focus(), 0);
+    return el('div', { class: 'finder' }, input);
+  }
+
   function emptyItem() {
     const own = view.userId === store.me.id;
-    const [title, text, action] = view.error ? ['Не загрузилось', view.error, button('Повторить', '', () => open(view.tab, view.userId))]
+    const [title, text, action] = view.error ? ['Не загрузилось', view.error, button('Повторить', '', () => open(view.tab, view.userId, { q: view.q, postId: view.postId }))]
       : view.tab === 'following' ? ['Подписок пока нет', 'Здесь появятся посты каналов и людей, на которых вы подписаны.', button('Открыть популярное', '', () => open('popular'))]
         : view.tab === 'videos' ? ['Видео пока нет', 'Здесь появятся ролики из открытых каналов и со страниц людей.', null]
+          : view.tab === 'notices' ? ['Пока ничего нового', 'Здесь появятся отметки «нравится», комментарии и новые подписчики.', null]
+          : view.tab === 'search' ? ['Ничего не нашлось', 'Попробуйте другое слово или хештег.', null]
           : view.tab === 'page' ? ['Постов пока нет', own ? 'Напишите первый пост: его увидят ваши подписчики.' : 'Когда человек что-нибудь опубликует, это появится здесь.', null]
             : ['Пока тихо', 'Здесь появятся самые обсуждаемые посты за месяц.', null];
     return { key: 'empty', sig: title + text, make: () => el('div', { class: 'social-empty' }, el('h3', { text: title }), el('p', { text }), action) };
@@ -435,12 +499,20 @@
 
   function render() {
     if (!view || !store.me) return;
-    const body = $('social').lastChild;
+    const box = $('social');
+    const body = box.lastChild;
+    const news = String(VG.alerts.unread());
+    if (box.dataset.news !== news) {
+      box.dataset.news = news;
+      box.firstChild.replaceWith(head());
+    }
     const items = [];
+    if (view.tab === 'search') items.push({ key: 'find', sig: 'x', make: finder });
+    items.push(...(view.notices || []).map(VG.alerts.row));
     if (view.userId) items.push(pageItem());
     if (view.tab === 'following' || view.userId === store.me.id) items.push({ key: 'compose', sig: 'x', make: composer });
     items.push(...view.posts.map(view.tab === 'videos' ? clipItem : postItem));
-    if (view.loaded && !view.posts.length) items.push(emptyItem());
+    if (view.loaded && !view.posts.length && !view.notices?.length) items.push(emptyItem());
     if (view.loading) items.push({ key: 'wait', sig: 'x', make: () => el('div', { class: 'post-wait', 'aria-label': 'Загрузка' }, el('i'), el('i'), el('i')) });
     reconcile(body, items);
     if (view.next && !view.loading && body.scrollHeight <= body.clientHeight + 200) load();
@@ -452,10 +524,19 @@
       if (panel?.messageId === comment.messageId) panel.add(comment);
       patch(comment.messageId, { comments: count });
     });
+    net.on('comment_likes', ({ id, messageId, likes }) => { if (panel?.messageId === messageId) panel.likes(id, likes); });
     net.on('comment_deleted', ({ id, messageId, count }) => {
       if (panel?.messageId === messageId) panel.remove(id);
       patch(messageId, { comments: count });
     });
+  }
+
+  // уведомление пришло, пока раздел открыт
+  function onNotice(notice) {
+    if (view?.tab !== 'notices') return;
+    view.notices = [notice, ...(view.notices || [])];
+    VG.alerts.seen();
+    VG.render('social');
   }
 
   const onUpdated = (message) => { if (view?.posts.some((p) => p.message.id === message.id)) patch(message.id, message); };
@@ -472,5 +553,5 @@
     close();
   }
 
-  VG.social = { init, open, openPage, close, quietly, visible, comments, patch, onUpdated, onDeleted, setJoined, reset };
+  VG.social = { init, open, openPage, openPost, search, onNotice, close, quietly, visible, comments, patch, onUpdated, onDeleted, setJoined, reset };
 })(window.VG);

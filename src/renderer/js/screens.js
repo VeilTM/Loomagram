@@ -166,7 +166,7 @@
     async name() {
       const username = value('auth-username').replace(/^@/, '');
       if (!USERNAME.test(username)) throw new Error('Юзернейм: 3–24 символа — буквы, цифры, точка, дефис, подчёркивание');
-      await finish({ username, displayName: value('auth-display') || undefined });
+      await finish({ username, displayName: value('auth-display') || undefined, ref: VG.alerts.ref() });
     },
     async old() {
       const oldUsername = value('auth-old-username');
@@ -210,6 +210,7 @@
   }
 
   function logout() {
+    VG.alerts.forget();
     // сервер забывает токен: украденная копия после выхода не пустит
     if (session.token && net.endpoint) net.post(net.endpoint, '/api/logout', { token: session.token }).catch(() => {});
     VG.app.teardown();

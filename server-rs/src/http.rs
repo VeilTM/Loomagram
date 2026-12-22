@@ -198,6 +198,40 @@ async fn route(ctx: &Arc<Ctx>, addr: SocketAddr, method: Method, uri: Uri, heade
         let _g = ctx.lock();
         return Ok(send_json(200, &json!({"ok": true, "result": ctx.take_transfer(&text)})));
     }
+    // Приглашение и ссылки на посты: открываются без входа.
+    if matches!(method, Method::GET | Method::HEAD) && ["/p/", "/u/", "/i/"].iter().any(|p| pathname.starts_with(p)) {
+        check_s(ctx.shares.hit(&ip), "Слишком много запросов", 429)?;
+        let host = headers.get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("").to_lowercase();
+        if let Some(name) = pathname.strip_prefix("/i/") {
+            let name = urlencoding::decode(name).map(|n| n.into_owned()).unwrap_or_default();
+            let target = ctx.invite_target(&host, &name).ok_or_else(|| ApiError::new(404, "Приглашение не найдено"))?;
+            return Ok(Response::builder().status(302).header(header::LOCATION, target).header(header::CACHE_CONTROL, "no-store").body(Body::empty()).unwrap());
+        }
+        let page = {
+            let _g = ctx.lock();
+            ctx.share_page(&host, pathname)?
+        };
+        let (status, html) = match page {
+            Some(html) => (StatusCode::OK, html),
+            None => (StatusCode::NOT_FOUND, "<!DOCTYPE html><html lang=\"ru\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>Loomagram</title><body style=\"font:16px/1.5 system-ui;max-width:600px;margin:48px auto;padding:0 16px\"><h1 style=\"font-size:20px\">Пост не найден</h1><p>Его удалили или ссылка неполная.</p><p><a href=\"/\">На главную</a></p>".to_string()),
+        };
+        return Ok(crate::web::send(&method, status, html.into_bytes(), "text/html; charset=utf-8", "no-store"));
+    }
+    // Фоновая служба Android слушает здесь уведомления, пока приложение закрыто.
+    if method == Method::GET && pathname == "/api/push/stream" {
+        check_s(ctx.shares.hit(&ip), "Слишком много запросов", 429)?;
+        let token = headers.get(header::AUTHORIZATION).and_then(|h| h.to_str().ok()).and_then(|h| h.strip_prefix("Bearer ")).unwrap_or("");
+        let user = {
+            let _g = ctx.lock();
+            ctx.session_user(token)?.filter(|u| !u.flag("banned"))
+        };
+        let user = user.ok_or_else(|| ApiError::new(401, "Требуется вход"))?;
+        return Ok(Response::builder()
+            .header(header::CONTENT_TYPE, "application/x-ndjson; charset=utf-8")
+            .header(header::CACHE_CONTROL, "no-store, no-transform")
+            .body(crate::push::stream(ctx, user.int("id")))
+            .unwrap());
+    }
     if method == Method::POST && pathname == "/api/upload" {
         let token = headers
             .get(header::AUTHORIZATION)

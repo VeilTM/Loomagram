@@ -352,6 +352,9 @@ impl App {
                 if item(ui, Icon::Pencil, "Имя и статус") {
                     self.dialogs.profile = Some((text(&self.data.me, "displayName").to_string(), text(&self.data.me, "status").to_string()));
                 }
+                if item(ui, Icon::UserPlus, "Пригласить друга") {
+                    self.open_referral();
+                }
                 if item(ui, Icon::Users, "Новая группа") {
                     self.dialogs.new_chat = Some((false, String::new()));
                 }

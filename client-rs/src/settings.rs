@@ -12,11 +12,13 @@ pub struct Settings {
     pub denoise: bool,
     /// Микрофон открыт, только пока зажата клавиша (на компьютере).
     pub ptt: bool,
+    /// Уведомления, когда приложение закрыто: для них на телефоне работает фоновая служба.
+    pub push: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { wall: 0, scale: 1.0, denoise: true, ptt: false }
+        Self { wall: 0, scale: 1.0, denoise: true, ptt: false, push: true }
     }
 }
 

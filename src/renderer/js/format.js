@@ -6,7 +6,7 @@
   const { el, store } = VG;
 
   const PAIRS = [['**', 'b'], ['__', 'i'], ['~~', 's'], ['||', 'span']];
-  const TOKEN = /```([\s\S]+?)```|`([^`\n]+)`|(https?:\/\/[^\s<>"']+)|(\*\*|__|~~|\|\|)(?=\S)([\s\S]*?\S)\4|(?<![\p{L}\p{N}_.-])@([\p{L}\p{N}_.-]{3,24})|(?<![\p{L}\p{N}])vg\+([0-9a-f]{16})(?![0-9a-f])/gu;
+  const TOKEN = /```([\s\S]+?)```|`([^`\n]+)`|(https?:\/\/[^\s<>"']+)|(\*\*|__|~~|\|\|)(?=\S)([\s\S]*?\S)\4|(?<![\p{L}\p{N}_.-])@([\p{L}\p{N}_.-]{3,24})|(?<![\p{L}\p{N}_&/])#([\p{L}\p{N}_]{2,50})|(?<![\p{L}\p{N}])vg\+([0-9a-f]{16})(?![0-9a-f])/gu;
 
   function link(raw) {
     const tail = /[.,;:!?)\]»]+$/.exec(raw);
@@ -49,15 +49,16 @@
     for (const m of source.matchAll(TOKEN)) {
       if (m.index > last) out.push(source.slice(last, m.index));
       last = m.index + m[0].length;
-      const [whole, block, code, url, pair, inner, name, invite] = m;
+      const [whole, block, code, url, pair, inner, name, tag, invite] = m;
       if (block) out.push(el('pre', { class: 'code-block', text: block.replace(/^\n|\n$/g, '') }));
       else if (code) out.push(el('code', { text: code }));
       else if (url) out.push(...link(url));
       else if (pair && depth < 3) {
-        const tag = PAIRS.find(([mark]) => mark === pair)[1];
+        const kind = PAIRS.find(([mark]) => mark === pair)[1];
         const children = format(inner, depth + 1);
-        out.push(pair === '||' ? spoiler(children) : el(tag, {}, children));
+        out.push(pair === '||' ? spoiler(children) : el(kind, {}, children));
       } else if (name) out.push(...mention(name));
+      else if (tag) out.push(el('button', { type: 'button', class: 'mention', text: '#' + tag, onclick: (e) => { e.stopPropagation(); VG.social.search('#' + tag); } }));
       else if (invite) out.push(el('button', { type: 'button', class: 'mention', text: 'Вступить по приглашению', onclick: () => VG.extras.join(invite) }));
       else out.push(whole);
     }

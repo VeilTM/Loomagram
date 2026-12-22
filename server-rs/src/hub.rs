@@ -20,6 +20,8 @@ pub struct Conn {
     pub bot: bool,
     pub media: bool,
     pub camera: bool,
+    /// Человек сейчас смотрит в это окно: на телефон его звать незачем.
+    pub active: std::sync::atomic::AtomicBool,
     pub voice_channel: Mutex<Option<i64>>,
     pub tx: UnboundedSender<Out>,
     pub pending: Arc<AtomicUsize>,
@@ -70,6 +72,10 @@ impl Hub {
 
     pub fn is_online(&self, user_id: i64) -> bool {
         self.users.lock().unwrap().contains_key(&user_id)
+    }
+
+    pub fn is_active(&self, user_id: i64) -> bool {
+        self.conns_of(user_id).iter().any(|c| c.active.load(Ordering::Relaxed))
     }
 
     pub fn count(&self, user_id: i64) -> usize {

@@ -719,6 +719,9 @@ impl App {
                     }
                     ui_kit::caption(ui, "Звонки");
                     ui_kit::toggle(ui, &mut settings.denoise, "Шумоподавление");
+                    if cfg!(target_os = "android") {
+                        ui_kit::toggle(ui, &mut settings.push, "Уведомления, когда приложение закрыто");
+                    }
                     if cfg!(windows) {
                         ui_kit::toggle(ui, &mut settings.ptt, "Говорить, пока зажата клавиша F9");
                     }

@@ -44,6 +44,9 @@ impl Ctx {
     }
 
     fn enter(&self, row: &Row, user_id: i64) -> R<Value> {
+        if let Some(owner) = row.opt_int("page_of") {
+            self.notice(owner, "follow", user_id, None, None)?;
+        }
         self.add_member(row.int("id"), user_id)?;
         self.announce(row, &self.member_ids(row.int("id"))?)?;
         Ok(json!({"channel": self.public_channel(row, user_id)?, "voice": self.voice_snapshot(user_id)?}))

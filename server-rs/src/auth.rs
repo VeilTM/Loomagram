@@ -156,6 +156,7 @@ impl Ctx {
              VALUES (?, ?, ?, ?, x'', x'', ?, (? AND NOT EXISTS (SELECT 1 FROM users WHERE is_owner = 1)), ?, ?)",
             p![username, lower, display_name, email, color, local, if local { None } else { Some(ip.to_string()) }, now_ms()],
         )?;
+        self.remember_inviter(id, ip, get(body, "ref"))?;
         let row = self.user_row(id)?;
         crate::notify::push("👤 Новый человек", format!("@{}", row.str("username")));
         self.hub.broadcast(&json!({"t": "user", "user": self.public_user(&row)}));

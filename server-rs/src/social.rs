@@ -17,7 +17,7 @@ const POPULAR_MS: i64 = 30 * DAY_MS;
 const MEMBER: &str = "EXISTS (SELECT 1 FROM channel_members cm WHERE cm.channel_id = c.id AND cm.user_id = ?1)";
 
 /// Страница ленты и курсор следующей. У популярного курсор — сколько уже показано, у остальных — номер последнего поста.
-fn feed_rows(db: &Db, uid: i64, tab: &str, author: Option<i64>, cursor: Option<i64>, now: i64) -> R<(Vec<Row>, Option<i64>)> {
+fn feed_rows(db: &Db, uid: i64, tab: &str, author: Option<i64>, query: &str, cursor: Option<i64>, now: i64) -> R<(Vec<Row>, Option<i64>)> {
     let (filter, order) = match tab {
         "following" => (MEMBER.to_string(), "m.id DESC"),
         "videos" => (
@@ -27,6 +27,7 @@ fn feed_rows(db: &Db, uid: i64, tab: &str, author: Option<i64>, cursor: Option<i
             ),
             "m.id DESC",
         ),
+        "search" => (format!("(c.private = 0 OR {MEMBER}) AND instr(m.text_lower, ?6) > 0"), "m.id DESC"),
         "page" => (format!("c.page_of = ?2 AND (c.private = 0 OR {MEMBER})"), "m.id DESC"),
         "popular" => (
             "c.private = 0 AND m.created_at > ?4".to_string(),
@@ -37,17 +38,17 @@ fn feed_rows(db: &Db, uid: i64, tab: &str, author: Option<i64>, cursor: Option<i
     };
     let popular = tab == "popular";
     let (before, offset) = if popular { (i64::MAX, cursor.unwrap_or(0)) } else { (cursor.unwrap_or(i64::MAX), 0) };
-    // «?2 IS ?2 AND ?4 < ?5» всегда верно: так у всех вкладок одинаковое число параметров
+    // «?2 IS ?2 AND ?4 < ?5 AND ?6 IS ?6» всегда верно: так у всех вкладок одинаковое число параметров
     let mut rows = db.all(
         &format!(
             "SELECT m.* FROM messages m JOIN channels c ON c.id = m.channel_id JOIN users a ON a.id = m.user_id
-             WHERE c.type = 'channel' AND a.banned = 0 AND m.expires_at IS NULL AND m.id < ?3 AND ?2 IS ?2 AND ?4 < ?5 AND {filter}
+             WHERE c.type = 'channel' AND a.banned = 0 AND m.expires_at IS NULL AND m.id < ?3 AND ?2 IS ?2 AND ?4 < ?5 AND ?6 IS ?6 AND {filter}
                AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.user_id = ?1 AND b.blocked_id IN (m.user_id, c.created_by))
                                                         OR (b.blocked_id = ?1 AND b.user_id IN (m.user_id, c.created_by)))
              ORDER BY {order} LIMIT {} OFFSET {offset}",
             FEED_PAGE + 1
         ),
-        p![uid, author, before, now - POPULAR_MS, now],
+        p![uid, author, before, now - POPULAR_MS, now, query],
     )?;
     let more = rows.len() as i64 > FEED_PAGE;
     rows.truncate(FEED_PAGE as usize);
@@ -63,8 +64,13 @@ fn public_comment(row: &Row) -> Value {
     json!({
         "id": row.int("id"), "messageId": row.int("message_id"), "channelId": row.int("channel_id"),
         "userId": row.int("user_id"), "text": row.str("text"), "createdAt": row.int("created_at"),
+        "replyTo": row.val("reply_to"), "likes": row.int("likes"), "liked": row.flag("liked"),
     })
 }
+
+/// Комментарий глазами человека ?1.
+const COMMENT: &str = "SELECT k.*, m.channel_id, (SELECT COUNT(*) FROM comment_likes l WHERE l.comment_id = k.id) AS likes,
+    EXISTS (SELECT 1 FROM comment_likes l WHERE l.comment_id = k.id AND l.user_id = ?1) AS liked FROM comments k JOIN messages m ON m.id = k.message_id";
 
 impl Ctx {
     /// Сообщение, на которое человек может ответить реакцией или голосом: из своего чата или открытый пост.
@@ -72,7 +78,7 @@ impl Ctx {
         self.require_message(uid, id).or_else(|e| self.require_post(uid, id).map_err(|_| e))
     }
 
-    fn require_post(&self, uid: i64, id: &Value) -> R<(Row, Row)> {
+    pub fn require_post(&self, uid: i64, id: &Value) -> R<(Row, Row)> {
         let missing = || ApiError::new(404, "Пост не найден");
         let post = self.message_row(as_id(id).ok_or_else(missing)?)?.ok_or_else(missing)?;
         let channel = self.channel_row(post.int("channel_id"))?.ok_or_else(missing)?;
@@ -98,9 +104,9 @@ impl Ctx {
         Ok(if channel.is_some() { json!(self.comment_count(row.int("id"))?) } else { Value::Null })
     }
 
-    fn comment_row(&self, id: &Value) -> R<Row> {
+    fn comment_row(&self, uid: i64, id: &Value) -> R<Row> {
         let row = match as_id(id) {
-            Some(id) => self.db.get("SELECT k.*, m.channel_id FROM comments k JOIN messages m ON m.id = k.message_id WHERE k.id = ?", p![id])?,
+            Some(id) => self.db.get(&format!("{COMMENT} WHERE k.id = ?2"), p![uid, id])?,
             None => None,
         };
         row.ok_or_else(|| ApiError::new(404, "Комментарий не найден"))
@@ -108,13 +114,13 @@ impl Ctx {
 
     /// Комментарий, который человек видит сам: на другой пожаловаться нельзя.
     pub fn visible_comment(&self, uid: i64, id: &Value) -> R<Row> {
-        let row = self.comment_row(id)?;
+        let row = self.comment_row(uid, id)?;
         self.require_post(uid, &json!(row.int("message_id")))?;
         Ok(row)
     }
 
     pub fn drop_comment(&self, id: i64) -> R<i64> {
-        let Ok(row) = self.comment_row(&json!(id)) else { return Ok(0) };
+        let Ok(row) = self.comment_row(0, &json!(id)) else { return Ok(0) };
         self.db.run("DELETE FROM comments WHERE id = ?", p![id])?;
         let count = self.comment_count(row.int("message_id"))?;
         if let Some(channel) = self.channel_row(row.int("channel_id"))? {
@@ -131,14 +137,46 @@ impl Ctx {
         let text = clean_text(raw);
         check((1..=MAX_COMMENT).contains(&ulen(&text)), "Комментарий: от 1 до 1000 символов")?;
         check_s(self.user_row(uid)?.flag("is_owner") || self.flood.hit(&uid.to_string()), "Слишком часто. Подождите несколько секунд", 429)?;
+        // ветка одна: ответ на ответ встаёт под тот же первый комментарий, а уведомление получает тот, кому ответили
+        let parent = match get(req, "replyTo") {
+            Value::Null => None,
+            id => Some(self.comment_row(uid, id)?).filter(|c| c.int("message_id") == post.int("id")),
+        };
+        check(parent.is_some() || get(req, "replyTo").is_null(), "Комментарий для ответа не найден")?;
+        let root = parent.as_ref().map(|c| c.opt_int("reply_to").unwrap_or(c.int("id")));
         let (_, id) = self.db.run(
-            "INSERT INTO comments (message_id, user_id, text, created_at) VALUES (?, ?, ?, ?)",
-            p![post.int("id"), uid, &text, now_ms()],
+            "INSERT INTO comments (message_id, user_id, text, reply_to, created_at) VALUES (?, ?, ?, ?, ?)",
+            p![post.int("id"), uid, &text, root, now_ms()],
         )?;
-        let comment = public_comment(&self.comment_row(&json!(id))?);
+        let addressee = parent.map(|c| c.int("user_id"));
+        if let Some(user) = addressee {
+            self.notice(user, "reply", uid, Some(post.int("id")), Some(id))?;
+        }
+        if addressee != Some(post.int("user_id")) {
+            self.notice(post.int("user_id"), "comment", uid, Some(post.int("id")), Some(id))?;
+        }
+        let comment = public_comment(&self.comment_row(uid, &json!(id))?);
         let count = self.comment_count(post.int("id"))?;
         self.to_channel(&channel, &json!({"t": "comment", "comment": comment, "count": count}), None)?;
         Ok(json!({"comment": comment, "count": count}))
+    }
+
+    fn like_comment(&self, uid: i64, id: &Value) -> R<Value> {
+        let row = self.visible_comment(uid, id)?;
+        let cid = row.int("id");
+        let (removed, _) = self.db.run("DELETE FROM comment_likes WHERE comment_id = ? AND user_id = ?", p![cid, uid])?;
+        if removed == 0 {
+            self.db.run("INSERT INTO comment_likes (comment_id, user_id) VALUES (?, ?)", p![cid, uid])?;
+            self.notice(row.int("user_id"), "comment_like", uid, Some(row.int("message_id")), Some(cid))?;
+        } else {
+            self.unnotice("comment_like", uid, Some(row.int("message_id")), Some(cid))?;
+        }
+        let comment = public_comment(&self.comment_row(uid, &json!(cid))?);
+        if let Some(channel) = self.channel_row(row.int("channel_id"))? {
+            let event = json!({"t": "comment_likes", "id": cid, "messageId": row.int("message_id"), "likes": comment["likes"]});
+            self.to_channel(&channel, &event, Some(uid))?;
+        }
+        Ok(json!({"comment": comment}))
     }
 
     fn brief(&self, channel: &Row, uid: i64) -> R<Value> {
@@ -163,7 +201,9 @@ impl Ctx {
         let cursor = get(req, "cursor");
         check(cursor.is_null() || as_id(cursor).is_some(), "Неверный параметр cursor")?;
         let tab = get(req, "tab").as_str().unwrap_or("");
-        let (rows, next) = feed_rows(&self.db, uid, tab, as_id(get(req, "userId")), as_id(cursor), now_ms())?;
+        let query = get(req, "q").as_str().unwrap_or("").trim().to_lowercase();
+        check(tab != "search" || (2..=100).contains(&ulen(&query)), "Введите от 2 до 100 символов")?;
+        let (rows, next) = feed_rows(&self.db, uid, tab, as_id(get(req, "userId")), &query, as_id(cursor), now_ms())?;
         let mut posts = Vec::new();
         for row in &rows {
             if let Some(channel) = self.channel_row(row.int("channel_id"))? {
@@ -182,8 +222,8 @@ pub fn handle(ctx: &Arc<Ctx>, conn: &Arc<Conn>, t: &str, req: &Value) -> Option<
             let before = get(req, "before");
             check(before.is_null() || as_id(before).is_some(), "Неверный параметр before")?;
             let rows = ctx.db.all(
-                "SELECT k.*, ?1 AS channel_id FROM comments k WHERE k.message_id = ?2 AND k.id < ?3 ORDER BY k.id DESC LIMIT ?4",
-                p![post.int("channel_id"), post.int("id"), as_id(before).unwrap_or(i64::MAX), COMMENTS_PAGE + 1],
+                &format!("{COMMENT} WHERE k.message_id = ?2 AND k.id < ?3 ORDER BY k.id DESC LIMIT ?4"),
+                p![uid, post.int("id"), as_id(before).unwrap_or(i64::MAX), COMMENTS_PAGE + 1],
             )?;
             let list: Vec<Value> = rows.iter().take(COMMENTS_PAGE as usize).rev().map(public_comment).collect();
             Ok(json!({"comments": list, "hasMore": rows.len() as i64 > COMMENTS_PAGE}))
@@ -195,7 +235,12 @@ pub fn handle(ctx: &Arc<Ctx>, conn: &Arc<Conn>, t: &str, req: &Value) -> Option<
             check_s(row.int("user_id") == uid || ctx.can_manage(&channel, uid)?, "Недостаточно прав", 403)?;
             Ok(json!({"count": ctx.drop_comment(row.int("id"))?}))
         })(),
+        "comment_like" => ctx.like_comment(uid, get(req, "id")),
         "feed" => ctx.feed(uid, req),
+        "post" => (|| {
+            let (post, channel) = ctx.require_post(uid, get(req, "messageId"))?;
+            Ok(json!({"post": {"message": ctx.public_message(&post)?, "channel": ctx.brief(&channel, uid)?}}))
+        })(),
         "page_info" => (|| {
             let user = as_id(get(req, "userId")).ok_or_else(|| ApiError::new(404, "Пользователь не найден"))?;
             ctx.user_row(user)?;
@@ -252,20 +297,21 @@ mod tests {
             db.run("INSERT INTO messages (channel_id, user_id, text, text_lower, created_at) VALUES (?, ?, 'x', 'x', ?)", p![id, owner, now - 1]).unwrap();
         }
         let ids = |uid: i64, tab: &str, author: Option<i64>| -> Vec<i64> {
-            feed_rows(&db, uid, tab, author, None, now).unwrap().0.iter().map(|r| r.int("id")).collect()
+            feed_rows(&db, uid, tab, author, "x", None, now).unwrap().0.iter().map(|r| r.int("id")).collect()
         };
         assert_eq!(ids(2, "popular", None), vec![5, 1], "закрытое, группы, заблокировавшие и забаненные не видны");
         assert_eq!(ids(2, "following", None), Vec::<i64>::new());
         db.run("INSERT INTO channel_members (channel_id, user_id) VALUES (2, 2)", p![]).unwrap();
         assert_eq!(ids(2, "following", None), vec![2], "участнику закрытый канал виден");
         assert_eq!(ids(2, "page", Some(1)), vec![5]);
+        assert_eq!(ids(2, "search", None), vec![5, 2, 1], "поиск не выдаёт группы и чужое закрытое");
         assert_eq!(ids(2, "videos", None), Vec::<i64>::new());
         db.run("INSERT INTO files (id, user_id, name, size, mime, created_at) VALUES ('v', 1, 'v', 1, 'video/mp4', 0)", p![]).unwrap();
         db.run("UPDATE messages SET file_id = 'v' WHERE id = 1", p![]).unwrap();
         assert_eq!(ids(2, "videos", None), vec![1]);
         db.run("INSERT INTO comments (message_id, user_id, text, created_at) VALUES (1, 2, 'да', 0)", p![]).unwrap();
         assert_eq!(ids(2, "popular", None), vec![1, 5], "обсуждаемое выше свежего");
-        assert!(feed_rows(&db, 2, "нет такой", None, None, now).is_err());
+        assert!(feed_rows(&db, 2, "нет такой", None, "", None, now).is_err());
 
         for _ in 0..FEED_PAGE + 5 {
             db.run("INSERT INTO messages (channel_id, user_id, text, text_lower, created_at) VALUES (1, 1, 'x', 'x', ?)", p![now - 1]).unwrap();
@@ -274,7 +320,7 @@ mod tests {
         for tab in ["popular", "following"] {
             let (mut seen, mut cursor) = (vec![], None);
             loop {
-                let (rows, next) = feed_rows(&db, 2, tab, None, cursor, now).unwrap();
+                let (rows, next) = feed_rows(&db, 2, tab, None, "", cursor, now).unwrap();
                 seen.extend(rows.iter().map(|r| r.int("id")));
                 cursor = next;
                 if next.is_none() {

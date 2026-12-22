@@ -97,7 +97,7 @@ fn csp(html: &str) -> String {
     )
 }
 
-fn send(method: &Method, status: StatusCode, body: Vec<u8>, kind: &str, cache: &str) -> Response {
+pub fn send(method: &Method, status: StatusCode, body: Vec<u8>, kind: &str, cache: &str) -> Response {
     let len = body.len();
     let policy = if kind.starts_with("text/html") { csp(&String::from_utf8_lossy(&body)) } else { "default-src 'none'; frame-ancestors 'none'".to_string() };
     Response::builder()
@@ -157,6 +157,11 @@ impl Ctx {
         if pathname == "/overlay" || pathname == "/overlay/" {
             let bytes = std::fs::read(web.join("overlay").join("index.html")).ok()?;
             return Some(send(method, StatusCode::OK, bytes, "text/html; charset=utf-8", "no-store"));
+        }
+        // служебный скрипт уведомлений обязан лежать в корне: иначе браузер не даст ему весь сайт
+        if pathname == "/sw.js" {
+            let bytes = std::fs::read(web.join("sw.js")).ok()?;
+            return Some(send(method, StatusCode::OK, bytes, "text/javascript; charset=utf-8", "no-cache"));
         }
         let pathname = if pathname == "/manifest.webmanifest" { "/phone/manifest.webmanifest" } else { pathname };
         let file = if let Some(rest) = pathname.strip_prefix("/site/") {

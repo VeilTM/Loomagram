@@ -198,7 +198,7 @@ pub(crate) fn plain(text: &str) -> std::borrow::Cow<'_, str> {
 /// Текст с рабочими ссылками.
 pub fn rich_text(ui: &mut egui::Ui, body: &str) {
     let body = &*plain(body);
-    if !body.contains("http://") && !body.contains("https://") {
+    if !body.contains("http://") && !body.contains("https://") && !body.contains('#') {
         ui.add(egui::Label::new(RichText::new(body).size(theme::BODY)).wrap());
         return;
     }
@@ -211,6 +211,11 @@ pub fn rich_text(ui: &mut egui::Ui, body: &str) {
                 }
                 if word.starts_with("http://") || word.starts_with("https://") {
                     ui.hyperlink_to(word, word);
+                } else if let Some((tag, rest)) = crate::ui_alerts::split_tag(word) {
+                    if ui.link(RichText::new(tag).size(theme::BODY).color(theme::ACCENT_TEXT)).clicked() {
+                        crate::ui_alerts::open_tag(ui.ctx(), tag);
+                    }
+                    ui.label(RichText::new(rest).size(theme::BODY));
                 } else {
                     ui.label(RichText::new(word).size(theme::BODY));
                 }

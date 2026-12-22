@@ -94,6 +94,12 @@ impl Ctx {
         self.revive(&channel)?;
         self.voice_kick_others(conn)?;
         let id = channel.int("id");
+        if channel.str("kind") == "dm" && self.participants(id).is_empty() {
+            let name = self.user_row(conn.user_id)?.str("display_name").to_string();
+            for peer in self.member_ids(id)?.into_iter().filter(|u| *u != conn.user_id) {
+                self.push_user(peer, &format!("{name} звонит вам"), "Нажмите, чтобы ответить", &format!("call-{id}"), &format!("/?chat={id}"));
+            }
+        }
         if conn.voice() != Some(id) {
             self.voice_leave(conn)?;
             let mut rooms = self.rooms.lock().unwrap();

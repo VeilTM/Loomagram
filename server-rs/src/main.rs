@@ -14,10 +14,13 @@ mod mail;
 mod menu;
 mod monitor;
 mod model;
+mod notices;
 mod notify;
 mod promo;
 mod raffle;
 mod shop;
+mod push;
+mod share;
 mod social;
 mod stories;
 mod ui;
@@ -178,6 +181,7 @@ async fn run() -> Result<(), String> {
     let llm = std::env::var("LOOMAGRAM_LLM")
         .or_else(|_| std::env::var("VIBEGRAM_LLM"))
         .unwrap_or_else(|_| "http://127.0.0.1:1235".into()); // LM Studio на этом же ПК
+    push::start(&ctx);
     tokio::spawn(shop::run(ctx.clone()));
     tokio::spawn(raffle::run(ctx.clone()));
     let _ = ctx.assistant.set(assistant::Assistant::start(ctx.clone(), llm));

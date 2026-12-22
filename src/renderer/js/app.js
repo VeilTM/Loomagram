@@ -20,6 +20,7 @@
   }
 
   function notify(title, body, channelId, tag) {
+    if (VG.alerts.pushing()) return; // то же самое пришлёт сервер
     if (document.hasFocus() || !('Notification' in window) || Notification.permission !== 'granted') return;
     const note = new Notification(title, { body, tag: `${tag || 'msg'}-${channelId}` });
     note.onclick = () => {
@@ -275,6 +276,7 @@
     VG.search.reset();
     VG.stories.reset();
     VG.social.reset();
+    VG.alerts.reset();
     VG.admin.reset();
     VG.sidebar.closeDrawer();
     for (const id of ['rail-list', 'side-list', 'feed-inner', 'rightbar', 'stage', 'callbar', 'incoming']) VG.clear($(id));
@@ -298,6 +300,7 @@
     VG.sidebar.init();
     VG.stories.init();
     VG.social.init();
+    VG.alerts.init();
     VG.onRender('right', renderRight);
 
     // Как в Telegram, правая панель открывается по щелчку на шапке, а не сама.
@@ -308,7 +311,7 @@
       VG.screens.onStatus();
       if (store.me) VG.render('status', 'feed');
     });
-    net.on('ready', (m) => { onReady(m); VG.admin.onReady(); VG.stories.load(); });
+    net.on('ready', (m) => { onReady(m); VG.admin.onReady(); VG.stories.load(); VG.alerts.onReady(m); });
     net.on('admin_changed', () => VG.admin.refresh());
     net.on('support', (m) => VG.admin.onSupport(m));
     net.on('lost', () => VG.voice.lost());

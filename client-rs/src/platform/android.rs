@@ -23,6 +23,8 @@ static JAVA: OnceLock<Java> = OnceLock::new();
 static CTX: OnceLock<egui::Context> = OnceLock::new();
 static INPUT: Mutex<Vec<egui::Event>> = Mutex::new(Vec::new());
 static PICKED: Mutex<Option<PathBuf>> = Mutex::new(None);
+static OPEN: Mutex<Option<String>> = Mutex::new(None);
+static PUSH: Mutex<Option<Option<(String, String)>>> = Mutex::new(None);
 static BACK: AtomicBool = AtomicBool::new(false);
 static KEYBOARD: AtomicBool = AtomicBool::new(false);
 /// Последний кадр камеры: I420, ширина, высота, на сколько градусов повернуть по часовой стрелке.
@@ -77,11 +79,40 @@ pub fn copy(text: &str) -> bool {
 }
 
 pub fn notify(title: &str, body: &str) {
+    // включена служба: то же самое покажет она
+    if PUSH.lock().unwrap().as_ref().map_or(false, |p| p.is_some()) {
+        return;
+    }
     call_strings("notifyUser", &[title, body]);
 }
 
 pub fn open_url(url: &str) {
     call_strings("openUrl", &[url]);
+}
+
+/// Включает службу уведомлений с этим адресом и ключом входа или выключает её. Зовётся каждый кадр.
+pub fn push_service(session: Option<(String, String)>) {
+    let mut now = PUSH.lock().unwrap();
+    if now.as_ref() != Some(&session) {
+        let (url, token) = session.clone().unwrap_or_default();
+        call_strings("pushService", &[&url, &token]);
+        *now = Some(session);
+    }
+}
+
+/// Адрес из уведомления, на которое нажали.
+pub fn take_open() -> Option<String> {
+    OPEN.lock().unwrap().take()
+}
+
+pub fn share(text: &str) {
+    call_strings("share", &[text]);
+}
+
+/// Ролики (адрес, подпись) во весь экран, начиная с `index`.
+pub fn play(clips: &[(String, String)], index: usize) {
+    let join = |pick: fn(&(String, String)) -> &String| clips.iter().map(|c| pick(c).replace('\n', " ")).collect::<Vec<_>>().join("\n");
+    call_strings("play", &[&join(|c| &c.0), &join(|c| &c.1), &index.to_string()]);
 }
 
 pub fn pick_file() {
@@ -197,6 +228,14 @@ pub extern "system" fn Java_app_vibegram_mobile_MainActivity_nativeEdit(mut env:
 pub extern "system" fn Java_app_vibegram_mobile_MainActivity_nativeBack(_env: JNIEnv, _class: JClass) {
     BACK.store(true, Ordering::Relaxed);
     repaint();
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_vibegram_mobile_MainActivity_nativeOpen(mut env: JNIEnv, _class: JClass, url: JString) {
+    if let Ok(url) = env.get_string(&url) {
+        *OPEN.lock().unwrap() = Some(url.into());
+        repaint();
+    }
 }
 
 #[no_mangle]

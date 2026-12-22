@@ -74,6 +74,7 @@ public class MainActivity extends GameActivity {
     private static native void nativeEdit(int deleted, String inserted);
     private static native void nativeBack();
     private static native void nativeFile(String path);
+    private static native void nativeOpen(String url);
     private static native void nativeFrame(byte[] i420, int width, int height, int rotation);
 
     private EditText input;
@@ -138,6 +139,19 @@ public class MainActivity extends GameActivity {
                 nativeBack();
             }
         });
+        if (state == null) opened(getIntent());
+    }
+
+    /** Нажали на уведомление: внутри адрес поста, страницы или чата. */
+    private void opened(Intent intent) {
+        String url = intent == null ? null : intent.getStringExtra("open");
+        if (url != null && url.startsWith("/?")) nativeOpen(url);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        opened(intent);
     }
 
     @Override
@@ -192,6 +206,37 @@ public class MainActivity extends GameActivity {
                 // из фона службу не запустить
             }
         });
+    }
+
+    /** Уведомления при закрытом приложении. Пустой адрес — выключить и забыть вход. */
+    public void pushService(String url, String token) {
+        runOnUiThread(() -> {
+            try {
+                if (url.isEmpty()) {
+                    sendBroadcast(new Intent(this, PushService.Forget.class));
+                    return;
+                }
+                startForegroundService(PushService.intent(this).putExtra("url", url).putExtra("token", token));
+                android.os.PowerManager power = getSystemService(android.os.PowerManager.class);
+                android.content.SharedPreferences asked = getSharedPreferences("main", MODE_PRIVATE);
+                if (power.isIgnoringBatteryOptimizations(getPackageName()) || asked.getBoolean("battery", false)) return;
+                // спрашиваем один раз: без этого Android усыпляет связь через несколько минут после гашения экрана
+                asked.edit().putBoolean("battery", true).apply();
+                startActivity(new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName())));
+            } catch (RuntimeException ignored) {
+                // служба не запустилась: уведомления покажет само приложение, пока открыто
+            }
+        });
+    }
+
+    public void share(String text) {
+        runOnUiThread(() -> startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null)));
+    }
+
+    /** Адреса и подписи роликов построчно. */
+    public void play(String urls, String titles, String index) {
+        runOnUiThread(() -> startActivity(new Intent(this, PlayerActivity.class)
+            .putExtra("urls", urls.split("\n", -1)).putExtra("titles", titles.split("\n", -1)).putExtra("index", Integer.parseInt(index))));
     }
 
     public void background() {

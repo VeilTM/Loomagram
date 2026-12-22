@@ -36,7 +36,7 @@
     if (!store.me) return;
     const own = store.folders().map((name) => [`f:${name}`, name, 'file']);
     reconcile($('rail-list'), [
-      folder('feed', 'Лента', () => icon('feed', 22), VG.social.visible(), 0, () => VG.social.open()),
+      folder('feed', 'Лента', () => icon('feed', 22), VG.social.visible(), VG.alerts.unread(), () => VG.social.open(VG.alerts.unread() ? 'notices' : undefined)),
       ...[...FOLDERS, ...own].map(([space, label, iconName]) => folder(String(space), label,
       () => icon(iconName, 22), !VG.social.visible() && store.space === space, unreadOf(store.inSpace(space)), () => showSpace(space)))]);
   }
@@ -257,6 +257,7 @@
         el('span', { text: net.status === 'online' ? `подключено ${VIA[net.endpoint?.via] || ''}` : 'переподключаюсь…' })),
       item('user', 'Мой профиль', () => VG.dialogs.profile()),
       item('feed', 'Моя страница', () => VG.social.openPage(me.id)),
+      item('users', 'Пригласить друга', () => VG.alerts.invite()),
       item('users', 'Создать группу', () => VG.dialogs.createChat('group')),
       item('megaphone', 'Создать канал', () => VG.dialogs.createChat('channel')),
       item('search', 'Найти группу или канал', () => VG.dialogs.findChats()),
@@ -268,6 +269,7 @@
       VG.screens.mode() === 'host' ? item('download', 'Резервная копия', () => VG.dialogs.backup()) : null,
       VG.screens.mode() === 'host' ? item('server', 'Доступ к моему ПК', () => VG.dialogs.serverPanel()) : null,
       VG.screens.mode() === 'host' ? item('mail', 'Почта для кодов', () => VG.dialogs.mailSetup()) : null,
+      item('bell', 'Уведомления', () => VG.alerts.settings()),
       item('lock', 'Шифрование', () => VG.encryption.settings()),
       item('mic', 'Звонки', () => VG.voice.settings()),
       item('edit', 'Оформление', () => VG.look.dialog()),
