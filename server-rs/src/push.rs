@@ -122,8 +122,8 @@ pub fn handle(ctx: &Arc<Ctx>, conn: &Arc<Conn>, t: &str, req: &Value) -> Option<
             check(PublicKey::from_sec1_bytes(&key).is_ok() && key.len() == 65 && auth.len() == 16, "Неверный ключ уведомлений")?;
             // на одном браузере может войти другой человек: подписка переходит к нему
             ctx.db.run(
-                "INSERT OR REPLACE INTO push_subs (endpoint, user_id, p256dh, auth, created_at) VALUES (?, ?, ?, ?, ?)",
-                p![text("endpoint"), uid, B64.encode(key), B64.encode(auth), now_ms()],
+                "INSERT OR REPLACE INTO push_subs (endpoint, user_id, p256dh, auth, created_at, session) VALUES (?, ?, ?, ?, ?, ?)",
+                p![text("endpoint"), uid, B64.encode(key), B64.encode(auth), now_ms(), &conn.session],
             )?;
             ctx.db.run(
                 "DELETE FROM push_subs WHERE user_id = ?1 AND endpoint NOT IN (SELECT endpoint FROM push_subs WHERE user_id = ?1 ORDER BY created_at DESC LIMIT ?2)",

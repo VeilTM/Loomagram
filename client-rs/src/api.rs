@@ -90,7 +90,7 @@ pub enum Login {
 }
 
 pub async fn login(url: &str, access_token: &str, email: &str, code: &str, username: Option<&str>) -> Result<Login, String> {
-    let mut body = json!({ "email": email, "code": code, "accessToken": access_token });
+    let mut body = json!({ "email": email, "code": code, "accessToken": access_token, "device": crate::ui_packs::device() });
     if let Some(name) = username.filter(|n| !n.is_empty()) {
         body["username"] = json!(name);
     }

@@ -384,7 +384,10 @@ impl Ctx {
             },
         );
         out.insert("expiresAt".into(), row.val("expires_at"));
-        out.insert("comments".into(), self.comments_of(row)?);
+        let comments = self.comments_of(row)?;
+        out.insert("views".into(), if comments.is_null() { Value::Null } else { json!(self.views_of(row.int("id"))?) });
+        out.insert("comments".into(), comments);
+        out.insert("repost".into(), self.repost_of(row)?);
         Ok(Value::Object(out))
     }
 

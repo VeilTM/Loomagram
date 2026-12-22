@@ -14,11 +14,13 @@ pub struct Settings {
     pub ptt: bool,
     /// Уведомления, когда приложение закрыто: для них на телефоне работает фоновая служба.
     pub push: bool,
+    /// Тема: 0 — тёмная, 1 — светлая, 2 — как в системе.
+    pub theme: u8,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { wall: 0, scale: 1.0, denoise: true, ptt: false, push: true }
+        Self { wall: 0, scale: 1.0, denoise: true, ptt: false, push: true, theme: 0 }
     }
 }
 

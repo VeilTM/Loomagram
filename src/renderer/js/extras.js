@@ -26,6 +26,8 @@
   };
 
   function sticker(name, size) {
+    const own = VG.packs.show(name);
+    if (own) return own;
     const known = STICKERS[name];
     if (!known) return el('span', { class: 'sticker-unknown', text: 'Стикер из новой версии' });
     const ns = 'http://www.w3.org/2000/svg';
@@ -53,10 +55,10 @@
     const tabs = el('div', { class: 'picker-tabs', role: 'tablist' });
     const pages = {
       'Эмодзи': () => VG.EMOJI.map((emoji) => el('button', { type: 'button', class: 'emoji', text: emoji, onclick: () => onEmoji(emoji) })),
-      'Стикеры': () => Object.keys(STICKERS).map((name) => el('button', {
+      'Стикеры': () => [...Object.keys(STICKERS).map((name) => el('button', {
         type: 'button', class: 'sticker-pick', title: STICKERS[name][0],
         onclick: () => { VG.closePopover(); VG.composer.push({ extra: { sticker: name } }); },
-      }, sticker(name, 62))),
+      }, sticker(name, 62))), VG.packs.section((name) => { VG.closePopover(); VG.composer.push({ extra: { sticker: name } }); })],
       'GIF': gifPage,
     };
     const show = (name) => {

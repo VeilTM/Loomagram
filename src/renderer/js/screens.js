@@ -142,7 +142,7 @@
   }
 
   async function finish(extra) {
-    const reply = await post('/api/login', { email: value('auth-email'), code: value('auth-code'), ...extra });
+    const reply = await post('/api/login', { email: value('auth-email'), code: value('auth-code'), device: VG.device(), ...extra });
     if (reply.needName) return false;
     $('auth-old-password').value = '';
     clearTimeout(resendTimer);

@@ -27,6 +27,7 @@ mod gift_art;
 mod ui_extra;
 mod ui_feed;
 mod ui_login;
+mod ui_packs;
 mod ui_side;
 mod ui_staff;
 mod ui_stories;
@@ -63,6 +64,7 @@ impl eframe::App for App {
         if std::mem::take(&mut self.start_hidden) {
             desktop::hide();
         }
+        theme::follow(ctx, self.settings.theme);
         self.narrow = ctx.screen_rect().width() < 700.0;
         self.poll();
         self.take_picked();
@@ -95,6 +97,9 @@ impl eframe::App for App {
         #[cfg(windows)]
         self.show_theater(ctx);
         self.show_invite(ctx);
+        self.show_repost(ctx);
+        self.show_packs(ctx);
+        self.show_devices(ctx);
         self.show_toasts(ctx);
         #[cfg(target_os = "android")]
         platform::android::sync_keyboard(ctx);
@@ -115,8 +120,9 @@ impl App {
         if let Some(path) = platform::take_picked() {
             if let Some(id) = self.picking.take() {
                 self.send_file(id, path);
-            } else if self.stories.draft.is_some() || self.feed.picking {
+            } else if self.stories.draft.is_some() || self.feed.picking || self.packs.picking {
                 match std::fs::read(&path) {
+                    Ok(bytes) if self.packs.picking => self.pack_media(bytes),
                     Ok(bytes) => {
                         let name = path.file_name().map_or("file".into(), |n| n.to_string_lossy().to_string());
                         if self.feed.picking {
@@ -133,6 +139,8 @@ impl App {
         if let Some((name, bytes)) = platform::take_picked() {
             if let Some(id) = self.picking.take() {
                 self.send_bytes(id, name, bytes);
+            } else if self.packs.picking {
+                self.pack_media(bytes);
             } else if self.feed.picking {
                 self.page_media(name, bytes);
             } else {
@@ -203,12 +211,12 @@ impl App {
         if self.call.is_some() {
             egui::TopBottomPanel::top("call").frame(egui::Frame::none()).show(ctx, |ui| self.show_call_bar(ui));
         }
-        let side = egui::Frame::none().fill(theme::SIDE).inner_margin(egui::Margin { left: 8.0, right: 8.0, top: 12.0, bottom: 0.0 });
+        let side = egui::Frame::none().fill(theme::c().side).inner_margin(egui::Margin { left: 8.0, right: 8.0, top: 12.0, bottom: 0.0 });
         if !self.narrow {
             egui::SidePanel::left("side").exact_width(336.0).resizable(false).frame(side).show(ctx, |ui| self.show_side(ui));
         }
         if let Some(info) = self.update.clone() {
-            egui::TopBottomPanel::top("update").frame(egui::Frame::none().fill(theme::RAISED).inner_margin(egui::Margin::symmetric(16.0, 8.0))).show(ctx, |ui| {
+            egui::TopBottomPanel::top("update").frame(egui::Frame::none().fill(theme::c().raised).inner_margin(egui::Margin::symmetric(16.0, 8.0))).show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new(format!("Вышла версия {}", info.version)).family(theme::bold()));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -222,24 +230,24 @@ impl App {
         }
         // рядом с перепиской или лентой комментарии стоят колонкой, если хватает места; иначе занимают их место
         if self.feed.commenting() && !cover {
-            egui::SidePanel::right("comments").exact_width(344.0).resizable(false).frame(egui::Frame::none().fill(theme::SIDE)).show(ctx, |ui| self.show_comments(ui));
+            egui::SidePanel::right("comments").exact_width(344.0).resizable(false).frame(egui::Frame::none().fill(theme::c().side)).show(ctx, |ui| self.show_comments(ui));
         }
         if let Some(id) = selected {
             egui::TopBottomPanel::bottom("composer")
-                .frame(egui::Frame::none().fill(theme::MAIN).inner_margin(egui::Margin::symmetric(if self.narrow { 8.0 } else { 16.0 }, 0.0)))
+                .frame(egui::Frame::none().fill(theme::c().main).inner_margin(egui::Margin::symmetric(if self.narrow { 8.0 } else { 16.0 }, 0.0)))
                 .show(ctx, |ui| self.show_composer(ui, id));
             egui::TopBottomPanel::top("header")
-                .frame(egui::Frame::none().fill(theme::MAIN).inner_margin(egui::Margin::symmetric(if self.narrow { 8.0 } else { 12.0 }, 10.0)))
+                .frame(egui::Frame::none().fill(theme::c().main).inner_margin(egui::Margin::symmetric(if self.narrow { 8.0 } else { 12.0 }, 10.0)))
                 .show(ctx, |ui| self.show_chat_header(ui, id));
         }
         if cover {
-            egui::CentralPanel::default().frame(egui::Frame::none().fill(theme::SIDE)).show(ctx, |ui| self.show_comments(ui));
+            egui::CentralPanel::default().frame(egui::Frame::none().fill(theme::c().side)).show(ctx, |ui| self.show_comments(ui));
         } else if social {
-            egui::CentralPanel::default().frame(egui::Frame::none().fill(theme::MAIN)).show(ctx, |ui| self.show_social(ui));
+            egui::CentralPanel::default().frame(egui::Frame::none().fill(theme::c().main)).show(ctx, |ui| self.show_social(ui));
         } else if list {
             egui::CentralPanel::default().frame(side).show(ctx, |ui| self.show_side(ui));
         } else {
-            egui::CentralPanel::default().frame(egui::Frame::none().fill(theme::MAIN).inner_margin(egui::Margin::symmetric(if self.narrow { 8.0 } else { 16.0 }, 0.0))).show(ctx, |ui| match selected {
+            egui::CentralPanel::default().frame(egui::Frame::none().fill(theme::c().main).inner_margin(egui::Margin::symmetric(if self.narrow { 8.0 } else { 16.0 }, 0.0))).show(ctx, |ui| match selected {
                 Some(id) => {
                     ui_kit::wallpaper(ui, ui.max_rect().expand2(egui::vec2(16.0, 0.0)), self.settings.wall);
                     self.show_feed(ui, id);
@@ -247,7 +255,7 @@ impl App {
                 None => {
                     ui.vertical_centered(|ui| {
                         ui.add_space(ui.available_height() * 0.42);
-                        ui.label(egui::RichText::new(if self.ready { "Выберите чат" } else { "Подключаемся к серверу…" }).color(theme::MUTED));
+                        ui.label(egui::RichText::new(if self.ready { "Выберите чат" } else { "Подключаемся к серверу…" }).color(theme::c().muted));
                     });
                 }
             });
@@ -275,8 +283,8 @@ impl App {
         if selected.is_some() && ctx.input(|i| !i.raw.hovered_files.is_empty()) {
             let screen = ctx.screen_rect();
             let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("drop-here")));
-            painter.rect_filled(screen, 0.0, theme::CANVAS.gamma_multiply(0.85));
-            painter.text(screen.center(), egui::Align2::CENTER_CENTER, "Отпустите, чтобы отправить в этот чат", egui::FontId::proportional(16.0), theme::TEXT);
+            painter.rect_filled(screen, 0.0, theme::c().canvas.gamma_multiply(0.85));
+            painter.text(screen.center(), egui::Align2::CENTER_CENTER, "Отпустите, чтобы отправить в этот чат", egui::FontId::proportional(16.0), theme::c().text);
         }
         self.show_drawer(ctx);
         self.shortcuts(ctx);
@@ -303,7 +311,7 @@ impl App {
         egui::Area::new(egui::Id::new("toasts")).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -70.0]).order(egui::Order::Foreground).show(ctx, |ui| {
             for (text, at) in &self.toasts {
                 ui.set_opacity(ui_kit::appear(ui.ctx(), ("toast", *at)));
-                egui::Frame::none().fill(theme::RAISED).stroke(egui::Stroke::new(1.0_f32, theme::LINE_STRONG)).rounding(theme::ROUND_ROW).shadow(theme::shadow()).inner_margin(egui::Margin::symmetric(12.0, 8.0)).show(ui, |ui| {
+                egui::Frame::none().fill(theme::c().raised).stroke(egui::Stroke::new(1.0_f32, theme::c().line_strong)).rounding(theme::ROUND_ROW).shadow(theme::shadow()).inner_margin(egui::Margin::symmetric(12.0, 8.0)).show(ui, |ui| {
                     ui.label(text);
                 });
                 ui.add_space(4.0);

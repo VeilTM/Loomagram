@@ -232,16 +232,16 @@ impl App {
         let Some(channel) = self.data.channel(id).cloned() else { return };
         let (name, color, image) = self.person(self.data.peer(&channel));
         let screen = ui.max_rect();
-        ui.painter().rect_filled(screen, 0.0, theme::CANVAS);
+        ui.painter().rect_filled(screen, 0.0, theme::c().canvas);
         let middle = screen.center().x;
         let top = screen.top() + screen.height() * 0.2;
         face(ui, pos2(middle, top + 64.0), 128.0, &name, color, image);
-        label(ui, pos2(middle, top + 164.0), 26.0, &name, theme::TEXT, true);
-        label(ui, pos2(middle, top + 196.0), 15.0, "Входящий звонок", theme::MUTED, false);
+        label(ui, pos2(middle, top + 164.0), 26.0, &name, theme::c().text, true);
+        label(ui, pos2(middle, top + 196.0), 15.0, "Входящий звонок", theme::c().muted, false);
         let y = screen.bottom() - 110.0;
         let shift = (screen.width() * 0.22).min(110.0);
-        let decline = round_button(ui, pos2(middle - shift, y), 34.0, Icon::PhoneDown, theme::DANGER, theme::ACCENT_INK, "Отклонить");
-        let accept = round_button(ui, pos2(middle + shift, y), 34.0, Icon::Phone, theme::ONLINE, theme::ACCENT_INK, "Принять");
+        let decline = round_button(ui, pos2(middle - shift, y), 34.0, Icon::PhoneDown, theme::c().danger, theme::c().accent_ink, "Отклонить");
+        let accept = round_button(ui, pos2(middle + shift, y), 34.0, Icon::Phone, theme::c().online, theme::c().accent_ink, "Принять");
         if accept {
             self.select(id);
             self.start_call(id);
@@ -255,12 +255,12 @@ impl App {
         let Some(call) = &self.call else { return };
         let title = self.data.channel(call.channel_id).map(|c| self.data.title(c)).unwrap_or_default();
         let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
-        ui.painter().rect_filled(rect, 0.0, if response.hovered() { theme::HOVER } else { theme::RAISED });
-        ui.painter().hline(rect.x_range(), rect.bottom(), Stroke::new(1.0_f32, theme::LINE));
+        ui.painter().rect_filled(rect, 0.0, if response.hovered() { theme::c().hover } else { theme::c().raised });
+        ui.painter().hline(rect.x_range(), rect.bottom(), Stroke::new(1.0_f32, theme::c().line));
         let time = self.callui.since.map(|t| format!(" · {}", clock(t.elapsed().as_secs()))).unwrap_or_default();
         let short: String = title.chars().take(18).collect();
-        let shown = ui.painter().text(rect.center(), Align2::CENTER_CENTER, format!("{short}{time} · вернуться к звонку"), FontId::new(13.0, theme::bold()), theme::TEXT);
-        ui.painter().circle_filled(shown.left_center() - vec2(12.0, 0.0), 4.0, theme::ONLINE);
+        let shown = ui.painter().text(rect.center(), Align2::CENTER_CENTER, format!("{short}{time} · вернуться к звонку"), FontId::new(13.0, theme::bold()), theme::c().text);
+        ui.painter().circle_filled(shown.left_center() - vec2(12.0, 0.0), 4.0, theme::c().online);
         if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             self.callui.minimized = false;
         }
@@ -312,7 +312,7 @@ impl App {
         }
 
         let screen = ui.max_rect();
-        ui.painter().rect_filled(screen, 0.0, theme::CANVAS);
+        ui.painter().rect_filled(screen, 0.0, theme::c().canvas);
         let middle = screen.center().x;
 
         let status = if !joined {
@@ -351,10 +351,10 @@ impl App {
                 if count > 1 || *kind == call::SCREEN {
                     let what = if *kind == call::SCREEN { ": экран" } else { "" };
                     let tag = format!("{}{what}", self.data.user_name(*user));
-                    let galley = ui.painter().layout_no_wrap(tag, FontId::proportional(13.0), theme::TEXT);
+                    let galley = ui.painter().layout_no_wrap(tag, FontId::proportional(13.0), theme::c().text);
                     let back = Rect::from_min_size(fitted.left_bottom() + vec2(8.0, -30.0), galley.size() + vec2(16.0, 8.0));
-                    ui.painter().rect_filled(back, theme::ROUND, theme::SIDE);
-                    ui.painter().galley(back.min + vec2(8.0, 4.0), galley, theme::TEXT);
+                    ui.painter().rect_filled(back, theme::ROUND, theme::c().side);
+                    ui.painter().galley(back.min + vec2(8.0, 4.0), galley, theme::c().text);
                 }
             }
         } else {
@@ -364,7 +364,7 @@ impl App {
                 let (name, color, image) = if direct { self.person(peer) } else { (title.clone(), theme::color(None), None) };
                 let at = pos2(middle, stage.top() + stage.height() * 0.38);
                 if speaking.get(&peer).copied().unwrap_or(false) {
-                    ui.painter().circle_stroke(at, 75.0, Stroke::new(2.0_f32, theme::ONLINE));
+                    ui.painter().circle_stroke(at, 75.0, Stroke::new(2.0_f32, theme::c().online));
                 }
                 face(ui, at, 140.0, &name, color, image);
             } else {
@@ -378,13 +378,13 @@ impl App {
                         let (name, color, image) = self.person(id);
                         let at = pos2(x + 64.0, y + 48.0);
                         if speaking.get(&id).copied().unwrap_or(false) && !(id == me && muted) {
-                            ui.painter().circle_stroke(at, 44.0, Stroke::new(2.0_f32, theme::ONLINE));
+                            ui.painter().circle_stroke(at, 44.0, Stroke::new(2.0_f32, theme::c().online));
                         }
                         face(ui, at, 80.0, &name, color, image);
                         let who: String = if id == me { "Вы".into() } else { name.chars().take(14).collect() };
-                        label(ui, at + vec2(0.0, 56.0), 14.0, &who, theme::TEXT, true);
+                        label(ui, at + vec2(0.0, 56.0), 14.0, &who, theme::c().text, true);
                         if flag(p, "muted") {
-                            label(ui, at + vec2(0.0, 74.0), 11.5, "без звука", theme::MUTED, false);
+                            label(ui, at + vec2(0.0, 74.0), 11.5, "без звука", theme::c().muted, false);
                         }
                         x += 128.0;
                     }
@@ -398,17 +398,17 @@ impl App {
             let size = fit(texture.size_vec2(), max);
             let place = Rect::from_min_size(stage.right_bottom() - size - vec2(8.0, 8.0), size);
             picture_in(ui, place, texture);
-            ui.painter().rect_stroke(place, theme::ROUND_ROW, Stroke::new(1.0_f32, theme::LINE_STRONG));
+            ui.painter().rect_stroke(place, theme::ROUND_ROW, Stroke::new(1.0_f32, theme::c().line_strong));
         }
 
-        label(ui, pos2(middle, screen.top() + 34.0), 21.0, &title.chars().take(24).collect::<String>(), theme::TEXT, true);
-        label(ui, pos2(middle, screen.top() + 60.0), 14.0, &status, theme::MUTED, false);
+        label(ui, pos2(middle, screen.top() + 34.0), 21.0, &title.chars().take(24).collect::<String>(), theme::c().text, true);
+        label(ui, pos2(middle, screen.top() + 60.0), 14.0, &status, theme::c().muted, false);
         if let Some(note) = peer_note {
-            label(ui, pos2(middle, stage.bottom() - 6.0), 13.0, note, theme::MUTED, false);
+            label(ui, pos2(middle, stage.bottom() - 6.0), 13.0, note, theme::c().muted, false);
         }
         let back = Rect::from_center_size(screen.left_top() + vec2(30.0, 34.0), vec2(44.0, 44.0));
         let back_response = ui.interact(back, egui::Id::new("call-back"), Sense::click());
-        let ink = if back_response.hovered() { theme::TEXT } else { theme::SOFT };
+        let ink = if back_response.hovered() { theme::c().text } else { theme::c().soft };
         ui_kit::paint(ui, back.center(), 20.0, Icon::Back, ink);
         let minimize = back_response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Свернуть").clicked();
 
@@ -427,7 +427,7 @@ impl App {
             at
         };
         // включённое — светлый круг с тёмным значком
-        let look = |on: bool| if on { (theme::TEXT, theme::CANVAS) } else { (theme::HOVER, theme::TEXT) };
+        let look = |on: bool| if on { (theme::c().text, theme::c().canvas) } else { (theme::c().hover, theme::c().text) };
         let (fill, ink) = look(camera);
         if round_button(ui, next(), 30.0, Icon::Camera, fill, ink, "Видео") {
             toggle_camera = true;
@@ -461,7 +461,7 @@ impl App {
                         toggle_sound = true;
                     }
                     if sources.is_empty() {
-                        ui.add(egui::Label::new(egui::RichText::new(call::NO_SOURCES).color(theme::MUTED)).wrap());
+                        ui.add(egui::Label::new(egui::RichText::new(call::NO_SOURCES).color(theme::c().muted)).wrap());
                     }
                     for (i, label) in sources.iter().enumerate() {
                         if ui_kit::item(ui, label) {
@@ -471,7 +471,7 @@ impl App {
                 });
             }
         }
-        if round_button(ui, next(), 30.0, Icon::PhoneDown, theme::DANGER, theme::ACCENT_INK, "Завершить") {
+        if round_button(ui, next(), 30.0, Icon::PhoneDown, theme::c().danger, theme::c().accent_ink, "Завершить") {
             leave = true;
         }
 
@@ -565,10 +565,10 @@ fn round_button_response(ui: &mut egui::Ui, center: Pos2, radius: f32, icon: Ico
     let response = ui.interact(area, egui::Id::new(("call-button", caption)), Sense::click());
     ui.painter().circle_filled(center, radius, theme::lively(fill, &response));
     if response.has_focus() {
-        ui.painter().circle_stroke(center, radius + 2.0, Stroke::new(1.5_f32, theme::ACCENT_TEXT));
+        ui.painter().circle_stroke(center, radius + 2.0, Stroke::new(1.5_f32, theme::c().accent_text));
     }
     ui_kit::paint(ui, center, radius * 0.8, icon, ink);
-    label(ui, center + vec2(0.0, radius + 16.0), 12.5, caption, theme::MUTED, false);
+    label(ui, center + vec2(0.0, radius + 16.0), 12.5, caption, theme::c().muted, false);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 

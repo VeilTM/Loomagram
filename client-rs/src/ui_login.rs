@@ -12,13 +12,13 @@ fn enter_pressed(ui: &egui::Ui, response: &egui::Response) -> bool {
 
 impl App {
     pub fn show_auth(&mut self, ctx: &egui::Context) {
-        egui::CentralPanel::default().frame(egui::Frame::none().fill(theme::CANVAS)).show(ctx, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::none().fill(theme::c().canvas)).show(ctx, |ui| {
             ui.with_layout(Layout::top_down(Align::Center), |ui| {
                 ui.add_space((ui.available_height() * 0.5 - 240.0).max(16.0));
                 let narrow = ui.ctx().screen_rect().width() < 500.0;
                 egui::Frame::none()
-                    .fill(theme::SIDE)
-                    .stroke(egui::Stroke::new(1.0_f32, theme::LINE))
+                    .fill(theme::c().side)
+                    .stroke(egui::Stroke::new(1.0_f32, theme::c().line))
                     .rounding(theme::ROUND_WINDOW)
                     .inner_margin(egui::Margin::same(if narrow { 20.0 } else { 32.0 }))
                     .show(ui, |ui| {
@@ -40,14 +40,14 @@ impl App {
                         });
                     });
                 ui.add_space(16.0);
-                ui.label(RichText::new("Личные переписки зашифрованы").size(12.0).color(theme::MUTED));
+                ui.label(RichText::new("Личные переписки зашифрованы").size(12.0).color(theme::c().muted));
             });
         });
     }
 
     fn setup_form(&mut self, ui: &mut egui::Ui) {
         ui.label(RichText::new("Подключение к серверу").size(20.0).family(theme::bold()));
-        ui.label(RichText::new("Адрес и приглашение вам пришлёт тот, кто его настроил.").color(theme::MUTED));
+        ui.label(RichText::new("Адрес и приглашение вам пришлёт тот, кто его настроил.").color(theme::c().muted));
         ui.add_space(8.0);
         caption(ui, "Адрес сервера");
         field(ui, &mut self.forms.url, "https://loomagram.site");
@@ -72,7 +72,7 @@ impl App {
         match self.step {
             Step::Email => {
                 ui.label(RichText::new("Войдите по почте").size(20.0).family(theme::bold()));
-                ui.add(egui::Label::new(RichText::new("Пришлём шестизначный код. Аккаунт создаётся при первом входе.").color(theme::MUTED)).wrap());
+                ui.add(egui::Label::new(RichText::new("Пришлём шестизначный код. Аккаунт создаётся при первом входе.").color(theme::c().muted)).wrap());
                 ui.add_space(12.0);
                 caption(ui, "Почта");
                 let input = field(ui, &mut self.forms.email, "name@example.com");
@@ -89,7 +89,7 @@ impl App {
             }
             Step::Code | Step::Name => {
                 ui.label(RichText::new("Введите код").size(20.0).family(theme::bold()));
-                ui.add(egui::Label::new(RichText::new(format!("Мы отправили его на {}", self.forms.email.trim())).color(theme::MUTED)).wrap());
+                ui.add(egui::Label::new(RichText::new(format!("Мы отправили его на {}", self.forms.email.trim())).color(theme::c().muted)).wrap());
                 ui.add_space(12.0);
                 caption(ui, "Код из письма");
                 let input = field(ui, &mut self.forms.code, "123456");

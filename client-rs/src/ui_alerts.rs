@@ -62,10 +62,18 @@ fn words(kind: &str) -> &'static str {
         "comment" => "комментирует ваш пост",
         "reply" => "отвечает на ваш комментарий",
         "comment_like" => "оценил(а) ваш комментарий",
+        "repost" => "делится вашим постом",
         "follow" => "теперь читает вашу страницу",
         "gift" => "дарит вам подарок",
         "referral" => "теперь с нами. Вам обоим подарок",
         _ => "есть новости",
+    }
+}
+
+impl Alerts {
+    #[cfg(target_os = "android")]
+    pub fn close(&mut self) -> bool {
+        self.invite.take().is_some()
     }
 }
 
@@ -79,6 +87,7 @@ impl App {
             self.alerts.active = None;
             return;
         }
+        self.send_views();
         #[cfg(target_os = "android")]
         {
             if let Some(url) = crate::platform::android::take_open() {
@@ -132,13 +141,13 @@ impl App {
             let image = self.avatar_file(user);
             let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 60.0), Sense::click());
             if response.hovered() || response.has_focus() {
-                ui.painter().rect_filled(rect.expand2(vec2(8.0, 0.0)), theme::ROUND_ROW, theme::RAISED);
+                ui.painter().rect_filled(rect.expand2(vec2(8.0, 0.0)), theme::ROUND_ROW, theme::c().raised);
             }
             let face = egui::Rect::from_center_size(rect.left_center() + vec2(18.0, 0.0), vec2(36.0, 36.0));
             paint_avatar(ui, face, &name, color, image);
-            let time = ui.painter().text(rect.right_center(), Align2::RIGHT_CENTER, fmt_time(int(n, "createdAt")), FontId::proportional(12.0), theme::MUTED);
+            let time = ui.painter().text(rect.right_center(), Align2::RIGHT_CENTER, fmt_time(int(n, "createdAt")), FontId::proportional(12.0), theme::c().muted);
             if !flag(n, "seen") {
-                ui.painter().circle_filled(time.left_center() - vec2(10.0, 0.0), 4.0, theme::ACCENT_TEXT);
+                ui.painter().circle_filled(time.left_center() - vec2(10.0, 0.0), 4.0, theme::c().accent_text);
             }
             let (mut what, mut about) = (words(text(n, "kind")).to_string(), plain(text(n, "text")).replace('\n', " "));
             if self.narrow {
@@ -149,10 +158,10 @@ impl App {
             let lines = ui.painter().with_clip_rect(rect.with_max_x(time.left() - 20.0));
             let left = rect.left() + 48.0;
             let first = rect.center().y - if about.is_empty() { 0.0 } else { 9.0 };
-            let bold = lines.text(egui::pos2(left, first), Align2::LEFT_CENTER, &name, FontId::new(theme::BODY, theme::bold()), theme::TEXT);
-            lines.text(egui::pos2(bold.right() + 5.0, first), Align2::LEFT_CENTER, what, FontId::proportional(theme::BODY), theme::TEXT);
+            let bold = lines.text(egui::pos2(left, first), Align2::LEFT_CENTER, &name, FontId::new(theme::BODY, theme::bold()), theme::c().text);
+            lines.text(egui::pos2(bold.right() + 5.0, first), Align2::LEFT_CENTER, what, FontId::proportional(theme::BODY), theme::c().text);
             if !about.is_empty() {
-                lines.text(egui::pos2(left, first + 19.0), Align2::LEFT_CENTER, about, FontId::proportional(13.0), theme::MUTED);
+                lines.text(egui::pos2(left, first + 19.0), Align2::LEFT_CENTER, about, FontId::proportional(13.0), theme::c().muted);
             }
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 open = Some(n.clone());
@@ -164,7 +173,7 @@ impl App {
         if let Some(error) = self.alerts.error.clone() {
             ui.add_space(24.0);
             ui.vertical_centered(|ui| {
-                ui.label(RichText::new(error).color(theme::MUTED));
+                ui.label(RichText::new(error).color(theme::c().muted));
                 if ui_kit::soft(ui, "Повторить").clicked() {
                     self.load_notices();
                 }
@@ -252,12 +261,12 @@ impl App {
         modal_small(ctx, "Пригласить друга", &mut open, |ui| {
             ui.add(egui::Label::new("Друг зарегистрируется по вашей ссылке, проведёт с нами сутки и напишет 5 сообщений — и вы оба получите подарок «Искра».").wrap());
             ui.add_space(4.0);
-            egui::Frame::none().fill(theme::DEEP).rounding(theme::ROUND).stroke(egui::Stroke::new(1.0_f32, theme::LINE)).inner_margin(12.0).show(ui, |ui| {
+            egui::Frame::none().fill(theme::c().deep).rounding(theme::ROUND).stroke(egui::Stroke::new(1.0_f32, theme::c().line)).inner_margin(12.0).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.add(egui::Label::new(RichText::new(&url).size(13.0)).wrap());
             });
             let line = format!("Приглашено: {}. Подарков получено: {} из {}.", int(&info, "invited"), int(&info, "rewarded"), int(&info, "limit"));
-            ui.label(RichText::new(line).size(13.0).color(theme::MUTED));
+            ui.label(RichText::new(line).size(13.0).color(theme::c().muted));
             ui.add_space(4.0);
             send = ui_kit::primary(ui, if cfg!(target_os = "android") { "Поделиться" } else { "Скопировать ссылку" }, true);
         });
@@ -276,8 +285,8 @@ impl App {
         if self.alerts.unread > 0 {
             let label = if self.alerts.unread > 99 { "99+".to_string() } else { self.alerts.unread.to_string() };
             let place = bell.rect.right_top() + vec2(-8.0, 8.0);
-            ui.painter().circle_filled(place, 8.0, theme::ACCENT);
-            ui.painter().text(place, Align2::CENTER_CENTER, label, FontId::new(10.0, theme::bold()), theme::ACCENT_INK);
+            ui.painter().circle_filled(place, 8.0, theme::c().accent);
+            ui.painter().text(place, Align2::CENTER_CENTER, label, FontId::new(10.0, theme::bold()), theme::c().accent_ink);
         }
         let find = ui_kit::icon_button(ui, Icon::Search, theme::TAP, Look::Ghost).on_hover_text("Поиск по постам");
         (find.clicked(), bell.clicked())

@@ -79,6 +79,13 @@ pub struct Feed {
     tabs: [List; 5],
     query: String,
     asked: String,
+    /// Кого почитать: показывается, пока в подписках мало постов.
+    suggest: Vec<Value>,
+    /// Увиденные посты: все за этот запуск и те, о которых сервер ещё не знает.
+    seen: std::collections::HashSet<i64>,
+    unsent: Vec<i64>,
+    /// Пост, которым собираются поделиться у себя.
+    sharing: Option<i64>,
     /// Пост, открытый по уведомлению, и нужны ли сразу его комментарии.
     post: (i64, bool),
     page: Option<Page>,
@@ -108,6 +115,8 @@ enum Do {
     Open,
     Delete,
     Share,
+    Repost,
+    Source(i64),
 }
 
 fn post_id(post: &Value) -> i64 {
@@ -185,7 +194,7 @@ impl Feed {
 
     #[cfg(target_os = "android")]
     pub fn close(&mut self) -> bool {
-        self.comments.take().is_some() || self.page.take().is_some() || std::mem::take(&mut self.open)
+        self.sharing.take().is_some() || self.comments.take().is_some() || self.page.take().is_some() || std::mem::take(&mut self.open)
     }
 
     fn lists(&mut self) -> impl Iterator<Item = &mut List> {
@@ -315,8 +324,8 @@ fn action(ui: &mut egui::Ui, icon: Icon, label: &str, on: bool) -> egui::Respons
     let (rect, response) = ui.allocate_exact_size(vec2(width, theme::TAP), Sense::click());
     let hover = ui.ctx().animate_bool_with_time(response.id, response.hovered() || response.has_focus(), theme::FAST);
     // значок стоит вровень с текстом поста, подсветка выступает влево
-    ui.painter().rect_filled(rect.with_min_x(rect.left() - 8.0), theme::ROUND, theme::HOVER.gamma_multiply(hover));
-    let ink = if on { theme::ACCENT_TEXT } else if response.hovered() { theme::TEXT } else { theme::MUTED };
+    ui.painter().rect_filled(rect.with_min_x(rect.left() - 8.0), theme::ROUND, theme::c().hover.gamma_multiply(hover));
+    let ink = if on { theme::c().accent_text } else if response.hovered() { theme::c().text } else { theme::c().muted };
     ui_kit::paint(ui, pos2(rect.left() + 9.0, rect.center().y), 18.0, icon, ink);
     ui.painter().galley(pos2(rect.left() + 26.0, rect.center().y - galley.size().y / 2.0), galley, ink);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -333,7 +342,7 @@ fn column(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui)) {
 /// Верхняя полоса раздела высотой с шапку чата.
 fn top_bar(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui)) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::hover());
-    ui.painter().hline(rect.x_range(), rect.bottom(), Stroke::new(1.0_f32, theme::LINE));
+    ui.painter().hline(rect.x_range(), rect.bottom(), Stroke::new(1.0_f32, theme::c().line));
     body(&mut ui_kit::inside(ui, rect.shrink2(vec2(12.0, 0.0)), Layout::left_to_right(Align::Center)));
 }
 
@@ -343,7 +352,7 @@ fn tail(ui: &mut egui::Ui, busy: bool, error: Option<&str>) -> bool {
     ui.vertical_centered(|ui| {
         ui.add_space(24.0);
         if let Some(error) = error {
-            ui.add(egui::Label::new(RichText::new(error).color(theme::MUTED)).wrap());
+            ui.add(egui::Label::new(RichText::new(error).color(theme::c().muted)).wrap());
             again = ui_kit::soft(ui, "Повторить").clicked();
         } else if busy {
             ui.spinner();
@@ -384,6 +393,9 @@ impl App {
             self.open_notices();
             return;
         }
+        if tab == 0 {
+            self.request("suggest", json!({}), Pend::Suggest);
+        }
         if tab == SEARCH {
             self.feed.asked = self.feed.query.trim().to_string();
             self.feed.tabs[SEARCH].posts.clear();
@@ -404,16 +416,16 @@ impl App {
     pub fn feed_entry(&mut self, ui: &mut egui::Ui) {
         if self.feed.open && self.feed.page.is_none() {
             let place = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), theme::TAP));
-            ui.painter().rect_filled(place, theme::ROUND, theme::HOVER);
+            ui.painter().rect_filled(place, theme::ROUND, theme::c().hover);
         }
         let place = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), theme::TAP));
-        if ui_kit::row(ui, Icon::Feed, "Лента", theme::TEXT) {
+        if ui_kit::row(ui, Icon::Feed, "Лента", theme::c().text) {
             self.open_feed();
         }
         if self.alerts.unread > 0 {
             let spot = place.right_center() - vec2(20.0, 0.0);
-            ui.painter().circle_filled(spot, 9.0, theme::ACCENT);
-            ui.painter().text(spot, egui::Align2::CENTER_CENTER, self.alerts.unread.min(99), FontId::new(11.0, theme::bold()), theme::ACCENT_INK);
+            ui.painter().circle_filled(spot, 9.0, theme::c().accent);
+            ui.painter().text(spot, egui::Align2::CENTER_CENTER, self.alerts.unread.min(99), FontId::new(11.0, theme::bold()), theme::c().accent_ink);
         }
     }
 
@@ -519,6 +531,9 @@ impl App {
                         return;
                     }
                 }
+                if tab == 0 && self.feed.tabs[0].loaded && self.feed.tabs[0].posts.len() < 10 {
+                    self.show_suggest(ui);
+                }
                 let list = &self.feed.tabs[tab];
                 if !list.loaded || !list.posts.is_empty() {
                     self.show_posts(ui, Src::Tab(tab), true);
@@ -564,14 +579,104 @@ impl App {
         }
     }
 
+    /// Пост побыл на экране: сообщим серверу пачкой.
+    fn saw(&mut self, m: &Value) {
+        let id = int(m, "id");
+        if int(m, "userId") != self.data.me_id() && self.feed.seen.insert(id) {
+            self.feed.unsent.push(id);
+        }
+        if !self.feed.unsent.is_empty() && self.feed.unsent.len() < 50 {
+            self.ctx.request_repaint_after(std::time::Duration::from_millis(500));
+        }
+    }
+
+    /// Зовётся каждый кадр.
+    pub fn send_views(&mut self) {
+        let time = self.ctx.input(|i| i.time);
+        if !self.feed.unsent.is_empty() && (time * 2.0) as i64 % 2 == 0 {
+            let ids: Vec<i64> = self.feed.unsent.drain(..).take(50).collect();
+            self.request("viewed", json!({ "ids": ids }), Pend::Silent);
+        }
+    }
+
+    /// «Из „Дворовый футбол“»: откуда репост.
+    pub fn repost_source(&self, from: &Value) -> String {
+        let name = match from["pageOf"].as_i64() {
+            Some(user) => self.data.user_name(user),
+            None => text(from, "name").to_string(),
+        };
+        format!("Из «{name}»")
+    }
+
+    fn show_suggest(&mut self, ui: &mut egui::Ui) {
+        let list = self.feed.suggest.clone();
+        if list.is_empty() {
+            return;
+        }
+        ui.add_space(16.0);
+        ui.label(RichText::new("Кого почитать").family(theme::bold()));
+        let mut act = None;
+        for c in &list {
+            let title = self.data.title(c);
+            let (color, image) = self.face_of(c);
+            let joined = self.following(int(c, "id"));
+            ui.horizontal(|ui| {
+                let mut open = avatar(ui, 36.0, &title, color, image).on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.set_max_width((ui.available_width() - 150.0).max(80.0));
+                    let name = egui::Label::new(RichText::new(&title).family(theme::bold())).truncate().sense(Sense::click());
+                    open |= ui.add(name).on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
+                    let n = int(c, "count");
+                    let about = if text(c, "about").is_empty() { format!("{n} {}", plural(n, ["подписчик", "подписчика", "подписчиков"])) } else { text(c, "about").to_string() };
+                    ui.add(egui::Label::new(RichText::new(about).size(13.0).color(theme::c().muted)).truncate());
+                });
+                if open && int(c, "pageOf") > 0 {
+                    act = Some(Do::Page(int(c, "pageOf")));
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if joined {
+                        ui.label(RichText::new("Вы подписаны").size(13.0).color(theme::c().muted));
+                    } else if ui_kit::soft(ui, "Подписаться").clicked() {
+                        act = Some(Do::Source(int(c, "id")));
+                    }
+                });
+            });
+        }
+        ui.add_space(8.0);
+        ui.separator();
+        match act {
+            Some(Do::Page(user)) => self.open_profile(user),
+            Some(Do::Source(channel)) => self.follow(channel),
+            _ => {}
+        }
+    }
+
+    pub fn show_repost(&mut self, ctx: &egui::Context) {
+        let Some(id) = self.feed.sharing else { return };
+        let (mut open, mut go) = (true, false);
+        crate::ui_dialogs::modal_small(ctx, "Поделиться у себя?", &mut open, |ui| {
+            ui.add(egui::Label::new("Пост появится на вашей странице со ссылкой на автора.").wrap());
+            ui.add_space(8.0);
+            go = ui_kit::primary(ui, "Поделиться", true);
+        });
+        if go {
+            self.request("repost", json!({ "messageId": id }), Pend::Reposted);
+        }
+        if go || !open {
+            self.feed.sharing = None;
+        }
+    }
+
     fn show_post(&mut self, ui: &mut egui::Ui, post: &Value, named: bool) -> Vec<Do> {
         let (m, channel) = (&post["message"], &post["channel"]);
         let (me, id) = (self.data.me_id(), int(m, "channelId"));
         let following = self.following(id);
         let mut out = vec![];
         ui.add_space(12.0);
+        let top = ui.cursor().min;
         ui.horizontal(|ui| {
-            let time = RichText::new(fmt_time(int(m, "createdAt"))).size(12.0).color(theme::MUTED);
+            let time = RichText::new(fmt_time(int(m, "createdAt"))).size(12.0).color(theme::c().muted);
             if named {
                 let title = self.data.title(channel);
                 let (color, image) = self.face_of(channel);
@@ -595,22 +700,22 @@ impl App {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let more = ui_kit::icon_button(ui, Icon::More, 32.0, Look::Ghost).on_hover_text("Ещё");
                 ui_kit::menu(ui, &format!("post-{}-{named}", int(m, "id")), &more, |ui| {
-                    if following && ui_kit::row(ui, Icon::Megaphone, "Открыть канал", theme::TEXT) {
+                    if following && ui_kit::row(ui, Icon::Megaphone, "Открыть канал", theme::c().text) {
                         out.push(Do::Open);
                     }
-                    if !text(m, "text").is_empty() && ui_kit::row(ui, Icon::Copy, "Копировать текст", theme::TEXT) {
+                    if !text(m, "text").is_empty() && ui_kit::row(ui, Icon::Copy, "Копировать текст", theme::c().text) {
                         out.push(Do::Chat(Act::Copy(text(m, "text").to_string())));
                     }
-                    if ui_kit::row(ui, Icon::Clip, "Поделиться ссылкой", theme::TEXT) {
+                    if ui_kit::row(ui, Icon::Clip, "Поделиться ссылкой", theme::c().text) {
                         out.push(Do::Share);
                     }
-                    if crate::ui_stories::is_video(&m["file"]) && ui_kit::row(ui, Icon::Download, "Сохранить видео", theme::TEXT) {
+                    if crate::ui_stories::is_video(&m["file"]) && ui_kit::row(ui, Icon::Download, "Сохранить видео", theme::c().text) {
                         out.push(Do::Chat(Act::Save(m["file"].clone())));
                     }
-                    if int(m, "userId") != me && ui_kit::row(ui, Icon::Flag, "Пожаловаться", theme::TEXT) {
+                    if int(m, "userId") != me && ui_kit::row(ui, Icon::Flag, "Пожаловаться", theme::c().text) {
                         out.push(Do::Chat(Act::Report(m.clone())));
                     }
-                    if (int(m, "userId") == me || self.runs(id, int(channel, "ownerId"))) && ui_kit::row(ui, Icon::Trash, "Удалить пост", theme::DANGER) {
+                    if (int(m, "userId") == me || self.runs(id, int(channel, "ownerId"))) && ui_kit::row(ui, Icon::Trash, "Удалить пост", theme::c().danger) {
                         out.push(Do::Delete);
                     }
                 });
@@ -619,18 +724,24 @@ impl App {
                 }
             });
         });
+        if m["repost"].is_object() {
+            let line = egui::Label::new(RichText::new(self.repost_source(&m["repost"])).size(13.0).color(theme::c().muted)).sense(Sense::click());
+            if ui.add(line).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Открыть первоисточник").clicked() {
+                out.push(Do::Source(int(&m["repost"], "messageId")));
+            }
+        }
         let body = text(m, "text");
         if !body.is_empty() {
             ui_chat::rich_text(ui, body);
         }
         let mut acts = vec![];
-        self.attachments(ui, m, theme::MUTED, true, &mut acts);
+        self.attachments(ui, m, theme::c().muted, true, &mut acts);
         out.extend(acts.into_iter().map(Do::Chat));
         // на телефоне ролик открывается отдельным экраном: посты не зашифрованы, и он играет прямо с сервера
         if cfg!(any(target_os = "android", target_arch = "wasm32")) && crate::ui_stories::is_video(&m["file"]) && ui_kit::soft(ui, "Смотреть видео").clicked() {
             self.browse_file(text(&m["file"], "id"));
         }
-        ui_chat::link_card(ui, m, theme::MUTED);
+        ui_chat::link_card(ui, m, theme::c().muted);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 16.0;
             let (count, mine, sign) = heart(m, me);
@@ -643,7 +754,25 @@ impl App {
                     out.push(Do::Comments);
                 }
             }
+            let home = |c: &Value| c["pageOf"].as_i64() == Some(me);
+            if m["views"].is_i64() && !m["poll"].is_object() && !home(channel) && !home(&m["repost"]) && action(ui, Icon::Repost, "", false).on_hover_text("Поделиться у себя").clicked() {
+                out.push(Do::Repost);
+            }
+            if let Some(views) = m["views"].as_i64().filter(|n| *n > 0) {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    ui.label(RichText::new(views.to_string()).size(12.0).color(theme::c().muted));
+                    let (rect, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
+                    ui_kit::paint(ui, rect.center(), 16.0, Icon::Eye, theme::c().muted);
+                });
+            }
         });
+        // видна большая часть поста или он занял весь экран
+        let area = Rect::from_min_max(top, pos2(ui.max_rect().right(), ui.cursor().top()));
+        let shown = area.intersect(ui.clip_rect());
+        if shown.height() > (area.height() * 0.66).min(ui.clip_rect().height() * 0.6) {
+            self.saw(m);
+        }
         out
     }
 
@@ -665,6 +794,8 @@ impl App {
             Do::Open if self.following(channel) => self.select(channel),
             Do::Open => self.toast("Подпишитесь, чтобы открыть канал"),
             Do::Share => self.share_post(id),
+            Do::Repost => self.feed.sharing = Some(id),
+            Do::Source(post) => self.open_post(post, false),
             Do::Delete => self.quiet("delete", json!({ "messageId": id })),
         }
     }
@@ -715,6 +846,7 @@ impl App {
             return;
         };
         let m = &post["message"];
+        self.saw(m);
         let full = ui.available_rect_before_wrap();
         // справа от ролика столбик действий, снизу строка с автором
         let room = Rect::from_min_max(full.min + vec2(12.0, 12.0), full.max - vec2(68.0, 72.0));
@@ -731,7 +863,7 @@ impl App {
         side.spacing_mut().item_spacing.y = 4.0;
         let mut tool = |icon: Icon, tip: &str, count: Option<i64>| {
             if let Some(n) = count {
-                side.label(RichText::new(n.to_string()).size(12.0).color(theme::MUTED));
+                side.label(RichText::new(n.to_string()).size(12.0).color(theme::c().muted));
             }
             ui_kit::icon_button(&mut side, icon, 40.0, Look::Ghost).on_hover_text(tip).clicked()
         };
@@ -777,7 +909,7 @@ impl App {
                 ui.add_space(8.0);
                 ui.add(egui::Label::new(RichText::new(title).family(theme::bold())).truncate());
                 let line = if text(m, "text").is_empty() { fmt_time(int(m, "createdAt")) } else { ui_chat::plain(text(m, "text")).replace('\n', " ") };
-                ui.add(egui::Label::new(RichText::new(line).size(13.0).color(theme::MUTED)).truncate());
+                ui.add(egui::Label::new(RichText::new(line).size(13.0).color(theme::c().muted)).truncate());
             });
         });
 
@@ -816,7 +948,7 @@ impl App {
         let size = self.video_frame(ui.ctx(), &id).unwrap_or(vec2(9.0, 16.0));
         let stage = crate::ui_stories::fit(room, size);
         let note = |line: &str| {
-            ui.painter().text(stage.center(), egui::Align2::CENTER_CENTER, line, FontId::proportional(theme::BODY), theme::SOFT);
+            ui.painter().text(stage.center(), egui::Align2::CENTER_CENTER, line, FontId::proportional(theme::BODY), theme::c().soft);
         };
         ui.painter().rect_filled(stage, theme::ROUND_ROW, egui::Color32::BLACK);
         match self.videos.get(&id) {
@@ -855,7 +987,7 @@ impl App {
     #[cfg(not(windows))]
     fn clip_stage(&mut self, ui: &mut egui::Ui, room: Rect, file: &Value) -> Rect {
         let stage = crate::ui_stories::fit(room, vec2(9.0, 16.0));
-        ui.painter().rect(stage, theme::ROUND_ROW, theme::DEEP, Stroke::new(1.0_f32, theme::LINE));
+        ui.painter().rect(stage, theme::ROUND_ROW, theme::c().deep, Stroke::new(1.0_f32, theme::c().line));
         if ui.put(Rect::from_center_size(stage.center(), vec2(160.0, 44.0)), egui::Button::new("Смотреть видео")).clicked() {
             #[cfg(target_os = "android")]
             self.play_clips();
@@ -937,11 +1069,11 @@ impl App {
                 } else if user != me && int(&info, "lastSeen") > 0 {
                     line += &format!(" · был(а) в сети {}", fmt_time(int(&info, "lastSeen")));
                 }
-                ui.label(RichText::new(line).size(13.0).color(theme::MUTED));
+                ui.label(RichText::new(line).size(13.0).color(theme::c().muted));
                 if known {
                     let n = followers(&brief, self.data.channel(id));
                     let line = format!("{n} {} · {count} {}", plural(n, ["подписчик", "подписчика", "подписчиков"]), plural(count, ["пост", "поста", "постов"]));
-                    ui.label(RichText::new(line).size(13.0).color(theme::SOFT));
+                    ui.label(RichText::new(line).size(13.0).color(theme::c().soft));
                 }
             });
         });
@@ -964,7 +1096,7 @@ impl App {
             if id > 0 && self.following(id) {
                 let anchor = ui_kit::soft(ui, "Вы подписаны");
                 ui_kit::menu(ui, "unfollow", &anchor, |ui| {
-                    if ui_kit::row(ui, Icon::Logout, "Отписаться", theme::DANGER) {
+                    if ui_kit::row(ui, Icon::Logout, "Отписаться", theme::c().danger) {
                         self.quiet("leave_chat", json!({ "channelId": id }));
                     }
                 });
@@ -1009,7 +1141,7 @@ impl App {
                     if let Some(uri) = &media.uri {
                         ui.add(egui::Image::new(uri.clone()).fit_to_original_size(1.0).max_height(96.0).max_width(200.0).rounding(theme::ROUND_ROW));
                     } else {
-                        ui.add(egui::Label::new(RichText::new(&media.name).size(13.0).color(theme::SOFT)).truncate());
+                        ui.add(egui::Label::new(RichText::new(&media.name).size(13.0).color(theme::c().soft)).truncate());
                     }
                 });
             }
@@ -1096,7 +1228,7 @@ impl App {
                 let line = format!("Ответ: {name}");
                 let cancel = ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
                     let cancel = ui_kit::icon_button(ui, Icon::Close, 28.0, Look::Ghost).on_hover_text("Не отвечать").clicked();
-                    ui.with_layout(Layout::left_to_right(Align::Min), |ui| ui.add(egui::Label::new(RichText::new(line).size(13.0).color(theme::MUTED)).truncate()));
+                    ui.with_layout(Layout::left_to_right(Align::Min), |ui| ui.add(egui::Label::new(RichText::new(line).size(13.0).color(theme::c().muted)).truncate()));
                     cancel
                 });
                 if cancel.inner {
@@ -1195,7 +1327,7 @@ impl App {
                     if (own || runs) && ui_kit::icon_button(ui, Icon::Trash, 28.0, Look::Ghost).on_hover_text("Удалить комментарий").clicked() {
                         self.request("comment_delete", json!({ "id": id }), Pend::CommentDeleted { message: int(one, "messageId"), id });
                     }
-                    ui.label(RichText::new(fmt_time(int(one, "createdAt"))).size(12.0).color(theme::MUTED));
+                    ui.label(RichText::new(fmt_time(int(one, "createdAt"))).size(12.0).color(theme::c().muted));
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                         let label = egui::Label::new(RichText::new(&name).size(13.0).family(theme::bold())).truncate().sense(Sense::click());
                         open |= ui.add(label).on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
@@ -1205,12 +1337,12 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 12.0;
                     let link = |label: String, ink| egui::Label::new(RichText::new(label).size(12.0).color(ink)).sense(Sense::click());
-                    reply = ui.add(link("Ответить".into(), theme::MUTED)).on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
+                    reply = ui.add(link("Ответить".into(), theme::c().muted)).on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
                     // прежний сервер лайков у комментариев не знает
                     if let Some(likes) = one["likes"].as_i64() {
                         let liked = flag(one, "liked");
                         let (rect, press) = ui.allocate_exact_size(vec2(if likes > 0 { 36.0 } else { 20.0 }, 24.0), Sense::click());
-                        let ink = if liked { theme::ACCENT_TEXT } else if press.hovered() { theme::TEXT } else { theme::MUTED };
+                        let ink = if liked { theme::c().accent_text } else if press.hovered() { theme::c().text } else { theme::c().muted };
                         ui_kit::paint(ui, rect.left_center() + vec2(8.0, 0.0), 14.0, if liked { Icon::HeartFull } else { Icon::Heart }, ink);
                         if likes > 0 {
                             ui.painter().text(rect.left_center() + vec2(20.0, 0.0), egui::Align2::LEFT_CENTER, likes, FontId::proportional(12.0), ink);
@@ -1240,6 +1372,12 @@ impl App {
                 if let Some(list) = self.feed.list(list) {
                     list.take(&ok, first);
                 }
+            }
+            Pend::Suggest => self.feed.suggest = ok["items"].as_array().cloned().unwrap_or_default(),
+            Pend::Reposted => {
+                self.feed.add_post(&ok["message"]);
+                self.data.push(&json!({ "t": "message", "message": ok["message"] }), None);
+                self.toast("Пост на вашей странице");
             }
             Pend::OnePost => {
                 let post = ok["post"].clone();

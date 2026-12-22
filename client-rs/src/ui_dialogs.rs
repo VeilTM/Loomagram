@@ -21,13 +21,13 @@ pub(crate) fn modal(ctx: &egui::Context, title: &str, open: &mut bool, body: imp
         ui.multiply_opacity(shown);
         let (full, _) = ui.allocate_exact_size(window.size(), egui::Sense::click());
         if whole {
-            ui.painter().rect_filled(full, 0.0, theme::SIDE);
+            ui.painter().rect_filled(full, 0.0, theme::c().side);
         } else {
             ui.painter().add(theme::shadow().as_shape(full, theme::ROUND_WINDOW));
-            ui.painter().rect(full, theme::ROUND_WINDOW, theme::SIDE, egui::Stroke::new(1.0_f32, theme::LINE));
+            ui.painter().rect(full, theme::ROUND_WINDOW, theme::c().side, egui::Stroke::new(1.0_f32, theme::c().line));
         }
         let head = full.height().min(56.0);
-        ui.painter().hline(full.x_range(), full.top() + head, egui::Stroke::new(1.0_f32, theme::LINE));
+        ui.painter().hline(full.x_range(), full.top() + head, egui::Stroke::new(1.0_f32, theme::c().line));
         let title_row = egui::Rect::from_min_size(full.min, egui::vec2(full.width(), head)).shrink2(egui::vec2(if whole { 16.0 } else { 20.0 }, 0.0));
         titled(&mut ui_kit::inside(ui, title_row, egui::Layout::left_to_right(egui::Align::Center)), title, open);
         let area = egui::Rect::from_min_max(egui::pos2(title_row.left(), full.top() + head + 1.0), egui::pos2(title_row.right(), full.bottom() - 4.0));
@@ -51,7 +51,7 @@ pub(crate) fn modal_small(ctx: &egui::Context, title: &str, open: &mut bool, bod
     let shown = shade(ctx, title, open);
     egui::Area::new(egui::Id::new(("modal", title))).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).order(egui::Order::Foreground).show(ctx, |ui| {
         ui.multiply_opacity(shown);
-        egui::Frame::none().fill(theme::SIDE).stroke(egui::Stroke::new(1.0_f32, theme::LINE)).rounding(theme::ROUND_WINDOW).inner_margin(egui::Margin::same(20.0)).shadow(theme::shadow()).show(ui, |ui| {
+        egui::Frame::none().fill(theme::c().side).stroke(egui::Stroke::new(1.0_f32, theme::c().line)).rounding(theme::ROUND_WINDOW).inner_margin(egui::Margin::same(20.0)).shadow(theme::shadow()).show(ui, |ui| {
             ui.set_width(width - 40.0);
             ui.horizontal(|ui| titled(ui, title, open));
             body(ui);
@@ -111,7 +111,7 @@ impl App {
         let Some((is_channel, mut name)) = self.dialogs.new_chat.clone() else { return };
         let (mut open, mut create, mut cancel) = (true, false, false);
         modal_small(ctx, if is_channel { "Новый канал" } else { "Новая группа" }, &mut open, |ui| {
-            ui.label(RichText::new(if is_channel { "В канале пишете только вы, остальные читают." } else { "В группе пишут все участники." }).color(theme::SOFT));
+            ui.label(RichText::new(if is_channel { "В канале пишете только вы, остальные читают." } else { "В группе пишут все участники." }).color(theme::c().soft));
             ui.add_space(6.0);
             ui_kit::field(ui, &mut name, "Название");
             ui.add_space(8.0);
@@ -167,7 +167,7 @@ impl App {
         let mut join: Option<i64> = None;
         let mut code = ctx.data_mut(|d| d.get_temp::<String>(egui::Id::new("invite_code")).unwrap_or_default());
         modal(ctx, "Группы и каналы", &mut open, |ui| {
-            ui.label(RichText::new("Есть код приглашения?").color(theme::SOFT));
+            ui.label(RichText::new("Есть код приглашения?").color(theme::c().soft));
             ui.horizontal(|ui| {
                 ui.allocate_ui(egui::vec2(240.0, theme::TAP), |ui| ui_kit::field(ui, &mut code, "vg+…"));
                 if ui_kit::primary_short(ui, "Войти", code.trim().len() > 3) {
@@ -177,7 +177,7 @@ impl App {
             ui.separator();
             egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
                 if chats.is_empty() {
-                    ui.label(RichText::new("Открытых групп и каналов пока нет").color(theme::MUTED));
+                    ui.label(RichText::new("Открытых групп и каналов пока нет").color(theme::c().muted));
                 }
                 for chat in &chats {
                     ui.horizontal(|ui| {
@@ -185,11 +185,11 @@ impl App {
                             ui.spacing_mut().item_spacing.y = 0.0;
                             ui.label(RichText::new(self.data.title(chat)).family(theme::bold()));
                             let kind = if text(chat, "kind") == "channel" { "Канал" } else { "Группа" };
-                            ui.label(RichText::new(format!("{kind} · {}", crate::ui_chat::people(chat))).size(12.0).color(theme::MUTED));
+                            ui.label(RichText::new(format!("{kind} · {}", crate::ui_chat::people(chat))).size(12.0).color(theme::c().muted));
                         });
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if flag(chat, "joined") {
-                                ui.label(RichText::new("вы здесь").color(theme::MUTED));
+                                ui.label(RichText::new("вы здесь").color(theme::c().muted));
                             } else if ui_kit::soft(ui, "Вступить").clicked() {
                                 join = Some(int(chat, "id"));
                             }
@@ -244,7 +244,8 @@ impl App {
 
     fn dialog_profile(&mut self, ctx: &egui::Context) {
         let Some((mut name, mut status)) = self.dialogs.profile.clone() else { return };
-        let (mut open, mut save, mut gifts) = (true, false, false);
+        let (mut open, mut save, mut gifts, mut erase) = (true, false, false, false);
+        let owner = flag(&self.data.me, "isOwner");
         modal_small(ctx, "Профиль", &mut open, |ui| {
             ui_kit::caption(ui, "Имя");
             ui_kit::field(ui, &mut name, "Имя");
@@ -257,7 +258,15 @@ impl App {
             if ui_kit::text_link(ui, "Мои подарки") {
                 gifts = true;
             }
+            if !owner {
+                erase = ui_kit::text_link(ui, "Удалить аккаунт");
+            }
         });
+        if erase {
+            self.dialogs.profile = None;
+            self.open_erase();
+            return;
+        }
         if gifts {
             self.dialogs.profile = None;
             let me = self.data.me_id();
@@ -276,9 +285,9 @@ impl App {
         let Some(code) = self.dialogs.new_code.clone() else { return };
         let (mut open, mut other) = (true, false);
         modal_small(ctx, "Код восстановления", &mut open, |ui| {
-            ui.label(RichText::new("Личные чаты зашифрованы. Ключ привязан к вашему аккаунту и хранится на сервере, поэтому на новом устройстве ничего вводить не нужно. Этот код пригодится, если ключ на сервере потеряется.").color(theme::SOFT));
+            ui.label(RichText::new("Личные чаты зашифрованы. Ключ привязан к вашему аккаунту и хранится на сервере, поэтому на новом устройстве ничего вводить не нужно. Этот код пригодится, если ключ на сервере потеряется.").color(theme::c().soft));
             ui.add_space(8.0);
-            ui.label(RichText::new(&code).monospace().size(theme::BODY).color(theme::TEXT));
+            ui.label(RichText::new(&code).monospace().size(theme::BODY).color(theme::c().text));
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 if ui_kit::soft(ui, "Скопировать").clicked() {
@@ -301,10 +310,10 @@ impl App {
         let Some(mut code) = self.dialogs.enter_code.clone() else { return };
         let (mut open, mut apply, mut over) = (true, false, false);
         modal_small(ctx, "Ввести код восстановления", &mut open, |ui| {
-            ui.label(RichText::new("Код нужен, если переписка не открывается: например, ключ на сервере удалили.").color(theme::SOFT));
+            ui.label(RichText::new("Код нужен, если переписка не открывается: например, ключ на сервере удалили.").color(theme::c().soft));
             ui_kit::field(ui, &mut code, "XXXX-XXXX-…");
             if !self.dialogs.enter_error.is_empty() {
-                ui.label(RichText::new(&self.dialogs.enter_error).color(theme::DANGER));
+                ui.label(RichText::new(&self.dialogs.enter_error).color(theme::c().danger));
             }
             ui.horizontal(|ui| {
                 if ui_kit::primary_short(ui, "Применить", code.trim().len() >= 20) {
@@ -339,7 +348,7 @@ impl App {
         let Some((_, digits)) = self.dialogs.security.clone() else { return };
         let mut open = true;
         modal_small(ctx, "Код безопасности", &mut open, |ui| {
-            ui.label(RichText::new("Сверьте эти числа с собеседником (лично или по телефону). Если они одинаковые, переписку никто не подменил.").color(theme::SOFT));
+            ui.label(RichText::new("Сверьте эти числа с собеседником (лично или по телефону). Если они одинаковые, переписку никто не подменил.").color(theme::c().soft));
             ui.add_space(8.0);
             ui.label(RichText::new(if digits.is_empty() { "…" } else { &digits }).monospace().size(16.0).family(theme::bold()));
         });

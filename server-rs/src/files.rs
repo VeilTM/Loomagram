@@ -243,6 +243,7 @@ impl Ctx {
                 "SELECT 1 AS x FROM messages WHERE file_id = ?1
                  UNION ALL SELECT 1 FROM users WHERE avatar_file_id = ?1
                  UNION ALL SELECT 1 FROM stories WHERE file_id = ?1
+                 UNION ALL SELECT 1 FROM stickers WHERE file_id = ?1
                  UNION ALL SELECT 1 FROM scheduled WHERE json_extract(data, '$.fileId') = ?1 LIMIT 1",
                 p![id],
             )?;

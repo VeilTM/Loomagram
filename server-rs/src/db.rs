@@ -447,6 +447,31 @@ CREATE TABLE referrals (
 );
 CREATE INDEX referrals_inviter ON referrals (inviter_id);
 "),
+    (22, "
+ALTER TABLE sessions ADD COLUMN device TEXT NOT NULL DEFAULT '';
+ALTER TABLE sessions ADD COLUMN seen_at INTEGER;
+ALTER TABLE push_subs ADD COLUMN session TEXT NOT NULL DEFAULT '';
+ALTER TABLE messages ADD COLUMN repost_of INTEGER REFERENCES messages(id) ON DELETE CASCADE;
+CREATE INDEX messages_repost ON messages (repost_of) WHERE repost_of IS NOT NULL;
+CREATE TABLE post_views (
+  message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  PRIMARY KEY (message_id, user_id)
+) WITHOUT ROWID;
+CREATE TABLE comment_queue (comment_id INTEGER PRIMARY KEY);
+CREATE TRIGGER comment_new AFTER INSERT ON comments
+  BEGIN INSERT OR IGNORE INTO comment_queue (comment_id) VALUES (NEW.id); END;
+CREATE TABLE sticker_packs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, title TEXT NOT NULL, created_at INTEGER NOT NULL
+);
+CREATE TABLE stickers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, pack_id INTEGER NOT NULL REFERENCES sticker_packs(id) ON DELETE CASCADE, file_id TEXT NOT NULL UNIQUE
+);
+CREATE INDEX stickers_pack ON stickers (pack_id);
+CREATE TABLE sticker_subs (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, pack_id INTEGER NOT NULL REFERENCES sticker_packs(id) ON DELETE CASCADE,
+  PRIMARY KEY (user_id, pack_id)
+);
+"),
 ];
 
 /// Чистит имена, названия и статусы, сохранённые до появления проверки разметки.

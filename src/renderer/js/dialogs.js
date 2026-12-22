@@ -129,9 +129,10 @@
         error,
       ],
       actions: [
+        store.me.isOwner ? null : button('Удалить аккаунт', 'btn-ghost', () => { dialog.close(); VG.devices.remove(); }),
         button('Выйти из аккаунта', 'btn-danger push-left', () => { dialog.close(); VG.screens.logout(); }),
         saveButton,
-      ],
+      ].filter(Boolean),
     });
     paint();
   }

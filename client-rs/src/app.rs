@@ -107,6 +107,15 @@ pub enum Pend {
     Notices,
     Share,
     Referral,
+    Suggest,
+    Reposted,
+    Packs,
+    PackOpen,
+    PackSaved,
+    StickerFile,
+    Devices,
+    DeviceOut,
+    Erased,
     /// Ответ не важен, а прежний сервер такого запроса и не знает.
     Silent,
 }
@@ -198,6 +207,8 @@ pub struct App {
     pub stories: crate::ui_stories::Stories,
     pub feed: crate::ui_feed::Feed,
     pub alerts: crate::ui_alerts::Alerts,
+    pub packs: crate::ui_packs::Packs,
+    pub devices: crate::ui_packs::Devices,
     pub tray: Option<crate::desktop::Tray>,
     pub start_hidden: bool,
     /// Окно узкое, как на телефоне.
@@ -232,7 +243,7 @@ impl App {
             data: Data::default(), conn: Conn::Connecting, ready: false, selected: None, folder: Folder::All, filter: String::new(), lookup: Default::default(),
             drafts: HashMap::new(), reply_to: None, editing: None, tag: 0, pend: HashMap::new(), images: HashMap::new(),
             image_tags: HashMap::new(), saves: HashMap::new(), plays: HashMap::new(), outside: Default::default(), pasted: None, #[cfg(windows)] videos: HashMap::new(), #[cfg(windows)] theater: None, toasts: vec![], dialogs: Dialogs::default(),
-            last_typing: Instant::now().checked_sub(Duration::from_secs(10)).unwrap_or_else(Instant::now), stick: true, focused: true, ctx, build, call: None, callui: Default::default(), update: None, updating: false, staff: Default::default(), stories: Default::default(), feed: Default::default(), alerts: Default::default(), tray: crate::desktop::tray(cc), start_hidden: std::env::args().any(|a| a == "--hidden"), narrow: false, picking: None, drawer: false, ttl: HashMap::new(), send_at: None, voices: Default::default(), settings: crate::settings::load(),
+            last_typing: Instant::now().checked_sub(Duration::from_secs(10)).unwrap_or_else(Instant::now), stick: true, focused: true, ctx, build, call: None, callui: Default::default(), update: None, updating: false, staff: Default::default(), stories: Default::default(), feed: Default::default(), alerts: Default::default(), packs: Default::default(), devices: Default::default(), tray: crate::desktop::tray(cc), start_hidden: std::env::args().any(|a| a == "--hidden"), narrow: false, picking: None, drawer: false, ttl: HashMap::new(), send_at: None, voices: Default::default(), settings: crate::settings::load(),
         };
         app.watch_updates();
         app.ctx.set_zoom_factor(app.settings.scale);
@@ -292,7 +303,7 @@ impl App {
         } else if open {
             self.dialogs = Dialogs::default();
         }
-        open || other || self.staff.close() || self.stories.close() || self.feed.close()
+        open || other || self.packs.close() || self.devices.close() || self.alerts.close() || self.staff.close() || self.stories.close() || self.feed.close()
     }
 
     pub fn toast(&mut self, text: impl Into<String>) {
@@ -331,6 +342,8 @@ impl App {
         self.stories = Default::default();
         self.feed = Default::default();
         self.alerts = Default::default();
+        self.packs = Default::default();
+        self.devices = Default::default();
         #[cfg(target_os = "android")]
         crate::platform::android::push_service(None);
         if let Some(cmd) = self.cmd.take() {
@@ -658,12 +671,13 @@ impl App {
                         self.forms.error = error;
                     }
                     Pend::EnterCode => self.dialogs.enter_error = error,
-                    Pend::Stories | Pend::StorySeen | Pend::Silent => {} // сервер без историй или история уже исчезла
+                    Pend::Stories | Pend::StorySeen | Pend::Silent | Pend::Suggest => {} // сервер без историй или история уже исчезла
                     Pend::StoryFile(id) | Pend::StoryPosted(id) => {
                         self.story_failed(id);
                         self.toast(error);
                     }
                     Pend::Notices => self.alerts_failed(error),
+                    Pend::StickerFile | Pend::PackSaved => self.packs_failed(error),
                     pend @ (Pend::OnePost | Pend::Feed { .. } | Pend::Comments { .. } | Pend::CommentAdded(_) | Pend::PageInfo(_) | Pend::PageCreated | Pend::PagePosted) => self.feed_failed(pend, error),
                     Pend::VoiceJoin(_) => {
                         self.callui.joined = false;
@@ -795,11 +809,13 @@ impl App {
                 self.debug_story();
             }
             Pend::StorySeen | Pend::Silent => {}
+            pend @ (Pend::Packs | Pend::PackOpen | Pend::PackSaved | Pend::StickerFile) => self.packs_reply(pend, ok),
+            pend @ (Pend::Devices | Pend::DeviceOut | Pend::Erased) => self.devices_reply(pend, ok),
             pend @ (Pend::Notices | Pend::Share | Pend::Referral) => self.alerts_reply(pend, ok),
             Pend::StoryViews => self.story_viewers(ok["views"].as_array().cloned().unwrap_or_default()),
             Pend::StoryFile(id) => self.story_uploaded(id, &ok),
             Pend::StoryPosted(id) => self.story_posted(id, ok["story"].clone()),
-            pend @ (Pend::OnePost | Pend::CommentLiked(_) | Pend::Feed { .. } | Pend::Fresh | Pend::PageInfo(_) | Pend::PageGifts(_) | Pend::PageCreated | Pend::PagePosted | Pend::Joined | Pend::Comments { .. } | Pend::CommentAdded(_) | Pend::CommentDeleted { .. }) => self.feed_reply(pend, ok),
+            pend @ (Pend::Suggest | Pend::Reposted | Pend::OnePost | Pend::CommentLiked(_) | Pend::Feed { .. } | Pend::Fresh | Pend::PageInfo(_) | Pend::PageGifts(_) | Pend::PageCreated | Pend::PagePosted | Pend::Joined | Pend::Comments { .. } | Pend::CommentAdded(_) | Pend::CommentDeleted { .. }) => self.feed_reply(pend, ok),
             Pend::Report => self.toast("Жалоба отправлена"),
             Pend::Find => self.dialogs.find = Some(ok["chats"].as_array().cloned().unwrap_or_default()),
             Pend::Users | Pend::Quiet | Pend::Fingerprint | Pend::EnterCode => {

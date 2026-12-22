@@ -94,6 +94,8 @@ enum Job {
     Report(Row),
     Ticket { user_id: i64, last_id: i64 },
     Screen(Row),
+    /// Комментарий к посту: сама программа их не проверяла, пока кто-нибудь не пожалуется.
+    Remark(Row),
 }
 
 impl Job {
@@ -102,6 +104,7 @@ impl Job {
             Job::Report(r) => format!("report:{}", r.int("id")),
             Job::Ticket { last_id, .. } => format!("ticket:{last_id}"),
             Job::Screen(r) => format!("screen:{}", r.int("id")),
+            Job::Remark(r) => format!("remark:{}", r.int("id")),
         }
     }
 }
@@ -369,8 +372,8 @@ impl Assistant {
         Ok(())
     }
 
-    fn dequeue(&self, message_id: i64) {
-        let _ = self.ctx.db.run("DELETE FROM screen_queue WHERE message_id = ?", p![message_id]);
+    fn dequeue(&self, id: i64, comment: bool) {
+        let _ = self.ctx.db.run(if comment { "DELETE FROM comment_queue WHERE comment_id = ?" } else { "DELETE FROM screen_queue WHERE message_id = ?" }, p![id]);
     }
 
     /// Что в сообщении можно прочитать: текст, имя файла, вопрос и варианты опроса.
@@ -394,14 +397,15 @@ impl Assistant {
         clip(&parts.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n"), 2000)
     }
 
-    async fn screen(&self, row: &Row, owner: &Row) -> Result<(), Fail> {
+    async fn screen(&self, row: &Row, owner: &Row, comment: bool) -> Result<(), Fail> {
         let ctx = &self.ctx;
         let text = {
             let _g = ctx.lock();
             self.readable(row)
         };
+        let fresh = if comment { "SELECT * FROM comments WHERE id = ?" } else { "SELECT * FROM messages WHERE id = ?" };
         if text.is_empty() {
-            self.dequeue(row.int("id"));
+            self.dequeue(row.int("id"), comment);
             return Ok(());
         }
         let form = schema(json!({
@@ -411,13 +415,13 @@ impl Assistant {
         let verdict = self.ask(SCREEN, form, json!({"message": text})).await?;
         // сообщение могли исправить, пока она читала старое: тогда оно остаётся в очереди
         let edited = || {
-            ctx.db.get("SELECT * FROM messages WHERE id = ?", p![row.int("id")]).ok().flatten().map_or(false, |cur| self.readable(&cur) != text)
+            ctx.db.get(fresh, p![row.int("id")]).ok().flatten().map_or(false, |cur| self.readable(&cur) != text)
         };
         let violation = verdict["violation"].as_str().unwrap_or("none").to_string();
         if violation == "none" {
             let _g = ctx.lock();
             if !edited() {
-                self.dequeue(row.int("id"));
+                self.dequeue(row.int("id"), comment);
             }
             return Ok(());
         }
@@ -434,20 +438,20 @@ impl Assistant {
         if edited() {
             return Ok(()); // исправленное проверится заново
         }
-        let Some(now) = ctx.db.get("SELECT * FROM messages WHERE id = ?", p![row.int("id")]).ok().flatten() else {
-            self.dequeue(row.int("id"));
+        let Some(now) = ctx.db.get(fresh, p![row.int("id")]).ok().flatten() else {
+            self.dequeue(row.int("id"), comment);
             return Ok(());
         };
         let reason = clip(verdict["reason"].as_str().unwrap_or(""), 300);
         let (_, rid) = ctx
             .db
             .run(
-                "INSERT INTO reports (reporter_id, target_id, message_id, text, reason, comment, created_at, note, category)
-                 VALUES (?, ?, ?, ?, 'illegal', ?, ?, ?, ?)",
-                p![owner.int("id"), now.int("user_id"), now.int("id"), &text, format!("Проверка сообщений: {name}"), now_ms(), if reason.is_empty() { name.to_string() } else { reason }, &violation],
+                "INSERT INTO reports (reporter_id, target_id, message_id, comment_id, text, reason, comment, created_at, note, category)
+                 VALUES (?, ?, ?, ?, ?, 'illegal', ?, ?, ?, ?)",
+                p![owner.int("id"), now.int("user_id"), (!comment).then(|| now.int("id")), comment.then(|| now.int("id")), &text, format!("Проверка сообщений: {name}"), now_ms(), if reason.is_empty() { name.to_string() } else { reason }, &violation],
             )
             .map_err(|_| Fail::Form)?;
-        self.dequeue(row.int("id"));
+        self.dequeue(row.int("id"), comment);
         if let Ok(Some(made)) = ctx.db.get("SELECT * FROM reports WHERE id = ?", p![rid]) {
             if sure {
                 let note = made.str("note").to_string();
@@ -491,7 +495,16 @@ impl Assistant {
             let author = row.as_ref().and_then(|r| ctx.user_row_opt(r.int("user_id")).ok().flatten());
             match (row, author) {
                 (Some(r), Some(a)) if !a.flag("banned") && !team(a.int("id")) => jobs.push(Job::Screen(r)),
-                _ => self.dequeue(id),
+                _ => self.dequeue(id, false),
+            }
+        }
+        for q in ctx.db.all("SELECT comment_id FROM comment_queue ORDER BY comment_id LIMIT 20", p![]).unwrap_or_default() {
+            let id = q.int("comment_id");
+            let row = ctx.db.get("SELECT * FROM comments WHERE id = ?", p![id]).ok().flatten();
+            let author = row.as_ref().and_then(|r| ctx.user_row_opt(r.int("user_id")).ok().flatten());
+            match (row, author) {
+                (Some(r), Some(a)) if !a.flag("banned") && !team(a.int("id")) => jobs.push(Job::Remark(r)),
+                _ => self.dequeue(id, true),
             }
         }
         let skipped = self.skipped.lock().unwrap();
@@ -503,7 +516,8 @@ impl Assistant {
         match job {
             Job::Report(r) => self.judge(r, owner).await,
             Job::Ticket { user_id, last_id } => self.answer_ticket(*user_id, *last_id, owner).await,
-            Job::Screen(r) => self.screen(r, owner).await,
+            Job::Screen(r) => self.screen(r, owner, false).await,
+            Job::Remark(r) => self.screen(r, owner, true).await,
         }
     }
 
@@ -539,18 +553,18 @@ impl Assistant {
                             };
                             if n >= MAX_TRIES {
                                 // сообщение, которое так и не разобралось, очередь не держит
-                                if let Job::Screen(r) = job {
-                                    self.dequeue(r.int("id"));
-                                } else {
-                                    self.skipped.lock().unwrap().insert(key);
+                                match job {
+                                    Job::Screen(r) => self.dequeue(r.int("id"), false),
+                                    Job::Remark(r) => self.dequeue(r.int("id"), true),
+                                    _ => drop(self.skipped.lock().unwrap().insert(key)),
                                 }
                             }
                         }
                     }
                 }
                 // сообщения берутся порциями: если остались, следующий круг сразу
-                let screening = list.iter().any(|j| matches!(j, Job::Screen(_)));
-                if screening && self.ctx.db.get("SELECT 1 AS x FROM screen_queue", p![]).ok().flatten().is_some() {
+                let screening = list.iter().any(|j| matches!(j, Job::Screen(_) | Job::Remark(_)));
+                if screening && self.ctx.db.get("SELECT 1 AS x FROM screen_queue UNION ALL SELECT 1 FROM comment_queue", p![]).ok().flatten().is_some() {
                     again = true;
                 }
             }

@@ -130,12 +130,12 @@ impl App {
         egui::Area::new(egui::Id::new("viewfinder")).order(egui::Order::Foreground).anchor(egui::Align2::CENTER_CENTER, [0.0, -40.0]).show(ctx, |ui| {
             let side = (ctx.screen_rect().width() - 40.0).min(300.0);
             let (rect, _) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::hover());
-            ui.painter().circle_filled(rect.center(), side / 2.0 + 4.0, theme::RAISED);
+            ui.painter().circle_filled(rect.center(), side / 2.0 + 4.0, theme::c().raised);
             match &self.voices.viewfinder {
                 // себя человек привык видеть как в зеркале
                 Some((_, texture)) => disc(ui.painter(), rect, texture, true),
                 None => {
-                    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "Открываем камеру…", egui::FontId::proportional(theme::BODY), theme::MUTED);
+                    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "Открываем камеру…", egui::FontId::proportional(theme::BODY), theme::c().muted);
                 }
             }
         });
@@ -166,9 +166,9 @@ impl App {
                 cancel = true;
             }
             let (dot, _) = ui.allocate_exact_size(egui::vec2(24.0, theme::TAP), egui::Sense::hover());
-            ui.painter().circle_filled(dot.center(), 4.0 + level * 4.0, theme::DANGER);
+            ui.painter().circle_filled(dot.center(), 4.0 + level * 4.0, theme::c().danger);
             ui.label(RichText::new(clock(seconds)).size(theme::BODY));
-            ui.label(RichText::new(if round { "Кружок" } else { "Идёт запись" }).color(theme::MUTED));
+            ui.label(RichText::new(if round { "Кружок" } else { "Идёт запись" }).color(theme::c().muted));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui_kit::icon_button(ui, Icon::Send, theme::TAP, Look::Solid).on_hover_text("Отправить").clicked() {
                     send = true;
@@ -220,7 +220,7 @@ impl App {
 
     /// Плеер внутри облачка.
     pub fn voice_view(&mut self, ui: &mut egui::Ui, message: &Value, faint: egui::Color32) {
-        let ink = theme::ACCENT_TEXT;
+        let ink = theme::c().accent_text;
         while let Ok((id, clip)) = self.voices.done.1.try_recv() {
             self.voices.clips.insert(id, Some(clip));
         }
@@ -243,8 +243,8 @@ impl App {
         };
         ui.horizontal(|ui| {
             let (button, response) = ui.allocate_exact_size(egui::vec2(40.0, 40.0), egui::Sense::click());
-            ui.painter().rect_filled(button, theme::ROUND_ROW, theme::lively(theme::ACCENT, &response));
-            let paper = theme::ACCENT_INK;
+            ui.painter().rect_filled(button, theme::ROUND_ROW, theme::lively(theme::c().accent, &response));
+            let paper = theme::c().accent_ink;
             let c = button.center();
             if playing {
                 for x in [-5.0, 2.0] {
@@ -342,7 +342,7 @@ impl App {
         match self.voices.pictures.get(&id) {
             Some((_, texture)) => disc(ui.painter(), rect, texture, false),
             None => {
-                ui.painter().circle_filled(rect.center(), rect.width() / 2.0, theme::HOVER);
+                ui.painter().circle_filled(rect.center(), rect.width() / 2.0, theme::c().hover);
             }
         }
         if !playing {

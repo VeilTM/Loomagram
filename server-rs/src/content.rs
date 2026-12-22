@@ -80,7 +80,7 @@ pub fn extra_of(request: &Value, text: &str, file: Option<&Row>) -> R<Map<String
     }
     let sticker = get(request, "sticker");
     if !sticker.is_null() {
-        check(sticker.as_str().map_or(false, |s| STICKER.is_match(s)), "Неизвестный стикер")?;
+        check(sticker.as_str().map_or(false, |s| STICKER.is_match(s) || crate::packs::file_of(s).is_some()), "Неизвестный стикер")?;
         extra.insert("sticker".into(), sticker.clone());
     }
     let p = get(request, "poll");

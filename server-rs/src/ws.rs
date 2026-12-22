@@ -70,7 +70,7 @@ fn dispatch(ctx: &Arc<Ctx>, conn: &Arc<Conn>, request: &Value) {
                 }
             }
             ctx.hub.send(conn, &Value::Object(message));
-            if matches!(t.as_str(), "send" | "edit" | "forward") {
+            if matches!(t.as_str(), "send" | "edit" | "forward" | "comment_add") {
                 if let Some(a) = ctx.assistant.get() {
                     a.kick(); // новое проверяется сразу
                 }
@@ -107,6 +107,10 @@ fn authenticate(ctx: &Arc<Ctx>, pre: &Pre, request: &Value) -> Option<Arc<Conn>>
         let _ = pre.tx.send(Out::Close(1013, "too many connections"));
         return None;
     }
+    // прежние сеансы получают название, как только программа обновится и подключится
+    let session = crate::auth::token_hash(token);
+    let device = crate::account::device_name(request.get("device").unwrap_or(&Value::Null));
+    let _ = ctx.db.run("UPDATE sessions SET seen_at = ?, device = CASE WHEN ? = '' THEN device ELSE ? END WHERE token_hash = ?", crate::p![now_ms(), &device, &device, &session]);
     let media = request.get("media") == Some(&json!(1));
     let conn = Arc::new(Conn {
         id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
@@ -114,6 +118,7 @@ fn authenticate(ctx: &Arc<Ctx>, pre: &Pre, request: &Value) -> Option<Arc<Conn>>
         bot: !user.is_null("bot_owner"),
         media,
         camera: media && request.get("camera") == Some(&json!(1)),
+        session,
         active: std::sync::atomic::AtomicBool::new(false),
         voice_channel: Mutex::new(None),
         tx: pre.tx.clone(),

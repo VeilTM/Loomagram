@@ -149,7 +149,7 @@ async fn connect(link: &Link, session: &mut e2e::Session, cmds: &mut UnboundedRe
     let Some((mut write, mut read)) = socket::connect(&api::ws_url(&link.url)).await else {
         return Outcome::Lost("Не удалось подключиться к серверу".into());
     };
-    if !write.text(json!({ "t": "auth", "token": link.token, "media": 1, "camera": 1 }).to_string()).await {
+    if !write.text(json!({ "t": "auth", "token": link.token, "media": 1, "camera": 1, "device": crate::ui_packs::device() }).to_string()).await {
         return Outcome::Lost("Связь оборвалась".into());
     }
     let (done_tx, mut done_rx) = unbounded_channel::<Done>();

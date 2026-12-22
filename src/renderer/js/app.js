@@ -277,6 +277,7 @@
     VG.stories.reset();
     VG.social.reset();
     VG.alerts.reset();
+    VG.packs.reset();
     VG.admin.reset();
     VG.sidebar.closeDrawer();
     for (const id of ['rail-list', 'side-list', 'feed-inner', 'rightbar', 'stage', 'callbar', 'incoming']) VG.clear($(id));

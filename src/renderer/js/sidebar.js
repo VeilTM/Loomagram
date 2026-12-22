@@ -270,6 +270,7 @@
       VG.screens.mode() === 'host' ? item('server', 'Доступ к моему ПК', () => VG.dialogs.serverPanel()) : null,
       VG.screens.mode() === 'host' ? item('mail', 'Почта для кодов', () => VG.dialogs.mailSetup()) : null,
       item('bell', 'Уведомления', () => VG.alerts.settings()),
+      item('screen', 'Мои устройства', () => VG.devices.dialog()),
       item('lock', 'Шифрование', () => VG.encryption.settings()),
       item('mic', 'Звонки', () => VG.voice.settings()),
       item('edit', 'Оформление', () => VG.look.dialog()),

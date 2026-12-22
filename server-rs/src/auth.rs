@@ -21,7 +21,7 @@ const CODE_TRIES: u32 = 5;
 const BANNED: &str = "Вы заблокированы на этом сервере";
 const TOO_MANY: &str = "Слишком много попыток. Подождите несколько минут";
 
-fn token_hash(token: &str) -> String {
+pub fn token_hash(token: &str) -> String {
     sha256_hex(token)
 }
 
@@ -185,6 +185,7 @@ impl Ctx {
         check_s(!row.flag("banned"), BANNED, 403)?;
         self.codes.lock().unwrap().remove(&email);
         let token = self.create_session(row.int("id"))?;
+        self.db.run("UPDATE sessions SET device = ?, seen_at = ? WHERE token_hash = ?", p![crate::account::device_name(get(&body, "device")), now_ms(), token_hash(&token)])?;
         Ok(json!({"token": token, "user": self.public_user(&row)}))
     }
 

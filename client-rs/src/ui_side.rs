@@ -41,7 +41,7 @@ fn section(ui: &mut egui::Ui, label: &str) {
     ui.add_space(8.0);
     ui.horizontal(|ui| {
         ui.add_space(8.0);
-        ui.label(egui::RichText::new(label).size(12.0).color(theme::MUTED));
+        ui.label(egui::RichText::new(label).size(12.0).color(theme::c().muted));
     });
 }
 
@@ -56,7 +56,7 @@ fn cut(painter: &egui::Painter, body: String, font: FontId, color: Color32, widt
 pub fn entry(ui: &mut egui::Ui, title: &str, line: &str, face: Option<(Color32, Option<String>)>) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 52.0), Sense::click());
     let hover = ui.ctx().animate_bool_with_time(response.id, response.hovered() || response.has_focus(), theme::FAST);
-    ui.painter().rect_filled(rect, theme::ROUND_ROW, theme::HOVER.gamma_multiply(hover));
+    ui.painter().rect_filled(rect, theme::ROUND_ROW, theme::c().hover.gamma_multiply(hover));
     let mut left = rect.min.x + 8.0;
     if let Some((color, image)) = face {
         let at = egui::Rect::from_min_size(rect.min + egui::vec2(8.0, 8.0), egui::Vec2::splat(36.0));
@@ -66,7 +66,7 @@ pub fn entry(ui: &mut egui::Ui, title: &str, line: &str, face: Option<(Color32, 
     let room = rect.max.x - 8.0 - left;
     let middle = rect.center().y;
     let top = if line.is_empty() { middle } else { middle - 9.0 };
-    for (body, y, font, color) in [(title, top, FontId::new(theme::BODY, theme::bold()), theme::TEXT), (line, middle + 10.0, FontId::proportional(12.0), theme::MUTED)] {
+    for (body, y, font, color) in [(title, top, FontId::new(theme::BODY, theme::bold()), theme::c().text), (line, middle + 10.0, FontId::proportional(12.0), theme::c().muted)] {
         let galley = cut(ui.painter(), body.to_string(), font, color, room);
         ui.painter().galley(egui::pos2(left, y - galley.size().y / 2.0), galley, color);
     }
@@ -105,10 +105,10 @@ impl App {
         match &self.conn {
             Conn::Online => {}
             Conn::Connecting => {
-                ui.label(egui::RichText::new("Подключаемся…").size(12.0).color(theme::MUTED));
+                ui.label(egui::RichText::new("Подключаемся…").size(12.0).color(theme::c().muted));
             }
             Conn::Offline(why) => {
-                ui.add(egui::Label::new(egui::RichText::new(format!("Нет связи. {why}")).color(theme::DANGER).size(12.0)).wrap());
+                ui.add(egui::Label::new(egui::RichText::new(format!("Нет связи. {why}")).color(theme::c().danger).size(12.0)).wrap());
             }
         }
         let search = ui
@@ -125,7 +125,7 @@ impl App {
         if !self.filter.is_empty() {
             let at = egui::Rect::from_center_size(search.rect.right_center() - egui::vec2(4.0, 0.0), egui::Vec2::splat(24.0));
             let clear = ui.interact(at, egui::Id::new("search-clear"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-            ui_kit::paint(ui, at.center(), 16.0, Icon::Close, if clear.hovered() { theme::TEXT } else { theme::MUTED });
+            ui_kit::paint(ui, at.center(), 16.0, Icon::Close, if clear.hovered() { theme::c().text } else { theme::c().muted });
             if clear.clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                 self.filter.clear();
             }
@@ -280,19 +280,19 @@ impl App {
             })
             .response
             .rect;
-        ui.painter().hline(ui.max_rect().x_range(), line.bottom(), Stroke::new(1.0_f32, theme::LINE));
+        ui.painter().hline(ui.max_rect().x_range(), line.bottom(), Stroke::new(1.0_f32, theme::c().line));
     }
 
     fn compose_button(&mut self, ui: &mut egui::Ui) {
         let anchor = ui_kit::icon_button(ui, Icon::Pencil, theme::TAP, Look::Ghost).on_hover_text("Написать");
         ui_kit::menu(ui, "compose-menu", &anchor, |ui| {
-            if ui_kit::row(ui, Icon::UserPlus, "Написать человеку", theme::TEXT) {
+            if ui_kit::row(ui, Icon::UserPlus, "Написать человеку", theme::c().text) {
                 self.dialogs.direct = Some(String::new());
             }
-            if ui_kit::row(ui, Icon::Users, "Новая группа", theme::TEXT) {
+            if ui_kit::row(ui, Icon::Users, "Новая группа", theme::c().text) {
                 self.dialogs.new_chat = Some((false, String::new()));
             }
-            if ui_kit::row(ui, Icon::Megaphone, "Новый канал", theme::TEXT) {
+            if ui_kit::row(ui, Icon::Megaphone, "Новый канал", theme::c().text) {
                 self.dialogs.new_chat = Some((true, String::new()));
             }
         });
@@ -320,7 +320,7 @@ impl App {
         });
         egui::Area::new(egui::Id::new("drawer")).fixed_pos(screen.min).fade_in(false).order(egui::Order::Foreground).show(ctx, |ui| {
             ui.multiply_opacity(t);
-            egui::Frame::none().fill(theme::SIDE).stroke(Stroke::new(1.0_f32, theme::LINE)).inner_margin(egui::Margin::symmetric(8.0, 16.0)).show(ui, |ui| {
+            egui::Frame::none().fill(theme::c().side).stroke(Stroke::new(1.0_f32, theme::c().line)).inner_margin(egui::Margin::symmetric(8.0, 16.0)).show(ui, |ui| {
                 ui.set_width(width - 16.0);
                 ui.set_min_height(screen.height() - 32.0);
                 let me = self.data.me_id();
@@ -339,7 +339,7 @@ impl App {
                 egui::ScrollArea::vertical().max_height(room).auto_shrink([false, true]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 let mut item = |ui: &mut egui::Ui, icon, label: &str| {
-                    let clicked = ui_kit::row(ui, icon, label, theme::TEXT);
+                    let clicked = ui_kit::row(ui, icon, label, theme::c().text);
                     picked |= clicked;
                     clicked
                 };
@@ -380,6 +380,9 @@ impl App {
                 if item(ui, Icon::Sound, "Оформление и звук") {
                     self.dialogs.extra = Some(crate::ui_extra::Extra::Look);
                 }
+                if item(ui, Icon::Screen, "Мои устройства") {
+                    self.open_devices();
+                }
                 if item(ui, Icon::Key, "Код восстановления") {
                     let tag = self.next_tag();
                     self.pend.insert(tag, Pend::Fingerprint);
@@ -401,7 +404,7 @@ impl App {
                     }
                 }
                 ui.separator();
-                if ui_kit::row(ui, Icon::Logout, "Выйти из аккаунта", theme::DANGER) {
+                if ui_kit::row(ui, Icon::Logout, "Выйти из аккаунта", theme::c().danger) {
                     picked = true;
                     self.dialogs.confirm_logout = true;
                 }
@@ -410,7 +413,7 @@ impl App {
                     ui.add_space(8.0);
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 2.0;
-                        ui.label(egui::RichText::new(format!("Loomagram {} · личные чаты зашифрованы", env!("CARGO_PKG_VERSION"))).color(theme::MUTED).size(12.0));
+                        ui.label(egui::RichText::new(format!("Loomagram {} · личные чаты зашифрованы", env!("CARGO_PKG_VERSION"))).color(theme::c().muted).size(12.0));
                     });
                 });
                 });
@@ -428,7 +431,7 @@ impl App {
         let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
         let selected = self.in_chat() == Some(id);
         let hover = ui.ctx().animate_bool_with_time(response.id, response.hovered() || response.has_focus(), theme::FAST);
-        ui.painter().rect_filled(rect, theme::ROUND_ROW, if selected { theme::HOVER } else { theme::RAISED.gamma_multiply(hover) });
+        ui.painter().rect_filled(rect, theme::ROUND_ROW, if selected { theme::c().hover } else { theme::c().raised.gamma_multiply(hover) });
         let title = self.data.title(channel);
         let kind = text(channel, "kind");
         let peer = (kind == "dm").then(|| self.data.peer(channel));
@@ -437,45 +440,45 @@ impl App {
         paint_avatar(ui, face, &title, color, image);
         let painter = ui.painter_at(rect);
         if self.data.is_online(channel) {
-            painter.circle(face.right_bottom() - egui::vec2(6.0, 6.0), 5.0, theme::ONLINE, Stroke::new(2.0_f32, theme::SIDE));
+            painter.circle(face.right_bottom() - egui::vec2(6.0, 6.0), 5.0, theme::c().online, Stroke::new(2.0_f32, theme::c().side));
         }
         let (left, right) = (rect.min.x + 64.0, rect.max.x - 8.0);
         let (first, second) = (rect.min.y + 20.0, rect.min.y + 41.0);
         let time = channel.pointer("/last/createdAt").and_then(Value::as_i64).map(fmt_time).unwrap_or_default();
-        let time = painter.text(egui::pos2(right, first), Align2::RIGHT_CENTER, time, FontId::proportional(12.0), theme::MUTED);
+        let time = painter.text(egui::pos2(right, first), Align2::RIGHT_CENTER, time, FontId::proportional(12.0), theme::c().muted);
         let muted = flag(channel, "muted");
         let mut edge = time.min.x - 8.0;
         for icon in [(flag(channel, "pinned"), Icon::Pin), (muted, Icon::BellOff)].into_iter().filter(|i| i.0).map(|i| i.1) {
-            ui_kit::paint_on(&painter, egui::pos2(edge - 6.0, first), 14.0, icon, theme::MUTED);
+            ui_kit::paint_on(&painter, egui::pos2(edge - 6.0, first), 14.0, icon, theme::c().muted);
             edge -= 18.0;
         }
         let mut from = left;
         if kind == "channel" {
-            ui_kit::paint_on(&painter, egui::pos2(left + 7.0, first), 14.0, Icon::Megaphone, theme::MUTED);
+            ui_kit::paint_on(&painter, egui::pos2(left + 7.0, first), 14.0, Icon::Megaphone, theme::c().muted);
             from += 20.0;
         }
         // длинное имя обрезается раньше, чтобы галочка осталась видна
         let verified = peer.map_or(false, |p| self.data.users.get(&p).map_or(false, |u| flag(u, "badge")));
         let room = edge - from - if verified { 20.0 } else { 0.0 };
-        let name = cut(&painter, title, FontId::new(theme::BODY, theme::bold()), theme::TEXT, room);
+        let name = cut(&painter, title, FontId::new(theme::BODY, theme::bold()), theme::c().text, room);
         if verified {
             crate::ui_extra::paint_badge(&painter, egui::pos2(from + name.size().x + 12.0, first), 14.0);
         }
-        painter.galley(egui::pos2(from, first - name.size().y / 2.0), name, theme::TEXT);
+        painter.galley(egui::pos2(from, first - name.size().y / 2.0), name, theme::c().text);
         let unread = int(channel, "unread");
         let mut edge = right;
         if unread > 0 {
-            let count = painter.layout_no_wrap(if unread > 99 { "99+".into() } else { unread.to_string() }, FontId::proportional(12.0), if muted { theme::SOFT } else { theme::ACCENT_INK });
+            let count = painter.layout_no_wrap(if unread > 99 { "99+".into() } else { unread.to_string() }, FontId::proportional(12.0), if muted { theme::c().soft } else { theme::c().accent_ink });
             let width = (count.size().x + 10.0).max(20.0);
             let badge = egui::Rect::from_min_max(egui::pos2(right - width, second - 10.0), egui::pos2(right, second + 10.0));
-            painter.rect_filled(badge, theme::ROUND, if muted { theme::LINE } else { theme::ACCENT });
-            painter.galley(badge.center() - count.size() / 2.0, count, theme::ACCENT_INK);
+            painter.rect_filled(badge, theme::ROUND, if muted { theme::c().line } else { theme::c().accent });
+            painter.galley(badge.center() - count.size() / 2.0, count, theme::c().accent_ink);
             edge = badge.left() - 8.0;
         }
         let typing = !self.data.typing_in(id).is_empty();
         let line = if typing { "печатает…".into() } else { last_line(self, channel) };
-        let line = cut(&painter, line, FontId::proportional(13.0), if typing { theme::ACCENT_TEXT } else { theme::MUTED }, edge - left);
-        painter.galley(egui::pos2(left, second - line.size().y / 2.0), line, theme::MUTED);
+        let line = cut(&painter, line, FontId::proportional(13.0), if typing { theme::c().accent_text } else { theme::c().muted }, edge - left);
+        painter.galley(egui::pos2(left, second - line.size().y / 2.0), line, theme::c().muted);
         if response.clicked() {
             self.select(id);
         }
@@ -484,15 +487,15 @@ impl App {
             let muted = flag(channel, "muted");
             ui.set_min_width(240.0);
             ui.spacing_mut().item_spacing.y = 0.0;
-            if ui_kit::row(ui, Icon::Pin, if pinned { "Открепить" } else { "Закрепить" }, theme::TEXT) {
+            if ui_kit::row(ui, Icon::Pin, if pinned { "Открепить" } else { "Закрепить" }, theme::c().text) {
                 self.quiet("set_prefs", json!({ "channelId": id, "pinned": !pinned }));
                 ui.close_menu();
             }
-            if ui_kit::row(ui, if muted { Icon::Bell } else { Icon::BellOff }, if muted { "Включить уведомления" } else { "Без уведомлений" }, theme::TEXT) {
+            if ui_kit::row(ui, if muted { Icon::Bell } else { Icon::BellOff }, if muted { "Включить уведомления" } else { "Без уведомлений" }, theme::c().text) {
                 self.quiet("set_prefs", json!({ "channelId": id, "muted": !muted }));
                 ui.close_menu();
             }
-            if kind != "dm" && ui_kit::row(ui, Icon::Logout, "Выйти из чата", theme::DANGER) {
+            if kind != "dm" && ui_kit::row(ui, Icon::Logout, "Выйти из чата", theme::c().danger) {
                 self.quiet("leave_chat", json!({ "channelId": id }));
                 ui.close_menu();
             }

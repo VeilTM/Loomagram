@@ -45,7 +45,7 @@ pub fn show(ui: &mut egui::Ui, name: &str) {
             ui.add(image(n, face, 128.0)).on_hover_text(*label);
         }
         None => {
-            ui.label(egui::RichText::new("Стикер из новой версии").color(crate::theme::MUTED));
+            ui.label(egui::RichText::new("Стикер из новой версии").color(crate::theme::c().muted));
         }
     }
 }

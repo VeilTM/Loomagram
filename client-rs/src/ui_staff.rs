@@ -132,7 +132,7 @@ impl App {
         crate::ui_dialogs::modal_small(ctx, "Жалоба", &mut open, |ui| {
             ui.label(RichText::new(format!("На кого: {name}")).family(theme::bold()));
             if report.message.or(report.story).or(report.remark).is_some() {
-                ui.label(RichText::new(report.quote.chars().take(200).collect::<String>()).color(theme::MUTED));
+                ui.label(RichText::new(report.quote.chars().take(200).collect::<String>()).color(theme::c().muted));
             }
             for (i, (_, label)) in REASONS.iter().enumerate() {
                 if ui_kit::choice(ui, label, report.reason == i) {
@@ -140,7 +140,7 @@ impl App {
                 }
             }
             ui_kit::text_area(ui, &mut report.comment, "Что произошло (необязательно)", 3, 500);
-            ui.label(RichText::new("Команда сервера увидит это сообщение.").size(12.0).color(theme::MUTED));
+            ui.label(RichText::new("Команда сервера увидит это сообщение.").size(12.0).color(theme::c().muted));
             send = ui_kit::danger(ui, "Отправить жалобу");
         });
         if send {
@@ -219,7 +219,7 @@ impl App {
             ui_kit::toggle(ui, &mut on, "Нейронка разбирает жалобы и отвечает в поддержку");
         });
         if was && !error.is_empty() {
-            ui.label(RichText::new(error).color(theme::DANGER).size(12.0));
+            ui.label(RichText::new(error).color(theme::c().danger).size(12.0));
         }
         if on != was {
             self.quiet("set_assistant", json!({ "value": on }));
@@ -231,7 +231,7 @@ impl App {
         self.assistant_bar(ui);
         let reports = self.staff.overview["reports"].as_array().cloned().unwrap_or_default();
         if reports.is_empty() {
-            ui.label(RichText::new("Жалоб нет").color(theme::MUTED));
+            ui.label(RichText::new("Жалоб нет").color(theme::c().muted));
         }
         for r in &reports {
             let target = int(r, "targetId");
@@ -244,28 +244,28 @@ impl App {
                     t => t,
                 };
                 if !body.is_empty() {
-                    ui.label(RichText::new(body).color(theme::SOFT));
+                    ui.label(RichText::new(body).color(theme::c().soft));
                 }
                 let story = int(r, "storyId") > 0;
                 if story {
-                    ui.label(RichText::new("На историю").size(12.0).color(theme::MUTED));
+                    ui.label(RichText::new("На историю").size(12.0).color(theme::c().muted));
                     self.reported_story(ui, &r["storyFile"]);
                 }
                 let remark = int(r, "commentId") > 0;
                 if remark {
-                    ui.label(RichText::new("На комментарий").size(12.0).color(theme::MUTED));
+                    ui.label(RichText::new("На комментарий").size(12.0).color(theme::c().muted));
                 }
                 if !text(r, "comment").is_empty() {
                     ui.label(text(r, "comment"));
                 }
-                ui.label(RichText::new(format!("Пожаловался: {}", self.data.user_name(int(r, "reporterId")))).size(12.0).color(theme::MUTED));
+                ui.label(RichText::new(format!("Пожаловался: {}", self.data.user_name(int(r, "reporterId")))).size(12.0).color(theme::c().muted));
                 if text(r, "status") != "open" {
                     let action = match text(r, "action") {
                         "ban" => "пользователь заблокирован",
                         "delete_message" => "удалено",
                         _ => "отклонена",
                     };
-                    ui.label(RichText::new(format!("Решено: {action}")).size(12.0).color(theme::MUTED));
+                    ui.label(RichText::new(format!("Решено: {action}")).size(12.0).color(theme::c().muted));
                     return;
                 }
                 ui.horizontal_wrapped(|ui| {
@@ -330,7 +330,7 @@ impl App {
         }
         let tickets = self.staff.overview["tickets"].as_array().cloned().unwrap_or_default();
         if tickets.is_empty() {
-            ui.label(RichText::new("Обращений нет").color(theme::MUTED));
+            ui.label(RichText::new("Обращений нет").color(theme::c().muted));
         }
         for t in &tickets {
             let user = int(t, "userId");
@@ -338,7 +338,7 @@ impl App {
             let status = if text(t, "status") == "open" { "" } else { " (закрыто)" };
             card(ui, |ui| {
                 ui.label(RichText::new(format!("{mark}{}{status}", self.data.user_name(user))).family(theme::bold()));
-                ui.label(RichText::new(text(t, "text")).color(theme::MUTED));
+                ui.label(RichText::new(text(t, "text")).color(theme::c().muted));
                 if ui_kit::soft(ui, "Открыть").clicked() {
                     self.open_ticket(user);
                 }
@@ -367,9 +367,9 @@ impl App {
             ui.vertical(|ui| {
                 ui.horizontal(|ui| {
                     ui.add(egui::Label::new(RichText::new(&name).family(theme::bold())).truncate());
-                    ui.label(RichText::new(format!("@{}", text(u, "username"))).color(theme::MUTED).size(12.0));
+                    ui.label(RichText::new(format!("@{}", text(u, "username"))).color(theme::c().muted).size(12.0));
                     if flag(u, "isOwner") {
-                        ui.label(RichText::new("владелец").color(theme::SOFT).size(12.0));
+                        ui.label(RichText::new("владелец").color(theme::c().soft).size(12.0));
                     }
                 });
                 if flag(u, "isOwner") {
@@ -407,11 +407,11 @@ impl App {
         let stats = &self.staff.overview["stats"];
         egui::Grid::new("stats").spacing(vec2(24.0, 6.0)).show(ui, |ui| {
             for (key, label) in [("users", "Людей"), ("online", "Сейчас в сети"), ("banned", "Заблокировано"), ("chats", "Групп и каналов"), ("messages", "Сообщений")] {
-                ui.label(RichText::new(label).color(theme::MUTED));
+                ui.label(RichText::new(label).color(theme::c().muted));
                 ui.label(int(stats, key).to_string());
                 ui.end_row();
             }
-            ui.label(RichText::new("Файлы").color(theme::MUTED));
+            ui.label(RichText::new("Файлы").color(theme::c().muted));
             ui.label(format!("{:.1} МБ", int(stats, "storage") as f64 / 1048576.0));
             ui.end_row();
         });
@@ -448,12 +448,12 @@ fn card(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
 fn conversation(ui: &mut egui::Ui, thread: &mut Thread, as_staff: bool, empty: &str) -> Option<String> {
     egui::ScrollArea::vertical().id_salt(("thread", thread.user, as_staff)).max_height(300.0).auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
         if thread.messages.is_empty() {
-            ui.label(RichText::new(empty).color(theme::MUTED));
+            ui.label(RichText::new(empty).color(theme::c().muted));
         }
         for m in &thread.messages {
             let mine = flag(m, "staff") == as_staff;
             let who = if mine { "Вы" } else if flag(m, "staff") { "Поддержка" } else { "Пользователь" };
-            ui.label(RichText::new(who).size(12.0).color(theme::MUTED));
+            ui.label(RichText::new(who).size(12.0).color(theme::c().muted));
             ui.label(text(m, "text"));
             ui.add_space(4.0);
         }

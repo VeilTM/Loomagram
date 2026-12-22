@@ -75,6 +75,21 @@ pub fn erase_user(db: &Db, files_dir: &Path, user_id: i64) -> R<()> {
 }
 
 impl Ctx {
+    /// Стирает аккаунт со всем, что в нём было, и отключает его устройства.
+    pub fn erase_account(self: &Arc<Self>, id: i64) -> R<()> {
+        erase_user(&self.db, &self.files_dir, id)?;
+        // остальные переподключаются и получают список без удалённого; пауза, чтобы ответ успел уйти
+        let ctx = self.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+            for gone in ctx.hub.conns_of(id) {
+                gone.close(4001, "deleted");
+            }
+            ctx.hub.close_all(1012, "reload");
+        });
+        Ok(())
+    }
+
     /// Администратора может тронуть только владелец, владельца — никто.
     fn ban_allowed(&self, staff: &Row, user: &Row) -> R<()> {
         check_s(Ctx::is_staff(staff), "Это может только команда сервера", 403)?;
@@ -168,16 +183,7 @@ pub fn handle(ctx: &Arc<Ctx>, conn: &Arc<Conn>, t: &str, req: &Value) -> Option<
             check_s(ctx.user_row(uid)?.flag("is_owner"), "Удалять аккаунты может только владелец сервера", 403)?;
             let id = as_id(get(req, "userId")).ok_or_else(|| ApiError::new(404, "Пользователь не найден"))?;
             check(id != uid, "Себя удалить нельзя")?;
-            erase_user(&ctx.db, &ctx.files_dir, id)?;
-            for other in ctx.hub.conns_of(id) {
-                other.close(4001, "deleted");
-            }
-            // остальные переподключаются и получают список без удалённого; пауза, чтобы владелец успел получить ответ
-            let ctx = ctx.clone();
-            tokio::spawn(async move {
-                tokio::time::sleep(std::time::Duration::from_millis(700)).await;
-                ctx.hub.close_all(1012, "reload");
-            });
+            ctx.erase_account(id)?;
             Ok(empty())
         })(),
 

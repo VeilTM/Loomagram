@@ -364,6 +364,7 @@
       meta.append(el('span', { class: 'ticks' + (read ? ' seen' : ''), text: read ? '✓✓' : '✓', title: read ? 'Прочитано' : 'Отправлено' }));
     }
     if (message.plain) meta.prepend(el('span', { class: 'unsealed', text: 'не зашифровано ', title: 'Это сообщение сервер может прочитать' }));
+    if (typeof message.views === 'number' && message.views > 0) meta.prepend(el('span', { class: 'views', title: 'Просмотры' }, icon('eye', 13), `${message.views} `));
     if (message.expiresAt) meta.prepend(el('span', { title: `Исчезнет ${VG.when(message.expiresAt)}`, text: '⏱ ' }));
     // Время стоит в конце последней строки текста; под вложением — отдельной строкой.
     const inline = Boolean(message.text) && !message.file && !message.reactions?.length && !message.poll && !message.preview;
@@ -378,7 +379,7 @@
       : null),
     el('div', { class: 'bubble' },
       name,
-      message.forwardedFrom ? el('div', { class: 'forwarded', text: `Переслано от ${store.user(message.forwardedFrom).displayName}` }) : null,
+      message.repost ? VG.social.repostLine(message.repost) : message.forwardedFrom ? el('div', { class: 'forwarded', text: `Переслано от ${store.user(message.forwardedFrom).displayName}` }) : null,
       message.replyTo ? quote(message.replyTo, message.channelId) : null,
       message.text ? el('div', { class: 'msg-text' }, VG.format(message.text), inline ? meta : null) : null,
       message.preview ? VG.extras.linkCard(message.preview) : null,
@@ -502,7 +503,7 @@
         const author = store.user(message.userId);
         items.push({
           key: 'm' + message.id,
-          sig: JSON.stringify([message.poll, message.comments, message.userId === store.me.id && message.id <= (channel.peerReadId || 0), message.text, message.editedAt, message.reactions, message.replyTo, message.file?.id, shape,
+          sig: JSON.stringify([message.poll, message.comments, message.views, message.userId === store.me.id && message.id <= (channel.peerReadId || 0), message.text, message.editedAt, message.reactions, message.replyTo, message.file?.id, shape,
             author.displayName, author.color, author.avatarFileId, store.canDeleteMessage(message), net.endpoint?.url,
             message.replyTo ? store.user(message.replyTo.userId).displayName : '']),
           make: () => {

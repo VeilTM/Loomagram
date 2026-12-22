@@ -23,14 +23,14 @@ fn feed_rows(db: &Db, uid: i64, tab: &str, author: Option<i64>, query: &str, cur
         "videos" => (
             format!(
                 "(c.private = 0 OR {MEMBER}) AND EXISTS (SELECT 1 FROM files f WHERE f.id = m.file_id AND f.mime LIKE 'video/%')
-                 AND json_extract(IFNULL(m.extra, '{{}}'), '$.media') IS NULL"
+                 AND json_extract(IFNULL(m.extra, '{{}}'), '$.media') IS NULL AND m.repost_of IS NULL"
             ),
             "m.id DESC",
         ),
-        "search" => (format!("(c.private = 0 OR {MEMBER}) AND instr(m.text_lower, ?6) > 0"), "m.id DESC"),
+        "search" => (format!("(c.private = 0 OR {MEMBER}) AND m.repost_of IS NULL AND instr(m.text_lower, ?6) > 0"), "m.id DESC"),
         "page" => (format!("c.page_of = ?2 AND (c.private = 0 OR {MEMBER})"), "m.id DESC"),
         "popular" => (
-            "c.private = 0 AND m.created_at > ?4".to_string(),
+            "c.private = 0 AND m.created_at > ?4 AND m.repost_of IS NULL".to_string(),
             "((SELECT COUNT(DISTINCT user_id) FROM reactions WHERE message_id = m.id) * 2.0
               + (SELECT COUNT(DISTINCT user_id) FROM comments WHERE message_id = m.id) * 3.0) / (1 + (?5 - m.created_at) / 86400000) DESC, m.id DESC",
         ),
@@ -161,6 +161,99 @@ impl Ctx {
         Ok(json!({"comment": comment, "count": count}))
     }
 
+    pub fn views_of(&self, message_id: i64) -> R<i64> {
+        Ok(self.db.get("SELECT COUNT(*) AS n FROM post_views WHERE message_id = ?", p![message_id])?.map_or(0, |r| r.int("n")))
+    }
+
+    /// Откуда репост: пост и канал, в котором он вышел.
+    pub fn repost_of(&self, row: &Row) -> R<Value> {
+        let Some(id) = row.opt_int("repost_of") else { return Ok(Value::Null) };
+        let channel = self.db.get("SELECT c.* FROM channels c JOIN messages m ON m.channel_id = c.id WHERE m.id = ?", p![id])?;
+        Ok(match channel {
+            Some(c) => json!({"messageId": id, "channelId": c.int("id"), "name": self.channel_name(&c)?, "pageOf": c.val("page_of")}),
+            None => Value::Null,
+        })
+    }
+
+    /// Своя страница; если её ещё нет, создаётся.
+    fn my_page(&self, uid: i64) -> R<Row> {
+        if let Some(page) = self.page_of(uid)? {
+            return Ok(page);
+        }
+        let name = self.user_row(uid)?.str("display_name").to_string();
+        self.db.tx(|| {
+            let (_, id) = self.db.run(
+                "INSERT INTO channels (name, kind, type, created_by, created_at, private, page_of) VALUES (?, 'text', 'channel', ?, ?, 0, ?)",
+                p![name, uid, now_ms(), uid],
+            )?;
+            self.db.run("INSERT INTO channel_members (channel_id, user_id) VALUES (?, ?)", p![id, uid])?;
+            Ok(())
+        })?;
+        let page = self.page_of(uid)?.ok_or_else(|| ApiError::new(500, "Внутренняя ошибка сервера"))?;
+        self.announce(&page, &[uid])?;
+        Ok(page)
+    }
+
+    /// Репост — копия поста на своей странице со ссылкой на первоисточник: удалят его, исчезнет и она.
+    fn repost(&self, uid: i64, id: &Value) -> R<Value> {
+        let (mut post, mut channel) = self.require_post(uid, id)?;
+        if let Some(root) = post.opt_int("repost_of") {
+            (post, channel) = self.require_post(uid, &json!(root))?;
+        }
+        let root = post.int("id");
+        check_s(!channel.flag("private"), "Канал закрытый: его постами делиться нельзя", 403)?;
+        check(post.is_null("expires_at"), "Исчезающим постом поделиться нельзя")?;
+        let extra: Value = post.opt_str("extra").and_then(|s| serde_json::from_str(s).ok()).unwrap_or(Value::Null);
+        check(extra["poll"].is_null(), "Опросом поделиться нельзя: голоса остались бы у автора")?;
+        let page = self.my_page(uid)?;
+        check(channel.int("id") != page.int("id"), "Этот пост и так на вашей странице")?;
+        let same = self.db.get("SELECT 1 AS x FROM messages WHERE channel_id = ? AND repost_of = ?", p![page.int("id"), root])?;
+        check(same.is_none(), "Вы уже поделились этим постом")?;
+        check_s(self.user_row(uid)?.flag("is_owner") || self.flood.hit(&uid.to_string()), "Слишком часто. Подождите несколько секунд", 429)?;
+        let (_, copy) = self.db.run(
+            "INSERT INTO messages (channel_id, user_id, text, text_lower, created_at, file_id, forwarded_from, extra, repost_of) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            p![
+                page.int("id"),
+                uid,
+                post.str("text"),
+                post.str("text_lower"),
+                now_ms(),
+                post.opt_str("file_id").map(String::from),
+                post.int("user_id"),
+                post.opt_str("extra").map(String::from),
+                root
+            ],
+        )?;
+        let row = self.message_row(copy)?.ok_or_else(|| ApiError::new(500, "Внутренняя ошибка сервера"))?;
+        let message = self.public_message(&row)?;
+        self.to_channel(&page, &json!({"t": "message", "message": message}), None)?;
+        self.push_message(&page, &message)?;
+        self.notice(post.int("user_id"), "repost", uid, Some(root), None)?;
+        Ok(json!({"message": message}))
+    }
+
+    /// Кого почитать: открытые каналы и страницы, где есть посты и на которые человек ещё не подписан.
+    fn suggest(&self, uid: i64) -> R<Vec<Value>> {
+        let rows = self.db.all(
+            &format!(
+                "SELECT c.*, a.status AS about, (SELECT COUNT(*) FROM channel_members x WHERE x.channel_id = c.id) AS readers,
+                    (SELECT MAX(id) FROM messages m WHERE m.channel_id = c.id) AS latest
+                 FROM channels c JOIN users a ON a.id = c.created_by
+                 WHERE c.type = 'channel' AND c.private = 0 AND a.banned = 0 AND latest IS NOT NULL AND c.created_by != ?1 AND NOT {MEMBER}
+                   AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.user_id = ?1 AND b.blocked_id = c.created_by) OR (b.blocked_id = ?1 AND b.user_id = c.created_by))
+                 ORDER BY readers DESC, latest DESC LIMIT 8"
+            ),
+            p![uid],
+        )?;
+        rows.iter()
+            .map(|c| {
+                let mut brief = self.brief(c, uid)?;
+                brief["about"] = if c.is_null("page_of") { json!("") } else { c.val("about") };
+                Ok(brief)
+            })
+            .collect()
+    }
+
     fn like_comment(&self, uid: i64, id: &Value) -> R<Value> {
         let row = self.visible_comment(uid, id)?;
         let cid = row.int("id");
@@ -237,6 +330,19 @@ pub fn handle(ctx: &Arc<Ctx>, conn: &Arc<Conn>, t: &str, req: &Value) -> Option<
         })(),
         "comment_like" => ctx.like_comment(uid, get(req, "id")),
         "feed" => ctx.feed(uid, req),
+        "suggest" => ctx.suggest(uid).map(|items| json!({"items": items})),
+        "repost" => ctx.repost(uid, get(req, "messageId")),
+        // Посты, которые человек действительно увидел на экране.
+        "viewed" => (|| {
+            for id in get(req, "ids").as_array().into_iter().flatten().take(50) {
+                if let Ok((post, _)) = ctx.require_post(uid, id) {
+                    if post.int("user_id") != uid {
+                        ctx.db.run("INSERT OR IGNORE INTO post_views (message_id, user_id) VALUES (?, ?)", p![post.int("id"), uid])?;
+                    }
+                }
+            }
+            Ok(empty())
+        })(),
         "post" => (|| {
             let (post, channel) = ctx.require_post(uid, get(req, "messageId"))?;
             Ok(json!({"post": {"message": ctx.public_message(&post)?, "channel": ctx.brief(&channel, uid)?}}))
@@ -249,19 +355,7 @@ pub fn handle(ctx: &Arc<Ctx>, conn: &Arc<Conn>, t: &str, req: &Value) -> Option<
             Ok(json!({"page": ctx.brief(&page, uid)?, "posts": posts}))
         })(),
         "page_create" => (|| {
-            if ctx.page_of(uid)?.is_none() {
-                let name = ctx.user_row(uid)?.str("display_name").to_string();
-                ctx.db.tx(|| {
-                    let (_, id) = ctx.db.run(
-                        "INSERT INTO channels (name, kind, type, created_by, created_at, private, page_of) VALUES (?, 'text', 'channel', ?, ?, 0, ?)",
-                        p![name, uid, now_ms(), uid],
-                    )?;
-                    ctx.db.run("INSERT INTO channel_members (channel_id, user_id) VALUES (?, ?)", p![id, uid])?;
-                    Ok(())
-                })?;
-            }
-            let page = ctx.page_of(uid)?.ok_or_else(|| ApiError::new(500, "Внутренняя ошибка сервера"))?;
-            ctx.announce(&page, &[uid])?;
+            let page = ctx.my_page(uid)?;
             Ok(json!({"channel": ctx.public_channel(&page, uid)?}))
         })(),
         _ => return None,

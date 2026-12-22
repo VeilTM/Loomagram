@@ -428,6 +428,12 @@ pub fn handle(ctx: &Arc<Ctx>, conn: &Arc<Conn>, t: &str, req: &Value) -> Option<
                  ON CONFLICT (user_id, channel_id) DO UPDATE SET message_id = MAX(message_id, excluded.message_id)",
                 p![uid, cid, value],
             )?;
+            if channel.opt_str("type") == Some("channel") {
+                ctx.db.run(
+                    "INSERT OR IGNORE INTO post_views (message_id, user_id) SELECT id, ?1 FROM (SELECT id FROM messages WHERE channel_id = ?2 AND id <= ?3 AND user_id != ?1 ORDER BY id DESC LIMIT 100)",
+                    p![uid, cid, value],
+                )?;
+            }
             let saved = ctx
                 .db
                 .get("SELECT message_id FROM reads WHERE user_id = ? AND channel_id = ?", p![uid, cid])?
@@ -502,6 +508,9 @@ fn send(ctx: &Arc<Ctx>, uid: i64, req: &Value) -> R<Value> {
         None => extra_of(req, &body, file.as_ref())?,
     };
     check(!body.is_empty() || file.is_some() || extra.contains_key("sticker") || extra.contains_key("poll"), "Пустое сообщение")?;
+    if let Some(own) = extra.get("sticker").and_then(Value::as_str).filter(|s| crate::packs::file_of(s).is_some()) {
+        check(ctx.sticker_exists(own)?, "Этот стикер удалён")?;
+    }
     let ttl = get(req, "ttl");
     check(ttl.is_null() || as_int(ttl).map_or(false, |t| TTL.contains(&t)), "Неверный срок жизни сообщения")?;
     check_s(

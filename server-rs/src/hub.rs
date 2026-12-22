@@ -20,6 +20,8 @@ pub struct Conn {
     pub bot: bool,
     pub media: bool,
     pub camera: bool,
+    /// Отпечаток ключа входа: по нему закрывают именно это устройство.
+    pub session: String,
     /// Человек сейчас смотрит в это окно: на телефон его звать незачем.
     pub active: std::sync::atomic::AtomicBool,
     pub voice_channel: Mutex<Option<i64>>,

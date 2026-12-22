@@ -235,7 +235,7 @@ impl App {
             return false;
         }
         if ui.rect_contains_pointer(rect) {
-            ui.painter().rect_filled(rect, theme::ROUND_ROW, theme::RAISED);
+            ui.painter().rect_filled(rect, theme::ROUND_ROW, theme::c().raised);
         }
         let center = egui::pos2(rect.center().x, rect.top() + 28.0);
         let (name, color) = (self.data.user_name(user), theme::color(self.data.users.get(&user).and_then(|u| u["color"].as_str())));
@@ -244,18 +244,18 @@ impl App {
         avatar(&mut face, 44.0, &name, color, image);
         let p = ui.painter();
         if let Some(fresh) = ring {
-            p.circle_stroke(center, 25.0, Stroke::new(2.0_f32, if fresh { theme::ACCENT_TEXT } else { theme::LINE_STRONG }));
+            p.circle_stroke(center, 25.0, Stroke::new(2.0_f32, if fresh { theme::c().accent_text } else { theme::c().line_strong }));
         }
         if plus {
             let at = center + egui::vec2(16.0, 16.0);
-            p.circle(at, 9.0, theme::ACCENT, Stroke::new(2.0_f32, theme::SIDE));
-            ui_kit::paint(ui, at, 12.0, Icon::Plus, theme::ACCENT_INK);
+            p.circle(at, 9.0, theme::c().accent, Stroke::new(2.0_f32, theme::c().side));
+            ui_kit::paint(ui, at, 12.0, Icon::Plus, theme::c().accent_ink);
         }
-        let mut job = egui::text::LayoutJob::simple_singleline(label.to_string(), FontId::proportional(12.0), if ring == Some(true) { theme::TEXT } else { theme::SOFT });
+        let mut job = egui::text::LayoutJob::simple_singleline(label.to_string(), FontId::proportional(12.0), if ring == Some(true) { theme::c().text } else { theme::c().soft });
         job.wrap = egui::text::TextWrapping::truncate_at_width(60.0);
         let galley = ui.fonts(|f| f.layout_job(job));
         let at = egui::pos2(rect.center().x - galley.size().x / 2.0, rect.top() + 56.0);
-        ui.painter().galley(at, galley, theme::SOFT);
+        ui.painter().galley(at, galley, theme::c().soft);
         // нажатие ловим поверх аватарки, иначе она забрала бы его себе
         let response = ui.interact(rect, ui.id().with(("story", user, plus)), Sense::click());
         response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(label).clicked()
@@ -322,7 +322,7 @@ impl App {
                 turn = i.key_pressed(egui::Key::ArrowRight) as i64 - i.key_pressed(egui::Key::ArrowLeft) as i64;
             });
         }
-        egui::CentralPanel::default().frame(egui::Frame::none().fill(theme::CANVAS)).show(ctx, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::none().fill(theme::c().canvas)).show(ctx, |ui| {
             let full = ui.max_rect().shrink2(egui::vec2(0.0, 8.0));
             let own = int(&story, "userId") == self.data.me_id();
             let width = full.width().min((full.height() * 0.56).max(340.0));
@@ -396,7 +396,7 @@ impl App {
                 }
             }
             if failed {
-                ui.painter().text(stage.center(), Align2::CENTER_CENTER, "Не удалось показать", FontId::proportional(theme::BODY), theme::SOFT);
+                ui.painter().text(stage.center(), Align2::CENTER_CENTER, "Не удалось показать", FontId::proportional(theme::BODY), theme::c().soft);
             } else if !ready {
                 ui.put(egui::Rect::from_center_size(stage.center(), egui::Vec2::splat(28.0)), egui::Spinner::new());
             }
@@ -486,7 +486,7 @@ impl App {
         avatar(&mut ui_kit::inside(ui, face, egui::Layout::left_to_right(egui::Align::Min)), 36.0, &name, color, image);
         let names = ui.painter().with_clip_rect(egui::Rect::from_min_max(row.min, row.max - egui::vec2(92.0, 0.0)));
         names.text(row.min + egui::vec2(52.0, 6.0), Align2::LEFT_TOP, if own { "Моя история" } else { &name }, FontId::new(theme::BODY, theme::bold()), Color32::WHITE);
-        names.text(row.min + egui::vec2(52.0, 26.0), Align2::LEFT_TOP, fmt_time(int(story, "createdAt")), FontId::proportional(12.0), theme::SOFT);
+        names.text(row.min + egui::vec2(52.0, 26.0), Align2::LEFT_TOP, fmt_time(int(story, "createdAt")), FontId::proportional(12.0), theme::c().soft);
         let mut tools = ui_kit::inside(ui, row.shrink2(egui::vec2(4.0, 4.0)), egui::Layout::right_to_left(egui::Align::Center));
         tools.spacing_mut().item_spacing.x = 2.0;
         *close |= ui_kit::icon_button(&mut tools, Icon::Close, theme::TAP, Look::Ghost).on_hover_text("Закрыть").clicked();
@@ -517,7 +517,7 @@ impl App {
             for (emoji, _) in REACTIONS {
                 let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 40.0), Sense::click());
                 if response.hovered() || current == emoji {
-                    ui.painter().rect_filled(egui::Rect::from_center_size(rect.center(), egui::vec2(44.0, 40.0)), theme::ROUND, theme::HOVER);
+                    ui.painter().rect_filled(egui::Rect::from_center_size(rect.center(), egui::vec2(44.0, 40.0)), theme::ROUND, theme::c().hover);
                 }
                 reaction(ui, rect.center(), 24.0, emoji);
                 if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -638,7 +638,7 @@ impl App {
                     } else if let Some((id, size)) = frame {
                         egui::Image::from_texture((id, size)).paint_at(ui, fit(area, size));
                     } else {
-                        ui.painter().text(area.center() - egui::vec2(0.0, 30.0), Align2::CENTER_CENTER, &m.name, FontId::proportional(theme::BODY), theme::SOFT);
+                        ui.painter().text(area.center() - egui::vec2(0.0, 30.0), Align2::CENTER_CENTER, &m.name, FontId::proportional(theme::BODY), theme::c().soft);
                     }
                     let strip = egui::Rect::from_min_max(egui::pos2(area.left(), area.bottom() - 64.0), area.max);
                     ui.painter().rect_filled(strip, Rounding { sw: theme::ROUND_ROW, se: theme::ROUND_ROW, ..Rounding::ZERO }, Color32::from_black_alpha(155));
@@ -670,7 +670,7 @@ impl App {
                         let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(36.0), Sense::click());
                         ui.painter().rect_filled(rect.shrink(4.0), theme::ROUND, *color);
                         if i == draft.bg {
-                            ui.painter().rect_stroke(rect.shrink(1.0), theme::ROUND_ROW, Stroke::new(1.5_f32, theme::ACCENT_TEXT));
+                            ui.painter().rect_stroke(rect.shrink(1.0), theme::ROUND_ROW, Stroke::new(1.5_f32, theme::c().accent_text));
                         }
                         if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(format!("Фон {}", i + 1)).clicked() {
                             draft.bg = i;
@@ -686,7 +686,7 @@ impl App {
                 }
             });
             let hint = "Увидят люди, которым вы писали в личных чатах, 24 часа. Истории не зашифрованы, в отличие от личных чатов.";
-            ui.add(egui::Label::new(RichText::new(hint).size(12.0).color(theme::MUTED)).wrap());
+            ui.add(egui::Label::new(RichText::new(hint).size(12.0).color(theme::c().muted)).wrap());
             let full = draft.media.is_some() || !draft.text.trim().is_empty();
             post = ui_kit::primary(ui, if draft.busy { "Публикуем…" } else { "Опубликовать" }, full && !draft.busy);
         });

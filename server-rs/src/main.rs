@@ -1,4 +1,5 @@
 //! Сервер Loomagram на Rust: тот же протокол и та же база, что у сервера на Node.
+mod account;
 mod app;
 mod assistant;
 mod auth;
@@ -19,6 +20,7 @@ mod notify;
 mod promo;
 mod raffle;
 mod shop;
+mod packs;
 mod push;
 mod share;
 mod social;

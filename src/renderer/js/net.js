@@ -279,7 +279,7 @@
     socket = ws;
     ws.binaryType = 'arraybuffer';
     authTimer = setTimeout(() => lost('Сервер не отвечает'), AUTH_TIMEOUT);
-    ws.onopen = () => ws.send(JSON.stringify({ t: 'auth', token: session.token, media: 1, camera: 1 }));
+    ws.onopen = () => ws.send(JSON.stringify({ t: 'auth', token: session.token, media: 1, camera: 1, device: VG.device() }));
     ws.onmessage = (event) => receive(event.data, ws);
     ws.onclose = (event) => {
       if (event.code === 4001) authFailed();

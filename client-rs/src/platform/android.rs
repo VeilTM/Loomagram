@@ -181,6 +181,13 @@ pub fn take_back() -> bool {
 
 /// Отдаёт egui всё, что набрали на экранной клавиатуре с прошлого кадра.
 pub fn feed_input(raw: &mut egui::RawInput) {
+    // winit на Android тему телефона не сообщает
+    raw.system_theme = with(|env, activity| {
+        let resources = env.call_method(activity, "getResources", "()Landroid/content/res/Resources;", &[])?.l()?;
+        let config = env.call_method(&resources, "getConfiguration", "()Landroid/content/res/Configuration;", &[])?.l()?;
+        let night = env.get_field(&config, "uiMode", "I")?.i()? & 0x30 == 0x20;
+        Ok(if night { egui::Theme::Dark } else { egui::Theme::Light })
+    });
     raw.events.append(&mut INPUT.lock().unwrap());
 }
 

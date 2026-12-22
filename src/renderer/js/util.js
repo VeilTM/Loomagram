@@ -69,6 +69,8 @@ window.VG = window.VG || {};
     exit: 'M14 4H5v16h9M10 12h11M17 8l4 4-4 4',
     block: 'M12 3a9 9 0 100 18 9 9 0 000-18zM5.7 5.7l12.6 12.6',
     bell: 'M5 17h14l-1.500-2.500V10a5.500 5.500 0 00-11 0v4.500zM10 20h4',
+    eye: 'M2.500 12S6 5.500 12 5.500 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12zM12 9a3 3 0 100 6 3 3 0 000-6z',
+    repost: 'M4 12V9.500A2.500 2.500 0 016.500 7H19M16 4l3 3-3 3M20 12v2.500a2.500 2.500 0 01-2.500 2.500H5M8 20l-3-3 3-3',
     link: 'M10 14a4 4 0 005.700 0l3.300-3.300a4 4 0 00-5.700-5.700L12 6.300M14 10a4 4 0 00-5.700 0L5 13.300A4 4 0 0010.700 19L12 17.700',
     heart: 'M12 20C5 15 3 11.500 3 8.500A4.500 4.500 0 0112 7a4.500 4.500 0 019 1.500c0 3-2 6.500-9 11.500z',
     mute: 'M4 9v6h4l5 4V5L8 9H4zM17 9.500l5 5M22 9.500l-5 5',
@@ -224,6 +226,15 @@ window.VG = window.VG || {};
   }
   const kindIcon = (kind, size) => (kind === 'group' ? icon('users', size) : kind === 'channel' ? icon('megaphone', size) : null);
 
+  // «Chrome, Windows»: так человек узнает своё устройство в списке
+  function device() {
+    const ua = navigator.userAgent;
+    const system = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android' : /Windows/.test(ua) ? 'Windows' : /Mac OS/.test(ua) ? 'macOS' : 'Linux';
+    if (window.vibegram?.platform !== 'web') return `Программа, ${system}`;
+    const browser = /YaBrowser/.test(ua) ? 'Яндекс Браузер' : /Edg/.test(ua) ? 'Edge' : /OPR|Opera/.test(ua) ? 'Opera' : /Firefox|FxiOS/.test(ua) ? 'Firefox' : /Chrome|CriOS/.test(ua) ? 'Chrome' : 'Safari';
+    return `${browser}, ${system}`;
+  }
+
   const storage = {
     get(key, fallback) {
       try {
@@ -365,7 +376,7 @@ window.VG = window.VG || {};
   }
 
   Object.assign(VG, {
-    $, el, icon, iconButton, reconcile, clear, time, when, day, dayKey, plural, fileSize, linkify, avatar,
+    $, el, icon, iconButton, reconcile, clear, time, when, day, dayKey, plural, device, fileSize, linkify, avatar,
     chatFace, kindIcon, readableOn, storage, toast, modal, confirmDialog, popover, closePopover, emojiPicker, copy,
     onRender, render, flush, EMOJI,
   });

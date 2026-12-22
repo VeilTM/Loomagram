@@ -8,7 +8,7 @@
 .circle-msg.playing { border-color: var(--accent); }
 .circle-msg video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
 .circle-time { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); padding: 1px 8px; border-radius: 99px; background: rgba(0, 0, 0, .6); color: #fff; font-size: 11px; }
-.sticker .body { fill: var(--accent); stroke: rgba(0, 0, 0, .25); stroke-width: 2; }
+.sticker .body { fill: #f2b84b; stroke: rgba(0, 0, 0, .25); stroke-width: 2; }
 .sticker .face { fill: none; stroke: #2b1d05; stroke-width: 3.6; stroke-linecap: round; stroke-linejoin: round; }
 .sticker-love .body, .sticker-angry .body { fill: #f27a70; }
 .sticker-sad .body, .sticker-sleep .body { fill: #7fb6e8; }

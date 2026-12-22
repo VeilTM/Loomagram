@@ -13,6 +13,19 @@
   let sound = false;
   let watcher = null;
 
+  // Просмотр — пост побыл на экране хотя бы на две трети. Отправляем пачкой раз в секунду.
+  const viewed = new Set();
+  let fresh = [];
+  const eyes = new IntersectionObserver((entries) => {
+    for (const { target, isIntersecting } of entries) if (isIntersecting) sawPost(Number(target.dataset.post));
+  }, { threshold: [0.1, 0.66], rootMargin: '-15% 0px' });
+  function sawPost(id) {
+    if (!id || viewed.has(id)) return;
+    viewed.add(id);
+    if (!fresh.length) setTimeout(() => { net.request('viewed', { ids: fresh.splice(0, 50) }).catch(() => {}); }, 1000);
+    fresh.push(id);
+  }
+
   const visible = () => view !== null;
   const fail = (error) => VG.toast(error.message, 'error');
   const button = (text, kind, onclick) => el('button', { type: 'button', class: `btn ${kind}`, text, onclick });
@@ -49,6 +62,8 @@
     load();
     if (userId) loadPage(view);
     if (view.tab === 'notices') VG.alerts.seen();
+    const v = view;
+    if (v.tab === 'following') net.request('suggest', {}).then(({ items }) => { v.suggest = items; if (view === v) VG.render('social'); }).catch(() => {});
   }
 
   const search = (q) => open('search', null, { q: q || '' });
@@ -139,6 +154,7 @@
     const fix = (c) => (c?.id === channelId && c.joined !== joined ? { ...c, joined, count: c.count + (joined ? 1 : -1) } : c);
     view.posts = view.posts.map((p) => ({ ...p, channel: fix(p.channel) }));
     if (view.info) view.info = { ...view.info, page: fix(view.info.page) };
+    if (view.suggest) view.suggest = view.suggest.map(fix);
     VG.render('social');
   }
 
@@ -155,6 +171,19 @@
     } catch (error) { fail(error); }
   }
 
+  async function repost(message) {
+    if (!(await VG.confirmDialog('Поделиться у себя?', 'Пост появится на вашей странице со ссылкой на автора.', 'Поделиться'))) return;
+    try {
+      const reply = await net.request('repost', { messageId: message.id });
+      if (view && (view.tab === 'following' || view.userId === store.me.id)) open(view.tab, view.userId);
+      if (reply.message) VG.toast('Пост на вашей странице');
+    } catch (error) { fail(error); }
+  }
+
+  // «Из канала»: откуда репост
+  const repostLine = (from) => el('button', { type: 'button', class: 'repost-line', onclick: () => openPost(from.messageId) },
+    icon('repost', 14), el('span', { text: `Из «${from.pageOf ? store.user(from.pageOf).displayName : from.name}»` }));
+
   const titleOf = (channel) => (channel.pageOf ? store.user(channel.pageOf).displayName : channel.name);
   const mineTo = (channel) => channel.ownerId === store.me.id || Boolean(store.me.isOwner) || Boolean(store.channels.get(channel.id)?.admins?.includes(store.me.id));
 
@@ -163,6 +192,7 @@
     VG.sidebar.menu(anchor, [
       store.channels.has(channel.id) && ['message', 'Открыть в канале', () => VG.chat.jumpTo(channel.id, message.id)],
       message.text && ['copy', 'Копировать текст', () => VG.copy(message.text)],
+      !message.poll && !(message.repost ? message.repost.pageOf === store.me.id : channel.pageOf === store.me.id) && ['repost', 'Поделиться у себя', () => repost(message)],
       ['link', 'Поделиться ссылкой', () => VG.alerts.share({ messageId: message.id }, VG.plain(message.text || '').slice(0, 100))],
       (own || mineTo(channel)) && ['trash', 'Удалить пост', async () => {
         if (await VG.confirmDialog('Удалить пост?', 'Он исчезнет у всех вместе с комментариями.', 'Удалить')) net.request('delete', { messageId: message.id }).catch(fail);
@@ -189,6 +219,13 @@
 
   const shareButton = (message) => el('button', { type: 'button', class: 'act', title: 'Поделиться', 'aria-label': 'Поделиться', onclick: () => VG.alerts.share({ messageId: message.id }, VG.plain(message.text || '').slice(0, 100)) }, icon('link', 20));
 
+  function repostButton(message, channel) {
+    if (message.poll || channel.pageOf === store.me.id || message.repost?.pageOf === store.me.id) return null;
+    return el('button', { type: 'button', class: 'act', title: 'Поделиться у себя', 'aria-label': 'Поделиться у себя', onclick: () => repost(message) }, icon('repost', 20));
+  }
+
+  const viewsMark = (message) => (message.views ? el('span', { class: 'post-views', title: 'Просмотры' }, icon('eye', 16), String(message.views)) : null);
+
   function followButton(channel, always) {
     if (channel.ownerId === store.me.id || (channel.joined && !always)) return null;
     return button(channel.joined ? 'Вы подписаны' : 'Подписаться', channel.joined ? '' : 'btn-primary', () => follow(channel));
@@ -213,22 +250,27 @@
       key: 'p' + message.id,
       // счётчики сюда не входят: из-за реакции видео в посте не должно начинаться сначала
       sig: JSON.stringify([message.text, message.editedAt, message.poll, titleOf(channel), channel.joined, store.user(channel.pageOf).avatarFileId, net.endpoint?.url]),
-      make: () => el('article', { class: 'post' },
+      make: () => el('article', { class: 'post', dataset: { post: message.id } },
         el('header', {}, source(channel, 40),
           el('time', { text: VG.when(message.createdAt) }),
           followButton(channel),
           iconButton('more', 'Ещё', (e) => menuFor(e.currentTarget, post))),
+        message.repost ? repostLine(message.repost) : null,
         message.text ? el('div', { class: 'post-text' }, VG.format(message.text)) : null,
         media(message),
         message.poll ? VG.extras.pollCard(message) : null,
         message.sticker ? VG.extras.sticker(message.sticker) : null,
         message.preview ? VG.extras.linkCard(message.preview) : null,
         el('footer', { class: 'post-foot' })),
-      update: (node) => node.querySelector('.post-foot').replaceChildren(
-        likeButton(message), commentButton(message, channel), shareButton(message),
+      update: (node) => {
+        eyes.observe(node);
+        node.querySelector('.post-foot').replaceChildren(...[
+        likeButton(message), commentButton(message, channel), repostButton(message, channel), shareButton(message),
         ...(message.reactions || []).filter((r) => r.emoji !== HEART).map((r) => el('button', {
           type: 'button', class: 'reaction' + (r.userIds.includes(store.me.id) ? ' mine' : ''), onclick: () => react(message, r.emoji),
-        }, el('span', { text: r.emoji }), el('b', { text: String(r.userIds.length) })))),
+        }, el('span', { text: r.emoji }), el('b', { text: String(r.userIds.length) }))),
+        viewsMark(message)].filter(Boolean));
+      },
     };
   }
 
@@ -237,6 +279,7 @@
   function play(node, on) {
     const video = node.querySelector('video');
     if (!on) { video.pause(); return; }
+    sawPost(Number(node.dataset.post));
     video.muted = !sound;
     video.play().catch(() => { video.muted = true; video.play().catch(() => {}); });
     const next = node.nextElementSibling?.querySelector('video');
@@ -252,7 +295,7 @@
         const video = el('video', { src: net.fileUrl(message.file.id), loop: true, playsinline: true, preload: 'metadata' });
         video.muted = true;
         video.addEventListener('click', () => (video.paused ? video.play().catch(() => {}) : video.pause()));
-        const node = el('section', { class: 'clip', 'aria-label': `Видео: ${titleOf(channel)}` },
+        const node = el('section', { class: 'clip', dataset: { post: message.id }, 'aria-label': `Видео: ${titleOf(channel)}` },
           el('div', { class: 'clip-box' }, video, el('div', { class: 'clip-side' }), el('div', { class: 'clip-info' })));
         video.addEventListener('error', () => node.querySelector('.clip-info').prepend(el('p', { text: 'Видео не открывается в этом браузере' })));
         watcher?.observe(node);
@@ -469,6 +512,18 @@
 
   /* ---------- отрисовка ---------- */
 
+  // Кого почитать: новичку лента «Подписки» иначе пуста.
+  function suggestItem() {
+    const list = view.suggest.map((c) => ({ ...c, joined: c.joined || store.channels.has(c.id) }));
+    return {
+      key: 'suggest',
+      sig: JSON.stringify(list.map((c) => [c.id, c.joined, c.count, titleOf(c)])),
+      make: () => el('section', { class: 'suggest' }, el('h3', { text: 'Кого почитать' }), list.map((c) => el('div', { class: 'suggest-row' },
+        source(c, 40), el('span', { class: 'suggest-about', text: c.about || `${c.count} ${VG.plural(c.count, 'подписчик', 'подписчика', 'подписчиков')}` }),
+        button(c.joined ? 'Вы подписаны' : 'Подписаться', c.joined ? 'small-btn' : 'btn-primary small-btn', () => follow(c))))),
+    };
+  }
+
   function finder() {
     const input = el('input', { type: 'search', value: view.q, maxlength: '100', placeholder: 'Слово или #хештег', 'aria-label': 'Поиск по постам' });
     let timer = 0;
@@ -511,6 +566,7 @@
     items.push(...(view.notices || []).map(VG.alerts.row));
     if (view.userId) items.push(pageItem());
     if (view.tab === 'following' || view.userId === store.me.id) items.push({ key: 'compose', sig: 'x', make: composer });
+    if (view.suggest?.length && view.posts.length < 10) items.push(suggestItem());
     items.push(...view.posts.map(view.tab === 'videos' ? clipItem : postItem));
     if (view.loaded && !view.posts.length && !view.notices?.length) items.push(emptyItem());
     if (view.loading) items.push({ key: 'wait', sig: 'x', make: () => el('div', { class: 'post-wait', 'aria-label': 'Загрузка' }, el('i'), el('i'), el('i')) });
@@ -553,5 +609,5 @@
     close();
   }
 
-  VG.social = { init, open, openPage, openPost, search, onNotice, close, quietly, visible, comments, patch, onUpdated, onDeleted, setJoined, reset };
+  VG.social = { init, repostLine, open, openPage, openPost, search, onNotice, close, quietly, visible, comments, patch, onUpdated, onDeleted, setJoined, reset };
 })(window.VG);
