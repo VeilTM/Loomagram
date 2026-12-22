@@ -90,9 +90,11 @@ impl Post {
 }
 
 impl Ctx {
-    fn updated(&self, channel: &Row, message_id: i64) -> R<()> {
+    fn updated(&self, channel: &Row, message_id: i64) -> R<Value> {
         let row = self.message_row(message_id)?.ok_or_else(|| ApiError::new(404, "Сообщение не найдено"))?;
-        self.to_channel(channel, &json!({"t": "message_updated", "message": self.public_message(&row)?}), None)
+        let message = self.public_message(&row)?;
+        self.to_channel(channel, &json!({"t": "message_updated", "message": message}), None)?;
+        Ok(json!({"message": message}))
     }
 
     fn post(&self, channel: &Row, user_id: i64, body: &str, data: &Post, nonce: Option<&Value>) -> R<Value> {
@@ -223,7 +225,7 @@ pub fn handle(ctx: &Arc<Ctx>, conn: &Arc<Conn>, t: &str, req: &Value) -> Option<
         })(),
 
         "vote" => (|| {
-            let (message, channel) = ctx.require_message(uid, get(req, "messageId"))?;
+            let (message, channel) = ctx.reachable_message(uid, get(req, "messageId"))?;
             let poll = extra_of_row(&message).get("poll").cloned().filter(|p| !p.is_null());
             let poll = poll.ok_or_else(|| ApiError::new(404, "Это не опрос"))?;
             let n = poll.get("options").and_then(Value::as_array).map_or(0, Vec::len) as i64;
@@ -241,8 +243,7 @@ pub fn handle(ctx: &Arc<Ctx>, conn: &Arc<Conn>, t: &str, req: &Value) -> Option<
                 }
                 ctx.db.run("INSERT INTO poll_votes (message_id, user_id, option) VALUES (?, ?, ?)", p![mid, uid, option])?;
             }
-            ctx.updated(&channel, mid)?;
-            Ok(empty())
+            ctx.updated(&channel, mid)
         })(),
 
         "history" => (|| {
@@ -365,7 +366,7 @@ pub fn handle(ctx: &Arc<Ctx>, conn: &Arc<Conn>, t: &str, req: &Value) -> Option<
         })(),
 
         "react" => (|| {
-            let (message, channel) = ctx.require_message(uid, get(req, "messageId"))?;
+            let (message, channel) = ctx.reachable_message(uid, get(req, "messageId"))?;
             ctx.check_open(&channel, uid)?;
             let emoji = get(req, "emoji").as_str();
             check(
@@ -389,8 +390,7 @@ pub fn handle(ctx: &Arc<Ctx>, conn: &Arc<Conn>, t: &str, req: &Value) -> Option<
                     p![mid, uid, emoji, now_ms()],
                 )?;
             }
-            ctx.updated(&channel, mid)?;
-            Ok(empty())
+            ctx.updated(&channel, mid)
         })(),
 
         "typing" => (|| {

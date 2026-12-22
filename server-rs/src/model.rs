@@ -273,7 +273,8 @@ impl Ctx {
             "private": row.flag("private"),
             "admins": admins,
             "id": id,
-            "name": row.str("name"),
+            "name": self.channel_name(row)?,
+            "pageOf": row.val("page_of"),
             "kind": kind,
             "members": if hidden { vec![user_id] } else { members.clone() },
             "count": members.len(),
@@ -383,6 +384,7 @@ impl Ctx {
             },
         );
         out.insert("expiresAt".into(), row.val("expires_at"));
+        out.insert("comments".into(), self.comments_of(row)?);
         Ok(Value::Object(out))
     }
 

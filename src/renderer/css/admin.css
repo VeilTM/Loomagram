@@ -3,11 +3,11 @@
 .ticket-list { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; min-height: 200px; height: 46vh; padding-right: 4px; }
 .ticket-msg { display: flex; flex-direction: column; align-self: flex-start; max-width: 82%; padding: 8px 12px; border-radius: 14px 14px 14px 4px; background: var(--raised); white-space: pre-wrap; overflow-wrap: anywhere; }
 .ticket-msg.mine { align-self: flex-end; border-radius: 14px 14px 4px 14px; background: var(--hover); }
-.ticket-msg b { font-size: 12px; color: var(--amber); }
+.ticket-msg b { font-size: 12px; color: var(--accent-text); }
 .ticket-msg time { align-self: flex-end; font-size: 11px; color: var(--muted); }
 .ticket-form { display: flex; gap: 8px; align-items: flex-end; }
 .ticket-form textarea { flex: 1; resize: none; }
-.ticket-quote { margin: 0; padding: 6px 12px; border-left: 3px solid var(--amber); background: rgba(255, 255, 255, .03); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 130px; overflow-y: auto; }
+.ticket-quote { margin: 0; padding: 6px 12px; border-left: 3px solid var(--accent); background: var(--shade); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 130px; overflow-y: auto; }
 
 .admin-panel { position: absolute; inset: 0; z-index: 20; display: flex; flex-direction: column; background: var(--main); }
 .admin-head { display: flex; align-items: center; gap: 20px; flex: none; padding: 10px 18px; background: var(--side); border-bottom: 1px solid var(--line); }
@@ -30,7 +30,7 @@
 .admin-tickets { display: flex; flex-direction: column; gap: 6px; width: 260px; flex: none; overflow-y: auto; }
 .admin-ticket { position: relative; display: flex; flex-direction: column; gap: 4px; flex: none; padding: 9px 12px; border: 0; border-radius: 12px; background: var(--side); text-align: left; }
 .admin-ticket.active { background: var(--raised); }
-.admin-dot { position: absolute; top: 10px; right: 10px; width: 9px; height: 9px; border-radius: 50%; background: var(--amber); }
+.admin-dot { position: absolute; top: 10px; right: 10px; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); }
 .admin-thread { display: flex; flex-direction: column; gap: 10px; flex: 1; min-width: 0; min-height: 0; }
 .admin-thread .ticket-list { height: auto; flex: 1; }
 .admin-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; margin: 0; }
@@ -39,7 +39,7 @@
 .admin-stats dd { margin: 4px 0 0; font: 600 26px var(--display); }
 
 select { padding: 9px 11px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--deep); color: var(--text); font: inherit; }
-.menu-item .menu-count { margin-left: auto; min-width: 20px; padding: 0 6px; border-radius: 99px; background: var(--amber); color: var(--amber-ink); font-size: 12px; font-weight: 700; text-align: center; }
+.menu-item .menu-count { margin-left: auto; min-width: 20px; padding: 0 6px; border-radius: 99px; background: var(--accent); color: var(--accent-ink); font-size: 12px; font-weight: 700; text-align: center; }
 
 .admin-ai { display: flex; flex-direction: column; gap: 4px; flex: none; width: min(680px, 100%); }
 .admin-note { margin: 0; padding-left: 10px; border-left: 2px solid var(--line); color: var(--soft); }

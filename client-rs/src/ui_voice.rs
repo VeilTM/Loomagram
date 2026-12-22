@@ -162,15 +162,15 @@ impl App {
         };
         let (mut send, mut cancel) = (full, false);
         ui.horizontal(|ui| {
-            if ui_kit::icon_button(ui, Icon::Trash, 48.0, Look::Ghost).on_hover_text("Удалить запись").clicked() {
+            if ui_kit::icon_button(ui, Icon::Trash, theme::TAP, Look::Ghost).on_hover_text("Удалить запись").clicked() {
                 cancel = true;
             }
-            let (dot, _) = ui.allocate_exact_size(egui::vec2(24.0, 48.0), egui::Sense::hover());
-            ui.painter().circle_filled(dot.center(), 5.0 + level * 6.0, theme::DANGER);
+            let (dot, _) = ui.allocate_exact_size(egui::vec2(24.0, theme::TAP), egui::Sense::hover());
+            ui.painter().circle_filled(dot.center(), 4.0 + level * 4.0, theme::DANGER);
             ui.label(RichText::new(clock(seconds)).size(theme::BODY));
             ui.label(RichText::new(if round { "Кружок" } else { "Идёт запись" }).color(theme::MUTED));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui_kit::icon_button(ui, Icon::Send, 48.0, Look::Solid).on_hover_text("Отправить").clicked() {
+                if ui_kit::icon_button(ui, Icon::Send, theme::TAP, Look::Solid).on_hover_text("Отправить").clicked() {
                     send = true;
                 }
             });
@@ -218,8 +218,9 @@ impl App {
         true
     }
 
-    /// Плеер внутри облачка; `ink` — цвет текста этого облачка.
-    pub fn voice_view(&mut self, ui: &mut egui::Ui, message: &Value, ink: egui::Color32, faint: egui::Color32) {
+    /// Плеер внутри облачка.
+    pub fn voice_view(&mut self, ui: &mut egui::Ui, message: &Value, faint: egui::Color32) {
+        let ink = theme::ACCENT_TEXT;
         while let Ok((id, clip)) = self.voices.done.1.try_recv() {
             self.voices.clips.insert(id, Some(clip));
         }
@@ -242,8 +243,8 @@ impl App {
         };
         ui.horizontal(|ui| {
             let (button, response) = ui.allocate_exact_size(egui::vec2(40.0, 40.0), egui::Sense::click());
-            ui.painter().circle_filled(button.center(), 20.0, ink);
-            let paper = if ink == theme::ACCENT_INK { theme::OWN } else { theme::RAISED };
+            ui.painter().rect_filled(button, theme::ROUND_ROW, theme::lively(theme::ACCENT, &response));
+            let paper = theme::ACCENT_INK;
             let c = button.center();
             if playing {
                 for x in [-5.0, 2.0] {
@@ -273,7 +274,7 @@ impl App {
                     _ if position > 0.0 => format!("{} / {}", clock(position), clock(duration)),
                     _ => clock(duration),
                 };
-                ui.label(RichText::new(note).size(12.5).color(faint));
+                ui.label(RichText::new(note).size(12.0).color(faint));
                 if let (Some(at), Some(Ok(_))) = (seek.interact_pointer_pos().filter(|_| seek.clicked()), &clip) {
                     let to = (at.x - wave.left()) / wave.width() * duration;
                     if let Some((_, player)) = self.voices.player.as_mut().filter(|(p, _)| *p == id) {
@@ -346,8 +347,7 @@ impl App {
         }
         if !playing {
             let c = rect.center();
-            ui.painter().circle_filled(c, 24.0, egui::Color32::from_black_alpha(150));
-            ui.painter().add(egui::Shape::convex_polygon(vec![c + egui::vec2(-6.0, -10.0), c + egui::vec2(11.0, 0.0), c + egui::vec2(-6.0, 10.0)], egui::Color32::WHITE, egui::Stroke::NONE));
+            crate::ui_chat::play_mark(ui.painter(), c, response.hovered());
         }
         let duration = match &movie {
             Some(Ok(m)) if m.seconds() > 0.0 => m.seconds(),
@@ -358,7 +358,7 @@ impl App {
             _ if position > 0.0 => format!("{} / {}", clock(position), clock(duration)),
             _ => clock(duration),
         };
-        ui.label(RichText::new(note).size(12.5).color(faint));
+        ui.label(RichText::new(note).size(12.0).color(faint));
         if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             if let Some(Ok(movie)) = &movie {
                 match self.voices.screen.as_mut().filter(|(p, _)| *p == id) {

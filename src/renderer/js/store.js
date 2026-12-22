@@ -59,6 +59,7 @@
 
     title(channel) {
       if (!channel) return '';
+      if (channel.pageOf) return store.user(channel.pageOf).displayName;
       if (channel.kind !== 'dm') return channel.name;
       return store.isSaved(channel) ? 'Избранное' : store.dmPeer(channel).displayName;
     },

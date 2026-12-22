@@ -1,50 +1,14 @@
-/* Палитра Loomagram в духе ночной темы Telegram, та же, что в приложении (client-rs/src/theme.rs). Подключается последней. */
-:root {
-  --canvas: #0e1621; --deep: #0f1923; --side: #17212b; --main: #0e1621;
-  --raised: #182533; --hover: #202b36; --line: #101921;
-  --text: #f5f5f5; --soft: #c5ccd3; --muted: #708499;
-  --amber: #5288c1; --amber-ink: #ffffff;
-  --mint: #5288c1; --mint-ink: #ffffff;
-  --danger: #e2706a; --danger-ink: #1c0807;
-  --own: #2b5278; --own-meta: #7da8d3;
-  --wall-ink: 255, 255, 255;
-}
-:root[data-theme="light"] {
-  --canvas: #e6ebee; --deep: #f1f4f6; --side: #ffffff; --main: #f1f4f6;
-  --raised: #eef2f5; --hover: #f0f2f5; --line: #dfe5ec;
-  --text: #000000; --soft: #3c4a57; --muted: #707579;
-  --amber: #3390ec; --amber-ink: #ffffff;
-  --mint: #3390ec; --mint-ink: #ffffff;
-  --danger: #e53935; --danger-ink: #ffffff;
-  --own: #d9ebfc; --own-meta: #4f86b8;
-  --wall-ink: 0, 0, 0;
-}
-/* выбранный чат — синей полосой, как в Telegram */
-.chat-row.current, :root[data-theme="light"] .chat-row.current { background: var(--own); }
-.chat-row.current .avatar .presence { border-color: var(--own); }
-.chat-row.current .chat-row-time, .chat-row.current .chat-row-sub { color: var(--own-meta); }
-/* то, чего нет в Telegram: личная переписка зашифрована всегда */
-.chat-sub .sealed { color: var(--amber); }
-.chat-row-name .verified { flex: none; margin-left: 4px; width: 15px; height: 15px; border-radius: 50%; background: var(--amber); color: var(--amber-ink); font-size: 9px; line-height: 15px; text-align: center; }
+/* Галочка, фоны переписки и окно «Оформление». Подключается последней: сразу за ней сервер ставит стили телефона. */
+.verified { flex: none; margin-left: 4px; width: 14px; height: 14px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); font-size: 9px; line-height: 14px; text-align: center; }
+.chat-sub .sealed { color: inherit; }
 
-/* то, что было вписано цветом прямо в правила */
-.msg.own .bubble, :root[data-theme="light"] .msg.own .bubble { background: var(--own); }
-.msg.own .meta, :root[data-theme="light"] .msg.own .meta { color: var(--own-meta); }
-.live-tag, .btn-accept, .btn-accept:hover:not(:disabled), .icon-btn.ctl.on, .update-bar { color: var(--mint-ink); }
-.update-bar span { background: var(--mint-ink); color: var(--mint); }
-.choice-host .choice-note { color: color-mix(in srgb, var(--amber-ink) 65%, transparent); }
-.fab { box-shadow: 0 10px 26px rgba(0, 0, 0, .45); }
-:root[data-theme="light"] .fab { box-shadow: 0 10px 24px rgba(0, 0, 0, .18); }
-.send-btn:not(:disabled) { box-shadow: 0 6px 18px rgba(0, 0, 0, .35); }
-
-/* фоны переписки: те же узоры, только нейтральные */
+/* фоны переписки: тонкие узоры, «Дымка» — ровный тон темнее */
 :root {
-  --wall-dots: radial-gradient(rgba(var(--wall-ink), .16) 1.2px, transparent 1.6px) 0 0 / 22px 22px;
-  --wall-waves: repeating-radial-gradient(circle at 0 100%, transparent 0 38px, rgba(var(--wall-ink), .07) 38px 40px);
-  --wall-grid: linear-gradient(rgba(var(--wall-ink), .07) 1px, transparent 1px) 0 0 / 28px 28px,
-    linear-gradient(90deg, rgba(var(--wall-ink), .07) 1px, transparent 1px) 0 0 / 28px 28px;
-  --wall-dusk: radial-gradient(120% 80% at 100% 0%, rgba(var(--wall-ink), .09), transparent 60%),
-    radial-gradient(90% 70% at 0% 100%, rgba(var(--wall-ink), .06), transparent 55%);
+  --wall-dots: radial-gradient(rgba(var(--wall-ink), .1) 1px, transparent 1.4px) 0 0 / 24px 24px;
+  --wall-waves: repeating-radial-gradient(circle at 0 100%, transparent 0 38px, rgba(var(--wall-ink), .05) 38px 39px);
+  --wall-grid: linear-gradient(rgba(var(--wall-ink), .045) 1px, transparent 1px) 0 0 / 32px 32px,
+    linear-gradient(90deg, rgba(var(--wall-ink), .045) 1px, transparent 1px) 0 0 / 32px 32px;
+  --wall-dusk: var(--canvas);
 }
 :root[data-wall="dots"] .feed-wrap { background: var(--wall-dots); }
 :root[data-wall="waves"] .feed-wrap { background: var(--wall-waves); }
@@ -57,10 +21,9 @@
 .look-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .look-card, .look-wall {
   position: relative; display: flex; flex-direction: column; gap: 8px; padding: 8px; border: 1px solid var(--line);
-  border-radius: 16px; background: var(--deep); color: var(--soft); font-weight: 600; font-size: 13px; text-align: left;
-  transition: border-color .18s, transform .18s, background-color .18s;
+  border-radius: 8px; background: var(--deep); color: var(--soft); font-weight: 600; font-size: 13px; text-align: left;
 }
-.look-card:hover, .look-wall:hover { border-color: var(--muted); transform: translateY(-1px); }
+.look-card:hover, .look-wall:hover { border-color: var(--muted); }
 .look-card[aria-pressed="true"], .look-wall[aria-pressed="true"] { border-color: var(--text); color: var(--text); background: var(--raised); }
 .look-card[aria-pressed="true"]::after, .look-wall[aria-pressed="true"]::after {
   content: ''; position: absolute; top: 14px; right: 14px; width: 18px; height: 18px; border-radius: 50%;
@@ -70,10 +33,10 @@
 .look-name { padding: 0 4px 2px; }
 
 /* мини-макет переписки в цветах темы — не зависит от выбранной сейчас */
-.look-shot { display: flex; height: 74px; border-radius: 10px; overflow: hidden; }
+.look-shot { display: flex; height: 74px; border-radius: 6px; overflow: hidden; }
 .look-mini { flex: 1; display: flex; min-width: 0; background: var(--m-bg); }
-.look-mini[data-mode="dark"] { --m-bg: #0e1621; --m-side: #17212b; --m-in: #182533; --m-out: #2b5278; --m-line: #101921; }
-.look-mini[data-mode="light"] { --m-bg: #f1f4f6; --m-side: #ffffff; --m-in: #ffffff; --m-out: #d9ebfc; --m-line: #dfe5ec; }
+.look-mini[data-mode="dark"] { --m-bg: #0f1012; --m-side: #121316; --m-in: #26282d; --m-out: #2a3a49; --m-line: #26282d; }
+.look-mini[data-mode="light"] { --m-bg: #fafafb; --m-side: #ffffff; --m-in: #e2e3e6; --m-out: #cfdeed; --m-line: #e2e3e6; }
 .look-mini .s-side { width: 26%; background: var(--m-side); border-right: 1px solid var(--m-line); }
 .look-mini .s-feed { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; gap: 5px; padding: 8px; }
 .look-mini b { display: block; height: 9px; border-radius: 5px; background: var(--m-in); width: 62%; }
@@ -81,7 +44,7 @@
 .look-mini b.short { width: 34%; }
 
 .look-walls { grid-template-columns: repeat(5, 1fr); }
-.look-swatch { position: relative; height: 54px; border-radius: 10px; background-color: var(--main); border: 1px solid var(--line); overflow: hidden; }
+.look-swatch { position: relative; height: 54px; border-radius: 6px; background-color: var(--main); border: 1px solid var(--line); overflow: hidden; }
 .look-swatch[data-wall="dots"] { background: var(--wall-dots), var(--main); }
 .look-swatch[data-wall="waves"] { background: var(--wall-waves), var(--main); }
 .look-swatch[data-wall="grid"] { background: var(--wall-grid), var(--main); }
@@ -93,18 +56,3 @@
   .look-grid { grid-template-columns: repeat(2, 1fr); }
   .look-walls { grid-template-columns: repeat(3, 1fr); }
 }
-@media (prefers-reduced-motion: reduce) { .look-card, .look-wall { transition: none; } .look-card:hover, .look-wall:hover { transform: none; } }
-
-/* переключатель: включён — светлая дорожка и тёмная ручка, выключен — графит и серая ручка */
-.switch { background: var(--line); transition: background-color .22s var(--ease), box-shadow .22s var(--ease); }
-.switch::after { background: var(--muted); box-shadow: 0 1px 3px rgba(0, 0, 0, .35);
-  transition: transform .34s var(--spring), width .16s var(--ease), background-color .22s var(--ease); }
-[aria-checked="true"] > .switch { background: var(--amber); }
-[aria-checked="true"] > .switch::after { background: #ffffff; }
-:root[data-theme="light"] [aria-checked="true"] > .switch::after { background: #ffffff; }
-/* при нажатии ручка вытягивается, как в системе */
-button:active > .switch::after { width: 22px; }
-button[aria-checked="true"]:active > .switch::after { transform: translateX(12px); }
-
-/* кнопка «Написать» — круглая */
-.fab { border-radius: 50%; }

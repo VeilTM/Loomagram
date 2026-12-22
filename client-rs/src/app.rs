@@ -74,7 +74,6 @@ pub enum Pend {
     Invite(i64),
     Bots,
     Shop,
-    UserGifts,
     /// Заказ создан: ждём ссылку на оплату.
     Bought,
     OrderUrl,
@@ -89,6 +88,19 @@ pub enum Pend {
     /// Файл истории загружен / история опубликована (номер черновика).
     StoryFile(u64),
     StoryPosted(u64),
+    /// Порция ленты: какой список и первая ли она.
+    Feed { list: crate::ui_feed::Src, first: bool },
+    /// Свежий пост в ответ на реакцию или голос.
+    Fresh,
+    PageInfo(i64),
+    PageGifts(i64),
+    PageCreated,
+    PagePosted,
+    /// Подписка: чат добавляется в список, но не открывается.
+    Joined,
+    Comments { message: i64, older: bool },
+    CommentAdded(i64),
+    CommentDeleted { message: i64, id: i64 },
 }
 
 pub enum Img {
@@ -176,6 +188,7 @@ pub struct App {
     pub updating: bool,
     pub staff: crate::ui_staff::Staff,
     pub stories: crate::ui_stories::Stories,
+    pub feed: crate::ui_feed::Feed,
     pub tray: Option<crate::desktop::Tray>,
     pub start_hidden: bool,
     /// Окно узкое, как на телефоне.
@@ -210,7 +223,7 @@ impl App {
             data: Data::default(), conn: Conn::Connecting, ready: false, selected: None, folder: Folder::All, filter: String::new(), lookup: Default::default(),
             drafts: HashMap::new(), reply_to: None, editing: None, tag: 0, pend: HashMap::new(), images: HashMap::new(),
             image_tags: HashMap::new(), saves: HashMap::new(), plays: HashMap::new(), outside: Default::default(), pasted: None, #[cfg(windows)] videos: HashMap::new(), #[cfg(windows)] theater: None, toasts: vec![], dialogs: Dialogs::default(),
-            last_typing: Instant::now().checked_sub(Duration::from_secs(10)).unwrap_or_else(Instant::now), stick: true, focused: true, ctx, build, call: None, callui: Default::default(), update: None, updating: false, staff: Default::default(), stories: Default::default(), tray: crate::desktop::tray(cc), start_hidden: std::env::args().any(|a| a == "--hidden"), narrow: false, picking: None, drawer: false, ttl: HashMap::new(), send_at: None, voices: Default::default(), settings: crate::settings::load(),
+            last_typing: Instant::now().checked_sub(Duration::from_secs(10)).unwrap_or_else(Instant::now), stick: true, focused: true, ctx, build, call: None, callui: Default::default(), update: None, updating: false, staff: Default::default(), stories: Default::default(), feed: Default::default(), tray: crate::desktop::tray(cc), start_hidden: std::env::args().any(|a| a == "--hidden"), narrow: false, picking: None, drawer: false, ttl: HashMap::new(), send_at: None, voices: Default::default(), settings: crate::settings::load(),
         };
         app.watch_updates();
         app.ctx.set_zoom_factor(app.settings.scale);
@@ -270,7 +283,7 @@ impl App {
         } else if open {
             self.dialogs = Dialogs::default();
         }
-        open || other || self.staff.close() || self.stories.close()
+        open || other || self.staff.close() || self.stories.close() || self.feed.close()
     }
 
     pub fn toast(&mut self, text: impl Into<String>) {
@@ -307,6 +320,7 @@ impl App {
         self.end_call();
         self.staff = Default::default();
         self.stories = Default::default();
+        self.feed = Default::default();
         if let Some(cmd) = self.cmd.take() {
             let _ = cmd.send(Cmd::Stop);
         }
@@ -360,6 +374,16 @@ impl App {
     }
 
     pub fn select(&mut self, id: i64) {
+        self.feed.leave();
+        self.load_chat(id);
+    }
+
+    /// Чат, который человек сейчас видит: лента и страница его закрывают.
+    pub fn in_chat(&self) -> Option<i64> {
+        self.selected.filter(|_| !self.feed.shown())
+    }
+
+    fn load_chat(&mut self, id: i64) {
         self.selected = Some(id);
         self.reply_to = None;
         self.editing = None;
@@ -451,15 +475,15 @@ impl App {
                 Event::Conn(c) => self.conn = c,
                 Event::Ready(msg) => {
                     self.data.ready(&msg);
+                    self.feed.reconnected();
                     self.ready = true;
                     self.call_reconnected();
                     self.request("stories", json!({}), Pend::Stories);
                     let keep = self.selected.filter(|id| self.data.channel(*id).is_some());
                     self.selected = None;
                     if let Some(id) = keep {
-                        self.select(id); // после переподключения догружаем пропущенное
-                        self.data.messages.remove(&id);
-                        self.select(id);
+                        self.data.messages.remove(&id); // после переподключения догружаем пропущенное
+                        self.load_chat(id);
                     }
                     // только в отладочной сборке: открыть чат по части названия (для снимков экрана)
                     #[cfg(debug_assertions)]
@@ -470,6 +494,8 @@ impl App {
                         Ok("poll") => self.dialogs.poll = Some((self.data.channels.first().map_or(0, |c| int(c, "id")), String::new(), vec![String::new(), String::new()], false)),
                         Ok("support") => self.open_support(),
                         Ok("stickers") => self.ctx.memory_mut(|m| m.open_popup(egui::Id::new("sticker-popup"))),
+                        Ok("feed") => self.open_feed(),
+                        Ok("mypage") => self.open_profile(self.data.me_id()),
                         _ => {}
                     }
                     #[cfg(debug_assertions)]
@@ -486,8 +512,8 @@ impl App {
                         self.end_call();
                         self.toast("Вы вошли в звонок с другого устройства");
                     }
-                    if let Some(note) = self.data.push(&msg, if self.focused { self.selected } else { None }) {
-                        if !note.muted && (!self.focused || self.selected != Some(note.channel_id)) {
+                    if let Some(note) = self.data.push(&msg, if self.focused { self.in_chat() } else { None }) {
+                        if !note.muted && (!self.focused || self.in_chat() != Some(note.channel_id)) {
                             let (title, body) = (note.title, note.body);
                             #[cfg(not(target_arch = "wasm32"))]
                             std::thread::spawn(move || {
@@ -499,6 +525,7 @@ impl App {
                     }
                     self.staff_push(&msg);
                     self.story_push(&msg);
+                    self.feed_push(&msg);
                     if kind == "voice_state" {
                         self.voice_changed(int(&msg, "channelId"));
                     }
@@ -507,8 +534,13 @@ impl App {
                 Event::Bytes { tag, result } => self.bytes(tag, result),
                 Event::KeysChanged => {
                     self.data.messages.clear();
-                    if let Some(id) = self.selected.take() {
-                        self.select(id);
+                    if let Some(id) = self.selected {
+                        self.load_chat(id);
+                    }
+                    if let Some(cmd) = &self.cmd {
+                        for channel in self.data.channels.iter().filter(|c| c.pointer("/last/enc").or(c.pointer("/pinnedMessage/enc")).is_some()) {
+                            let _ = cmd.send(Cmd::Reopen { channel: channel.clone() });
+                        }
                     }
                 }
                 // Ключ создан и сам сохранён на сервере: человеку ничего показывать не нужно, код доступен в меню.
@@ -617,6 +649,7 @@ impl App {
                         self.story_failed(id);
                         self.toast(error);
                     }
+                    pend @ (Pend::Feed { .. } | Pend::Comments { .. } | Pend::CommentAdded(_) | Pend::PageInfo(_) | Pend::PageCreated | Pend::PagePosted) => self.feed_failed(pend, error),
                     Pend::VoiceJoin(_) => {
                         self.callui.joined = false;
                         self.call = None; // сервер не пустил: освобождаем микрофон
@@ -685,11 +718,6 @@ impl App {
                     *data = ok;
                 }
             }
-            Pend::UserGifts => {
-                if let Some(crate::ui_extra::Extra::Profile { gifts, .. }) = self.dialogs.extra.as_mut() {
-                    *gifts = ok["gifts"].as_array().cloned().unwrap_or_default();
-                }
-            }
             Pend::Bought => {
                 if let Some(crate::ui_extra::Extra::Shop { order, .. }) = self.dialogs.extra.as_mut() {
                     *order = ok["orderId"].as_i64();
@@ -755,6 +783,7 @@ impl App {
             Pend::StoryViews => self.story_viewers(ok["views"].as_array().cloned().unwrap_or_default()),
             Pend::StoryFile(id) => self.story_uploaded(id, &ok),
             Pend::StoryPosted(id) => self.story_posted(id, ok["story"].clone()),
+            pend @ (Pend::Feed { .. } | Pend::Fresh | Pend::PageInfo(_) | Pend::PageGifts(_) | Pend::PageCreated | Pend::PagePosted | Pend::Joined | Pend::Comments { .. } | Pend::CommentAdded(_) | Pend::CommentDeleted { .. }) => self.feed_reply(pend, ok),
             Pend::Report => self.toast("Жалоба отправлена"),
             Pend::Find => self.dialogs.find = Some(ok["chats"].as_array().cloned().unwrap_or_default()),
             Pend::Users | Pend::Quiet | Pend::Fingerprint | Pend::EnterCode => {

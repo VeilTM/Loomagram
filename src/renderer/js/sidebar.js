@@ -35,12 +35,15 @@
   function renderRail() {
     if (!store.me) return;
     const own = store.folders().map((name) => [`f:${name}`, name, 'file']);
-    reconcile($('rail-list'), [...FOLDERS, ...own].map(([space, label, iconName]) => folder(String(space), label,
-      () => icon(iconName, 22), store.space === space, unreadOf(store.inSpace(space)), () => showSpace(space))));
+    reconcile($('rail-list'), [
+      folder('feed', 'Лента', () => icon('feed', 22), VG.social.visible(), 0, () => VG.social.open()),
+      ...[...FOLDERS, ...own].map(([space, label, iconName]) => folder(String(space), label,
+      () => icon(iconName, 22), !VG.social.visible() && store.space === space, unreadOf(store.inSpace(space)), () => showSpace(space)))]);
   }
 
   function showSpace(space) {
     store.space = space;
+    VG.social.close();
     filter = '';
     $('chat-filter').value = '';
     VG.render('rail', 'sidebar');
@@ -253,6 +256,7 @@
         el('span', { text: `@${me.username}` }),
         el('span', { text: net.status === 'online' ? `подключено ${VIA[net.endpoint?.via] || ''}` : 'переподключаюсь…' })),
       item('user', 'Мой профиль', () => VG.dialogs.profile()),
+      item('feed', 'Моя страница', () => VG.social.openPage(me.id)),
       item('users', 'Создать группу', () => VG.dialogs.createChat('group')),
       item('megaphone', 'Создать канал', () => VG.dialogs.createChat('channel')),
       item('search', 'Найти группу или канал', () => VG.dialogs.findChats()),
@@ -329,7 +333,9 @@
     const title = store.title(channel);
     const peer = channel.kind === 'dm' && !store.isSaved(channel) ? store.dmPeer(channel) : null;
     const sub = peer ? (peer.online ? 'в сети' : 'не в сети')
-      : channel.kind === 'dm' ? '' : channel.kind === 'channel' ? `подписчиков: ${channel.count}` : `участников: ${channel.count}`;
+      : channel.kind === 'dm' ? '' : channel.kind === 'channel'
+        ? `${channel.count} ${VG.plural(channel.count, 'подписчик', 'подписчика', 'подписчиков')}`
+        : `${channel.count} ${VG.plural(channel.count, 'участник', 'участника', 'участников')}`;
     // Подписчиков канала видит только тот, кто им управляет.
     const listed = channel.kind === 'group' || (channel.kind === 'channel' && store.canManage(channel));
     const exits = VG.dialogs.exits(channel);
@@ -459,6 +465,7 @@
           text: self ? 'Открыть Избранное' : 'Написать',
           onclick: () => { VG.closePopover(); openDm(userId); },
         }),
+        el('button', { type: 'button', class: 'btn', text: 'Страница', onclick: () => { VG.closePopover(); VG.social.openPage(userId); } }),
         self || store.blocked.has(userId) || store.users.get(userId)?.isBot ? null : el('button', {
           type: 'button',
           class: 'btn',

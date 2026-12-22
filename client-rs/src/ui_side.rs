@@ -4,6 +4,7 @@ use crate::{
     net::Conn,
     state::{flag, int, text},
     theme,
+    ui_kit::{self, Icon, Look},
 };
 use chrono::{Local, TimeZone};
 use eframe::egui::{self, Align2, Color32, FontId, Rounding, Sense, Stroke};
@@ -16,53 +17,60 @@ pub fn fmt_time(ms: i64) -> String {
 }
 
 /// Круглая аватарка: картинка, если есть, иначе первая буква на цвете человека.
-pub fn avatar(ui: &mut egui::Ui, size: f32, name: &str, color: Color32, image: Option<String>, online: bool) -> egui::Response {
+pub fn avatar(ui: &mut egui::Ui, size: f32, name: &str, color: Color32, image: Option<String>) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(size, size), Sense::click());
-    let painter = ui.painter();
-    match image {
-        Some(uri) => {
-            egui::Image::new(uri).rounding(Rounding::same(size / 2.0)).fit_to_exact_size(rect.size()).paint_at(ui, rect);
-        }
-        None => {
-            painter.circle_filled(rect.center(), size / 2.0, color);
-            let initial = name.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "?".into());
-            painter.text(rect.center(), Align2::CENTER_CENTER, initial, FontId::proportional(size * 0.42), theme::ink_on(color));
-        }
-    }
-    if online {
-        let p = rect.right_bottom() - egui::vec2(size * 0.14, size * 0.14);
-        painter.circle(p, size * 0.12, Color32::from_rgb(0x4c, 0xd1, 0x7a), Stroke::new(2.0, theme::SIDE));
-    }
+    paint_avatar(ui, rect, name, color, image);
     response
+}
+
+/// Аватарка без своих нажатий: их ловит строка, в которой она стоит.
+pub fn paint_avatar(ui: &egui::Ui, rect: egui::Rect, name: &str, color: Color32, image: Option<String>) {
+    let size = rect.width();
+    match image {
+        Some(uri) => egui::Image::new(uri).rounding(Rounding::same(size / 2.0)).fit_to_exact_size(rect.size()).paint_at(ui, rect),
+        None => {
+            ui.painter().circle_filled(rect.center(), size / 2.0, color);
+            let initial = name.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "?".into());
+            ui.painter().text(rect.center(), Align2::CENTER_CENTER, initial, FontId::proportional(size * 0.42), theme::ink_on(color));
+        }
+    }
 }
 
 /// Заголовок группы найденного.
 fn section(ui: &mut egui::Ui, label: &str) {
-    ui.add_space(6.0);
+    ui.add_space(8.0);
     ui.horizontal(|ui| {
         ui.add_space(8.0);
-        ui.label(egui::RichText::new(label).family(theme::bold()).size(theme::SECONDARY).color(theme::MUTED));
+        ui.label(egui::RichText::new(label).size(12.0).color(theme::MUTED));
     });
 }
 
-/// Строка найденного: человек или открытый чат с кружком, сообщение без него.
-fn found_row(ui: &mut egui::Ui, id: (&str, i64), title: &str, line: &str, face: Option<(Color32, Option<String>)>) -> bool {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 58.0), Sense::hover());
-    let response = ui.interact(rect, egui::Id::new(id), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-    let hover = ui.ctx().animate_bool_with_time(response.id, response.hovered(), 0.12);
-    let painter = ui.painter_at(rect);
-    painter.rect_filled(rect.shrink2(egui::vec2(0.0, 1.0)), 12.0, theme::RAISED.gamma_multiply(hover));
-    let mut left = rect.min.x + 12.0;
+/// Строка, обрезанная многоточием по ширине.
+fn cut(painter: &egui::Painter, body: String, font: FontId, color: Color32, width: f32) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple_singleline(body, font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(0.0));
+    painter.layout_job(job)
+}
+
+/// Строка списка: имя, пояснение и кружок слева, если он нужен.
+pub fn entry(ui: &mut egui::Ui, title: &str, line: &str, face: Option<(Color32, Option<String>)>) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 52.0), Sense::click());
+    let hover = ui.ctx().animate_bool_with_time(response.id, response.hovered() || response.has_focus(), theme::FAST);
+    ui.painter().rect_filled(rect, theme::ROUND_ROW, theme::HOVER.gamma_multiply(hover));
+    let mut left = rect.min.x + 8.0;
     if let Some((color, image)) = face {
-        let at = egui::Rect::from_min_size(rect.min + egui::vec2(8.0, 7.0), egui::Vec2::splat(44.0));
-        let mut child = ui.child_ui(at, egui::Layout::left_to_right(egui::Align::Min), None);
-        avatar(&mut child, 44.0, title, color, image, false);
-        left = rect.min.x + 62.0;
+        let at = egui::Rect::from_min_size(rect.min + egui::vec2(8.0, 8.0), egui::Vec2::splat(36.0));
+        paint_avatar(ui, at, title, color, image);
+        left += 48.0;
     }
-    let painter = painter.with_clip_rect(egui::Rect::from_min_max(rect.min, rect.max - egui::vec2(10.0, 0.0)));
-    painter.text(egui::pos2(left, rect.min.y + 9.0), Align2::LEFT_TOP, title, FontId::new(theme::BODY, theme::bold()), theme::TEXT);
-    painter.text(egui::pos2(left, rect.min.y + 33.0), Align2::LEFT_TOP, line, FontId::proportional(13.5), theme::MUTED);
-    response.clicked()
+    let room = rect.max.x - 8.0 - left;
+    let middle = rect.center().y;
+    let top = if line.is_empty() { middle } else { middle - 9.0 };
+    for (body, y, font, color) in [(title, top, FontId::new(theme::BODY, theme::bold()), theme::TEXT), (line, middle + 10.0, FontId::proportional(12.0), theme::MUTED)] {
+        let galley = cut(ui.painter(), body.to_string(), font, color, room);
+        ui.painter().galley(egui::pos2(left, y - galley.size().y / 2.0), galley, color);
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 fn last_line(app: &App, channel: &Value) -> String {
@@ -71,7 +79,11 @@ fn last_line(app: &App, channel: &Value) -> String {
         "" => match last.get("fileName").and_then(Value::as_str) {
             Some("voice.webm") => "Голосовое сообщение".into(),
             Some("circle.webm") => "Кружок".into(),
-            Some(n) => format!("Файл: {n}"),
+            Some(n) => match crate::app::guess_mime(n) {
+                m if m.starts_with("image/") => "Фото".into(),
+                m if m.starts_with("video/") => "Видео".into(),
+                _ => format!("Файл: {n}"),
+            },
             None => "Сообщение".into(),
         },
         t => t.replace('\n', " "),
@@ -93,42 +105,38 @@ impl App {
         match &self.conn {
             Conn::Online => {}
             Conn::Connecting => {
-                ui.label(egui::RichText::new("Подключаемся…").size(12.5).color(theme::MUTED));
+                ui.label(egui::RichText::new("Подключаемся…").size(12.0).color(theme::MUTED));
             }
             Conn::Offline(why) => {
-                ui.add(egui::Label::new(egui::RichText::new(format!("Нет связи. {why}")).color(theme::DANGER).size(12.5)).wrap());
+                ui.add(egui::Label::new(egui::RichText::new(format!("Нет связи. {why}")).color(theme::DANGER).size(12.0)).wrap());
             }
         }
         let search = ui
             .horizontal(|ui| {
-                use crate::ui_kit::{self, Icon, Look};
                 if ui_kit::icon_button(ui, Icon::Menu, theme::TAP, Look::Ghost).on_hover_text("Меню").clicked() {
                     self.drawer = true;
                 }
-                // справа столько же воздуха, сколько слева от значка меню
-                let width = ui.available_width() - 10.0;
-                ui.vertical(|ui| {
-                    ui.set_width(width);
-                    crate::ui_kit::search_field(ui, &mut self.filter, "Поиск")
-                })
-                .inner
+                let width = ui.available_width() - theme::TAP - ui.spacing().item_spacing.x;
+                let field = ui.allocate_ui(egui::vec2(width, theme::TAP), |ui| ui_kit::search_field(ui, &mut self.filter, "Поиск")).inner;
+                self.compose_button(ui);
+                field
             })
             .inner;
         if !self.filter.is_empty() {
-            let at = egui::Rect::from_center_size(search.rect.right_center() - egui::vec2(2.0, 0.0), egui::Vec2::splat(24.0));
+            let at = egui::Rect::from_center_size(search.rect.right_center() - egui::vec2(4.0, 0.0), egui::Vec2::splat(24.0));
             let clear = ui.interact(at, egui::Id::new("search-clear"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-            crate::ui_kit::paint(ui, at.center(), 14.0, crate::ui_kit::Icon::Close, if clear.hovered() { theme::TEXT } else { theme::MUTED });
+            ui_kit::paint(ui, at.center(), 16.0, Icon::Close, if clear.hovered() { theme::TEXT } else { theme::MUTED });
             if clear.clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                 self.filter.clear();
             }
         }
-        ui.add_space(2.0);
         let needle = self.filter.trim().to_lowercase();
         if !needle.is_empty() {
             self.search_results(ui, &needle);
             return;
         }
         self.lookup = Default::default();
+        self.feed_entry(ui);
         self.stories_bar(ui);
         self.folder_tabs(ui);
         let rows: Vec<Value> = self
@@ -143,26 +151,25 @@ impl App {
             })
             .cloned()
             .collect();
-        let area = ui.available_rect_before_wrap();
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
             if rows.is_empty() {
-                ui.add_space(20.0);
-                ui.vertical_centered(|ui| {
-                    ui.label(egui::RichText::new(if self.ready { "Чатов пока нет" } else { "Загрузка…" }).color(theme::MUTED));
-                    if self.ready && self.data.channels.is_empty() && ui.button("Найти группы и каналы").clicked() {
+                ui_kit::empty(ui, if self.ready { "Чатов пока нет" } else { "Загрузка…" }, "");
+                if self.ready && self.data.channels.is_empty() {
+                    ui.add_space(12.0);
+                    if ui.vertical_centered(|ui| ui_kit::soft(ui, "Найти группы и каналы").clicked()).inner {
                         self.request("find_chats", json!({}), Pend::Find);
                     }
-                });
+                }
             }
             for channel in &rows {
                 self.chat_row(ui, channel);
             }
-            ui.add_space(76.0); // чтобы круглая кнопка не закрывала последний чат
+            ui.add_space(8.0);
         });
-        self.compose_button(ui, area);
     }
 
-    /// Всё найденное прямо в списке, как в Telegram: свои чаты, люди, открытые группы и сообщения.
+    /// Всё найденное прямо в списке: свои чаты, люди, открытые группы и сообщения.
     fn search_results(&mut self, ui: &mut egui::Ui, needle: &str) {
         let now = ui.input(|i| i.time);
         if self.lookup.typed.is_empty() {
@@ -197,11 +204,12 @@ impl App {
             .cloned()
             .collect();
         people.sort_by_key(|u| text(u, "username").to_lowercase());
-        let open: Vec<Value> = self.lookup.open_chats.iter().filter(|c| !flag(c, "joined") && has(text(c, "name"))).cloned().collect();
+        let open: Vec<Value> = self.lookup.open_chats.iter().filter(|c| !flag(c, "joined") && has(&self.data.title(c))).cloned().collect();
         let messages = self.lookup.messages.clone();
         let waiting = needle.chars().count() >= 2 && self.lookup.asked != needle;
         let mut done = false;
         egui::ScrollArea::vertical().id_salt("search-results").auto_shrink([false, false]).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
             if !chats.is_empty() {
                 section(ui, "Чаты");
                 for channel in &chats {
@@ -217,7 +225,7 @@ impl App {
                     let title = if text(user, "displayName").is_empty() { username } else { text(user, "displayName") };
                     let color = theme::color(user.get("color").and_then(Value::as_str));
                     let image = self.avatar_file(int(user, "id"));
-                    if found_row(ui, ("person", int(user, "id")), title, &format!("@{username}"), Some((color, image))) {
+                    if entry(ui, title, &format!("@{username}"), Some((color, image))).clicked() {
                         self.request("open_dm", json!({ "userId": int(user, "id") }), Pend::Open);
                         done = true;
                     }
@@ -226,9 +234,10 @@ impl App {
             if !open.is_empty() {
                 section(ui, "Открытые группы и каналы");
                 for chat in &open {
-                    let kind = if text(chat, "kind") == "channel" { "канал" } else { "группа" };
-                    let line = format!("{kind}, {} чел. Нажмите, чтобы вступить", int(chat, "count"));
-                    if found_row(ui, ("open", int(chat, "id")), text(chat, "name"), &line, Some((theme::color(None), None))) {
+                    let kind = if text(chat, "kind") == "channel" { "Канал" } else { "Группа" };
+                    let line = format!("{kind} · {}", crate::ui_chat::people(chat));
+                    let face = self.face_of(chat);
+                    if entry(ui, &self.data.title(chat), &line, Some(face)).on_hover_text("Вступить").clicked() {
                         self.request("join_chat", json!({ "channelId": int(chat, "id") }), Pend::Open);
                         done = true;
                     }
@@ -241,15 +250,14 @@ impl App {
                     let title = self.data.channel(channel).map(|c| self.data.title(c)).unwrap_or_default();
                     let snippet: String = text(message, "text").chars().take(80).collect();
                     let line = format!("{}: {}", self.data.user_name(int(message, "userId")), snippet.replace('\n', " "));
-                    if found_row(ui, ("message", int(message, "id")), &title, &line, None) {
+                    if entry(ui, &title, &line, None).clicked() {
                         self.select(channel);
                         done = true;
                     }
                 }
             }
             if chats.is_empty() && people.is_empty() && open.is_empty() && messages.is_empty() {
-                ui.add_space(20.0);
-                ui.vertical_centered(|ui| ui.label(egui::RichText::new(if waiting { "Ищем…" } else { "Ничего не найдено" }).color(theme::MUTED)));
+                ui_kit::empty(ui, if waiting { "Ищем…" } else { "Ничего не найдено" }, "");
             }
         });
         if done {
@@ -257,60 +265,27 @@ impl App {
         }
     }
 
-    /// Папки вкладками с подчёркиванием и числом чатов с непрочитанным, как в Telegram.
+    /// Папки вкладками с числом чатов, где есть непрочитанное.
     fn folder_tabs(&mut self, ui: &mut egui::Ui) {
-        let folders = [(Folder::All, "Все", ""), (Folder::Direct, "Личные", "dm"), (Folder::Groups, "Группы", "group"), (Folder::Channels, "Каналы", "channel")];
-        let width = ui.available_width() / folders.len() as f32;
-        let mut under = None;
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            for (folder, label, kind) in folders {
-                let unread = self.data.channels.iter().filter(|c| (kind.is_empty() || text(c, "kind") == kind) && int(c, "unread") > 0 && !flag(c, "muted")).count();
-                let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 38.0), Sense::click());
-                let on = self.folder == folder;
-                let color = if on { theme::TEXT } else if response.hovered() { theme::SOFT } else { theme::MUTED };
-                let galley = ui.painter().layout_no_wrap(label.to_string(), FontId::new(14.0, theme::bold()), color);
-                let badge = if unread > 0 { 20.0 } else { 0.0 };
-                let left = rect.center().x - (galley.size().x + badge) / 2.0;
-                let text_width = galley.size().x;
-                ui.painter().galley(egui::pos2(left, rect.center().y - galley.size().y / 2.0), galley, color);
-                if unread > 0 {
-                    let at = egui::pos2(left + text_width + 12.0, rect.center().y);
-                    ui.painter().circle_filled(at, 8.5, if on { theme::ACCENT } else { theme::HOVER });
-                    ui.painter().text(at, Align2::CENTER_CENTER, unread.min(99).to_string(), FontId::proportional(11.0), if on { theme::ACCENT_INK } else { theme::SOFT });
+        let line = ui
+            .horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 20.0;
+                ui.add_space(8.0);
+                for (folder, label, kind) in [(Folder::All, "Все", ""), (Folder::Direct, "Личные", "dm"), (Folder::Groups, "Группы", "group"), (Folder::Channels, "Каналы", "channel")] {
+                    let unread = self.data.channels.iter().filter(|c| (kind.is_empty() || text(c, "kind") == kind) && int(c, "unread") > 0 && !flag(c, "muted")).count();
+                    if ui_kit::tab(ui, label, unread, self.folder == folder) {
+                        self.folder = folder;
+                    }
                 }
-                if on {
-                    under = Some((left, text_width + badge, rect.max.y));
-                }
-                if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                    self.folder = folder;
-                }
-            }
-        });
-        // черта под вкладкой переезжает к выбранной
-        if let Some((left, width, bottom)) = under {
-            let left = ui.ctx().animate_value_with_time(egui::Id::new("tab-left"), left, 0.2);
-            let width = ui.ctx().animate_value_with_time(egui::Id::new("tab-width"), width, 0.2);
-            let line = egui::Rect::from_min_max(egui::pos2(left, bottom - 3.0), egui::pos2(left + width, bottom));
-            ui.painter().rect_filled(line, Rounding { nw: 3.0, ne: 3.0, sw: 0.0, se: 0.0 }, theme::ACCENT);
-        }
+            })
+            .response
+            .rect;
+        ui.painter().hline(ui.max_rect().x_range(), line.bottom(), Stroke::new(1.0_f32, theme::LINE));
     }
 
-    /// Круглая кнопка «написать» в правом нижнем углу списка.
-    fn compose_button(&mut self, ui: &mut egui::Ui, area: egui::Rect) {
-        use crate::ui_kit::{self, Icon};
-        let center = area.right_bottom() - egui::vec2(38.0, 40.0);
-        let response = ui.interact(egui::Rect::from_center_size(center, egui::Vec2::splat(56.0)), egui::Id::new("compose"), Sense::click());
-        ui.painter().circle_filled(center + egui::vec2(0.0, 3.0), 29.0, Color32::from_black_alpha(90));
-        ui.painter().circle_filled(center, 28.0, if response.hovered() { Color32::WHITE } else { theme::ACCENT });
-        ui_kit::paint(ui, center, 24.0, Icon::Pencil, theme::ACCENT_INK);
-        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-        let id = egui::Id::new("compose-menu");
-        if response.clicked() {
-            ui.memory_mut(|m| m.toggle_popup(id));
-        }
-        egui::popup::popup_above_or_below_widget(ui, id, &response, egui::AboveOrBelow::Above, egui::PopupCloseBehavior::CloseOnClick, |ui| {
-            ui.set_min_width(230.0);
+    fn compose_button(&mut self, ui: &mut egui::Ui) {
+        let anchor = ui_kit::icon_button(ui, Icon::Pencil, theme::TAP, Look::Ghost).on_hover_text("Написать");
+        ui_kit::menu(ui, "compose-menu", &anchor, |ui| {
             if ui_kit::row(ui, Icon::UserPlus, "Написать человеку", theme::TEXT) {
                 self.dialogs.direct = Some(String::new());
             }
@@ -323,10 +298,15 @@ impl App {
         });
     }
 
+    /// Цвет и картинка чата: в личном это собеседник, на странице человека — её хозяин.
+    pub fn face_of(&mut self, channel: &Value) -> (Color32, Option<String>) {
+        let user = if text(channel, "kind") == "dm" { self.data.peer(channel) } else { int(channel, "pageOf") };
+        (theme::color(self.data.users.get(&user).and_then(|u| u.get("color")).and_then(Value::as_str)), self.avatar_file(user))
+    }
+
     /// Выезжающее слева меню: профиль и всё, что не относится к конкретному чату.
     pub fn show_drawer(&mut self, ctx: &egui::Context) {
-        use crate::ui_kit::{self, Icon};
-        let t = ctx.animate_bool_with_time(egui::Id::new("drawer-open"), self.drawer, 0.22);
+        let t = ctx.animate_bool_with_time(egui::Id::new("drawer-open"), self.drawer, theme::FAST);
         if !self.drawer && t <= 0.0 {
             return;
         }
@@ -335,38 +315,27 @@ impl App {
         let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
         egui::Area::new(egui::Id::new("drawer-shade")).fixed_pos(screen.min).order(egui::Order::Middle).show(ctx, |ui| {
             let response = ui.allocate_response(screen.size(), Sense::click());
-            ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha((130.0 * t) as u8));
+            ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha((150.0 * t) as u8));
             close |= response.clicked();
         });
-        let slide = (1.0 - crate::ui_kit::ease(t)) * width;
-        egui::Area::new(egui::Id::new("drawer")).fixed_pos(screen.min - egui::vec2(slide, 0.0)).constrain(false).fade_in(false).order(egui::Order::Foreground).show(ctx, |ui| {
-            egui::Frame::none().fill(theme::SIDE).inner_margin(egui::Margin::symmetric(10.0, 14.0)).show(ui, |ui| {
-                ui.set_width(width - 20.0);
-                ui.set_min_height(screen.height() - 28.0);
+        egui::Area::new(egui::Id::new("drawer")).fixed_pos(screen.min).fade_in(false).order(egui::Order::Foreground).show(ctx, |ui| {
+            ui.multiply_opacity(t);
+            egui::Frame::none().fill(theme::SIDE).stroke(Stroke::new(1.0_f32, theme::LINE)).inner_margin(egui::Margin::symmetric(8.0, 16.0)).show(ui, |ui| {
+                ui.set_width(width - 16.0);
+                ui.set_min_height(screen.height() - 32.0);
                 let me = self.data.me_id();
                 let name = self.data.user_name(me);
                 let color = theme::color(self.data.me.get("color").and_then(Value::as_str));
                 let image = self.avatar_file(me);
-                ui.horizontal(|ui| {
-                    ui.add_space(8.0);
-                    avatar(ui, 56.0, &name, color, image, false);
-                });
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(8.0);
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 1.0;
-                        ui.label(egui::RichText::new(&name).family(theme::bold()).size(16.0));
-                        if let Some(email) = self.data.me.get("email").and_then(Value::as_str) {
-                            ui.label(egui::RichText::new(email).color(theme::MUTED).size(theme::SECONDARY));
-                        }
-                    });
-                });
-                ui.add_space(8.0);
+                let email = text(&self.data.me, "email").to_string();
+                let mut picked = entry(ui, &name, &email, Some((color, image))).on_hover_text("Моя страница").clicked();
+                if picked {
+                    self.open_profile(me);
+                }
+                ui.add_space(4.0);
                 ui.separator();
-                let mut picked = false;
                 // на маленьком экране пункты не помещаются: прокручиваем их, шапка с аватаркой остаётся
-                let room = screen.bottom() - ui.cursor().top() - 14.0;
+                let room = screen.bottom() - ui.cursor().top() - 16.0;
                 egui::ScrollArea::vertical().max_height(room).auto_shrink([false, true]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 let mut item = |ui: &mut egui::Ui, icon, label: &str| {
@@ -374,7 +343,13 @@ impl App {
                     picked |= clicked;
                     clicked
                 };
-                if item(ui, Icon::Pencil, "Мой профиль") {
+                if item(ui, Icon::Feed, "Лента") {
+                    self.open_feed();
+                }
+                if item(ui, Icon::Bookmark, "Моя страница") {
+                    self.open_profile(me);
+                }
+                if item(ui, Icon::Pencil, "Имя и статус") {
                     self.dialogs.profile = Some((text(&self.data.me, "displayName").to_string(), text(&self.data.me, "status").to_string()));
                 }
                 if item(ui, Icon::Users, "Новая группа") {
@@ -392,14 +367,14 @@ impl App {
                 if item(ui, Icon::Search, "Найти группы и каналы") {
                     self.request("find_chats", json!({}), Pend::Find);
                 }
-                if item(ui, Icon::Bookmark, "Подарки и галочка") {
+                if item(ui, Icon::Gift, "Подарки и галочка") {
                     self.open_shop(None);
                 }
                 if item(ui, Icon::Smile, "Мои боты") {
                     self.open_bots();
                 }
                 ui.separator();
-                if item(ui, Icon::Smile, "Оформление и звук") {
+                if item(ui, Icon::Sound, "Оформление и звук") {
                     self.dialogs.extra = Some(crate::ui_extra::Extra::Look);
                 }
                 if item(ui, Icon::Key, "Код восстановления") {
@@ -417,7 +392,7 @@ impl App {
                 }
                 if cfg!(not(any(target_os = "android", target_arch = "wasm32"))) {
                     let autostart = crate::desktop::autostart();
-                    let label = if autostart { format!("✔ {}", crate::desktop::AUTOSTART_LABEL) } else { crate::desktop::AUTOSTART_LABEL.to_string() };
+                    let label = if autostart { format!("{}: включено", crate::desktop::AUTOSTART_LABEL) } else { crate::desktop::AUTOSTART_LABEL.to_string() };
                     if item(ui, Icon::Power, &label) && !crate::desktop::set_autostart(!autostart) {
                         self.toast("Не получилось изменить автозапуск");
                     }
@@ -427,13 +402,12 @@ impl App {
                     picked = true;
                     self.dialogs.confirm_logout = true;
                 }
-                ui.add_space(14.0);
+                ui.add_space(12.0);
                 ui.horizontal(|ui| {
                     ui.add_space(8.0);
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 2.0;
-                        ui.label(egui::RichText::new("Loomagram Desktop").color(theme::MUTED).size(theme::SECONDARY));
-                        ui.label(egui::RichText::new(format!("Версия {} · личные чаты зашифрованы", env!("CARGO_PKG_VERSION"))).color(theme::MUTED).size(12.5));
+                        ui.label(egui::RichText::new(format!("Loomagram {} · личные чаты зашифрованы", env!("CARGO_PKG_VERSION"))).color(theme::MUTED).size(12.0));
                     });
                 });
                 });
@@ -447,62 +421,66 @@ impl App {
 
     fn chat_row(&mut self, ui: &mut egui::Ui, channel: &Value) {
         let id = int(channel, "id");
-        let height = 72.0;
-        let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), Sense::click());
-        let selected = self.selected == Some(id);
-        let painter = ui.painter_at(rect);
-        let hover = ui.ctx().animate_bool_with_time(response.id, response.hovered(), 0.12);
-        painter.rect_filled(rect, 0.0, if selected { theme::OWN } else { theme::HOVER.gamma_multiply(hover) });
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 60.0), Sense::click());
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        let selected = self.in_chat() == Some(id);
+        let hover = ui.ctx().animate_bool_with_time(response.id, response.hovered() || response.has_focus(), theme::FAST);
+        ui.painter().rect_filled(rect, theme::ROUND_ROW, if selected { theme::HOVER } else { theme::RAISED.gamma_multiply(hover) });
         let title = self.data.title(channel);
         let kind = text(channel, "kind");
-        let (color, peer) = if kind == "dm" {
-            let peer = self.data.peer(channel);
-            (theme::color(self.data.users.get(&peer).and_then(|u| u.get("color")).and_then(Value::as_str)), Some(peer))
-        } else {
-            (theme::color(None), None)
-        };
-        let image = peer.and_then(|p| self.avatar_file(p));
-        let avatar_rect = egui::Rect::from_min_size(rect.min + egui::vec2(8.0, 9.0), egui::vec2(54.0, 54.0));
-        let mut child = ui.child_ui(avatar_rect, egui::Layout::left_to_right(egui::Align::Min), None);
-        avatar(&mut child, 54.0, &title, color, image, self.data.is_online(channel));
-        let left = rect.min.x + 72.0;
-        let strong = if selected { theme::ACCENT_INK } else { theme::TEXT };
-        let weak = if selected { Color32::from_rgb(0xb6, 0xd0, 0xec) } else { theme::MUTED };
-        let right = rect.max.x - 12.0;
+        let peer = (kind == "dm").then(|| self.data.peer(channel));
+        let (color, image) = self.face_of(channel);
+        let face = egui::Rect::from_min_size(rect.min + egui::vec2(8.0, 8.0), egui::Vec2::splat(44.0));
+        paint_avatar(ui, face, &title, color, image);
+        let painter = ui.painter_at(rect);
+        if self.data.is_online(channel) {
+            painter.circle(face.right_bottom() - egui::vec2(6.0, 6.0), 5.0, theme::ONLINE, Stroke::new(2.0_f32, theme::SIDE));
+        }
+        let (left, right) = (rect.min.x + 64.0, rect.max.x - 8.0);
+        let (first, second) = (rect.min.y + 20.0, rect.min.y + 41.0);
         let time = channel.pointer("/last/createdAt").and_then(Value::as_i64).map(fmt_time).unwrap_or_default();
-        let time_galley = painter.layout_no_wrap(time, FontId::proportional(12.5), weak);
-        painter.galley(egui::pos2(right - time_galley.size().x, rect.min.y + 14.0), time_galley.clone(), weak);
-        let title_clip = egui::Rect::from_min_max(egui::pos2(left, rect.min.y), egui::pos2(right - time_galley.size().x - 8.0, rect.max.y));
-        let mut shown = title;
-        if flag(channel, "pinned") {
-            shown = format!("{shown}  ·  закреплён");
+        let time = painter.text(egui::pos2(right, first), Align2::RIGHT_CENTER, time, FontId::proportional(12.0), theme::MUTED);
+        let muted = flag(channel, "muted");
+        let mut edge = time.min.x - 8.0;
+        for icon in [(flag(channel, "pinned"), Icon::Pin), (muted, Icon::BellOff)].into_iter().filter(|i| i.0).map(|i| i.1) {
+            ui_kit::paint_on(&painter, egui::pos2(edge - 6.0, first), 14.0, icon, theme::MUTED);
+            edge -= 18.0;
         }
-        let verified = peer.map_or(false, |p| self.data.users.get(&p).map_or(false, |u| flag(u, "badge")));
+        let mut from = left;
+        if kind == "channel" {
+            ui_kit::paint_on(&painter, egui::pos2(left + 7.0, first), 14.0, Icon::Megaphone, theme::MUTED);
+            from += 20.0;
+        }
         // длинное имя обрезается раньше, чтобы галочка осталась видна
-        let title_clip = if verified { title_clip.with_max_x(title_clip.max.x - 20.0) } else { title_clip };
-        let drawn = painter.with_clip_rect(title_clip).text(egui::pos2(left, rect.min.y + 13.0), Align2::LEFT_TOP, shown, FontId::new(theme::BODY, theme::bold()), strong);
+        let verified = peer.map_or(false, |p| self.data.users.get(&p).map_or(false, |u| flag(u, "badge")));
+        let room = edge - from - if verified { 20.0 } else { 0.0 };
+        let name = cut(&painter, title, FontId::new(theme::BODY, theme::bold()), theme::TEXT, room);
         if verified {
-            crate::ui_extra::paint_badge(&painter, egui::pos2(drawn.max.x.min(title_clip.max.x) + 12.0, drawn.center().y), 16.0);
+            crate::ui_extra::paint_badge(&painter, egui::pos2(from + name.size().x + 12.0, first), 14.0);
         }
+        painter.galley(egui::pos2(from, first - name.size().y / 2.0), name, theme::TEXT);
         let unread = int(channel, "unread");
-        let badge_w = if unread > 0 { 26.0 } else { 0.0 };
-        let line = self.line_for(channel);
-        let line_clip = egui::Rect::from_min_max(egui::pos2(left, rect.min.y), egui::pos2(right - badge_w - 6.0, rect.max.y));
-        painter.with_clip_rect(line_clip).text(egui::pos2(left, rect.min.y + 41.0), Align2::LEFT_TOP, line, FontId::proportional(14.0), weak);
+        let mut edge = right;
         if unread > 0 {
-            let center = egui::pos2(right - 11.0, rect.min.y + 50.0);
-            let muted = flag(channel, "muted");
-            painter.circle_filled(center, 11.0, if selected { theme::ACCENT_INK } else if muted { theme::LINE } else { theme::ACCENT });
-            painter.text(center, Align2::CENTER_CENTER, if unread > 99 { "99+".into() } else { unread.to_string() }, FontId::proportional(11.5), if selected { theme::OWN } else if muted { theme::SOFT } else { theme::ACCENT_INK });
+            let count = painter.layout_no_wrap(if unread > 99 { "99+".into() } else { unread.to_string() }, FontId::proportional(12.0), if muted { theme::SOFT } else { theme::ACCENT_INK });
+            let width = (count.size().x + 10.0).max(20.0);
+            let badge = egui::Rect::from_min_max(egui::pos2(right - width, second - 10.0), egui::pos2(right, second + 10.0));
+            painter.rect_filled(badge, theme::ROUND, if muted { theme::LINE } else { theme::ACCENT });
+            painter.galley(badge.center() - count.size() / 2.0, count, theme::ACCENT_INK);
+            edge = badge.left() - 8.0;
         }
+        let typing = !self.data.typing_in(id).is_empty();
+        let line = if typing { "печатает…".into() } else { last_line(self, channel) };
+        let line = cut(&painter, line, FontId::proportional(13.0), if typing { theme::ACCENT_TEXT } else { theme::MUTED }, edge - left);
+        painter.galley(egui::pos2(left, second - line.size().y / 2.0), line, theme::MUTED);
         if response.clicked() {
             self.select(id);
         }
         response.context_menu(|ui| {
             let pinned = flag(channel, "pinned");
             let muted = flag(channel, "muted");
-            use crate::ui_kit::{self, Icon};
-            ui.set_min_width(220.0);
+            ui.set_min_width(240.0);
+            ui.spacing_mut().item_spacing.y = 0.0;
             if ui_kit::row(ui, Icon::Pin, if pinned { "Открепить" } else { "Закрепить" }, theme::TEXT) {
                 self.quiet("set_prefs", json!({ "channelId": id, "pinned": !pinned }));
                 ui.close_menu();
@@ -516,13 +494,5 @@ impl App {
                 ui.close_menu();
             }
         });
-    }
-
-    fn line_for(&self, channel: &Value) -> String {
-        let typing = self.data.typing_in(int(channel, "id"));
-        if !typing.is_empty() {
-            return "печатает…".into();
-        }
-        last_line(self, channel)
     }
 }

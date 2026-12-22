@@ -18,6 +18,8 @@ pub enum Cmd {
     EnterCode { tag: u64, code: String },
     StartOver { tag: u64 },
     Trust { channel_id: i64 },
+    /// Ключи сменились: прочитать заново последнее сообщение чата для списка.
+    Reopen { channel: Value },
     Fingerprint { tag: u64, channel_id: i64 },
     ShowCode { tag: u64 },
     /// Голосовая комната сменилась: `channel_id` нужен для шифрования кадров, `route` получает чужие кадры.
@@ -123,7 +125,7 @@ async fn run(link: Link, mut cmds: UnboundedReceiver<Cmd>, sink: Sink, again: We
                             Some(Cmd::Request { tag, .. }) | Some(Cmd::Upload { tag, .. }) | Some(Cmd::UploadPlain { tag, .. }) | Some(Cmd::Download { tag, .. })
                             | Some(Cmd::EnterCode { tag, .. }) | Some(Cmd::StartOver { tag }) | Some(Cmd::Fingerprint { tag, .. }) | Some(Cmd::ShowCode { tag }) =>
                                 emit(Event::Reply { tag, result: Err("Нет связи с сервером. Подключаемся заново…".into()) }),
-                            Some(Cmd::Trust { .. }) | Some(Cmd::Voice { .. }) | Some(Cmd::Media { .. }) => {}
+                            Some(Cmd::Trust { .. }) | Some(Cmd::Reopen { .. }) | Some(Cmd::Voice { .. }) | Some(Cmd::Media { .. }) => {}
                         }
                     }
                 }
@@ -374,6 +376,10 @@ async fn connect(link: &Link, session: &mut e2e::Session, cmds: &mut UnboundedRe
                     Cmd::Trust { channel_id } => {
                         session.trust(channel_id);
                         emit(Event::KeysChanged);
+                    }
+                    Cmd::Reopen { mut channel } => {
+                        session.open_channel(&mut channel);
+                        emit(Event::Push(json!({ "t": "reopened", "channel": channel })));
                     }
                     Cmd::ShowCode { tag } => {
                         let result = session.code().map(|c| json!({ "code": c })).ok_or_else(|| "Ключ переписки ещё не получен".to_string());

@@ -95,6 +95,8 @@ impl Data {
         if text(channel, "kind") == "dm" {
             let peer = self.peer(channel);
             if peer == self.me_id() { "Избранное".into() } else { self.user_name(peer) }
+        } else if self.users.contains_key(&int(channel, "pageOf")) {
+            self.user_name(int(channel, "pageOf")) // страница человека зовётся как он сам
         } else {
             text(channel, "name").to_string()
         }
@@ -179,6 +181,26 @@ impl Data {
                 self.add_message(msg["message"].clone());
                 None
             }
+            // ключи пришли позже списка: последние сообщения прочитаны заново
+            "reopened" => {
+                let id = msg.pointer("/channel/id").and_then(Value::as_i64).unwrap_or(0);
+                if let Some(channel) = self.channel_mut(id) {
+                    for key in ["last", "pinnedMessage"] {
+                        let fresh = &msg["channel"][key];
+                        if fresh.is_object() && channel[key]["id"] == fresh["id"] {
+                            channel[key] = fresh.clone();
+                        }
+                    }
+                }
+                None
+            }
+            "comment" | "comment_deleted" => {
+                let (channel, id) = msg.get("comment").map_or((int(msg, "channelId"), int(msg, "messageId")), |c| (int(c, "channelId"), int(c, "messageId")));
+                if let (Some(post), Some(n)) = (self.messages.get_mut(&channel).and_then(|l| l.iter_mut().find(|m| int(m, "id") == id)), msg["count"].as_i64()) {
+                    post["comments"] = json!(n);
+                }
+                None
+            }
             "message_deleted" => {
                 let (channel_id, id) = (int(msg, "channelId"), int(msg, "messageId"));
                 if let Some(list) = self.messages.get_mut(&channel_id) {
@@ -258,5 +280,40 @@ impl Data {
             .filter(|((c, u), at)| *c == channel_id && *u != self.me_id() && at.elapsed().as_secs() < 5)
             .map(|((_, u), _)| self.user_name(*u))
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn page_is_titled_by_its_owner() {
+        let mut d = Data::default();
+        d.users.insert(3, json!({ "id": 3, "username": "liza", "displayName": "Лиза" }));
+        let page = |owner: Value| json!({ "id": 9, "kind": "channel", "name": "старое имя", "pageOf": owner });
+        assert_eq!(d.title(&page(json!(3))), "Лиза");
+        assert_eq!(d.title(&page(json!(77))), "старое имя", "хозяина не знаем — берём имя сервера");
+        assert_eq!(d.title(&page(Value::Null)), "старое имя");
+    }
+
+    #[test]
+    fn list_is_reread_when_keys_arrive() {
+        let mut d = Data { channels: vec![json!({ "id": 1, "kind": "dm", "last": { "id": 5, "text": "🔒", "enc": "x" } })], ..Data::default() };
+        d.push(&json!({ "t": "reopened", "channel": { "id": 1, "last": { "id": 4, "text": "старое" } } }), None);
+        assert_eq!(d.channels[0]["last"]["text"], "🔒", "за это время пришло новое сообщение");
+        d.push(&json!({ "t": "reopened", "channel": { "id": 1, "last": { "id": 5, "text": "привет" } } }), None);
+        assert_eq!(d.channels[0]["last"]["text"], "привет");
+    }
+
+    #[test]
+    fn comment_count_reaches_the_open_chat() {
+        let mut d = Data::default();
+        d.messages.insert(9, vec![json!({ "id": 20, "channelId": 9, "comments": 0 })]);
+        d.push(&json!({ "t": "comment", "comment": { "id": 1, "messageId": 20, "channelId": 9 }, "count": 1 }), None);
+        assert_eq!(d.messages[&9][0]["comments"], 1);
+        d.push(&json!({ "t": "comment_deleted", "id": 1, "messageId": 20, "channelId": 9, "count": 0 }), None);
+        assert_eq!(d.messages[&9][0]["comments"], 0);
+        d.push(&json!({ "t": "comment" }), None);
     }
 }

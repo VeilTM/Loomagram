@@ -1,5 +1,5 @@
-//! Звонок как в Telegram: экран на всё окно с круглыми кнопками внизу, входящий в том же виде,
-//! свёрнутый звонок — зелёная полоска сверху.
+//! Звонок: экран на всё окно с круглыми кнопками внизу, входящий в том же виде,
+//! свёрнутый звонок — полоска сверху.
 use crate::{
     app::{App, Pend},
     call::{self, Call},
@@ -8,14 +8,13 @@ use crate::{
     ui_kit::{self, Icon},
     ui_side::avatar,
 };
-use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, TextureHandle, Vec2};
+use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, TextureHandle, Vec2};
 use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet},
     sync::{atomic::{AtomicBool, Ordering}, Arc},
     time::Duration,
 };
-
 
 #[derive(Default)]
 pub struct CallUi {
@@ -233,16 +232,16 @@ impl App {
         let Some(channel) = self.data.channel(id).cloned() else { return };
         let (name, color, image) = self.person(self.data.peer(&channel));
         let screen = ui.max_rect();
-        backdrop(ui, screen, RINGING);
+        ui.painter().rect_filled(screen, 0.0, theme::CANVAS);
         let middle = screen.center().x;
         let top = screen.top() + screen.height() * 0.2;
         face(ui, pos2(middle, top + 64.0), 128.0, &name, color, image);
-        label(ui, pos2(middle, top + 164.0), 26.0, &name, Color32::WHITE, true);
-        label(ui, pos2(middle, top + 196.0), 15.0, "Входящий звонок", faded(190), false);
+        label(ui, pos2(middle, top + 164.0), 26.0, &name, theme::TEXT, true);
+        label(ui, pos2(middle, top + 196.0), 15.0, "Входящий звонок", theme::MUTED, false);
         let y = screen.bottom() - 110.0;
         let shift = (screen.width() * 0.22).min(110.0);
-        let decline = round_button(ui, pos2(middle - shift, y), 34.0, Icon::PhoneDown, DECLINE, Color32::WHITE, "Отклонить");
-        let accept = round_button(ui, pos2(middle + shift, y), 34.0, Icon::Phone, ACCEPT, Color32::WHITE, "Принять");
+        let decline = round_button(ui, pos2(middle - shift, y), 34.0, Icon::PhoneDown, theme::DANGER, theme::ACCENT_INK, "Отклонить");
+        let accept = round_button(ui, pos2(middle + shift, y), 34.0, Icon::Phone, theme::ONLINE, theme::ACCENT_INK, "Принять");
         if accept {
             self.select(id);
             self.start_call(id);
@@ -256,10 +255,12 @@ impl App {
         let Some(call) = &self.call else { return };
         let title = self.data.channel(call.channel_id).map(|c| self.data.title(c)).unwrap_or_default();
         let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
-        ui.painter().rect_filled(rect, 0.0, BAR);
-        let time = self.callui.since.map(|t| format!("  {}", clock(t.elapsed().as_secs()))).unwrap_or_default();
+        ui.painter().rect_filled(rect, 0.0, if response.hovered() { theme::HOVER } else { theme::RAISED });
+        ui.painter().hline(rect.x_range(), rect.bottom(), Stroke::new(1.0_f32, theme::LINE));
+        let time = self.callui.since.map(|t| format!(" · {}", clock(t.elapsed().as_secs()))).unwrap_or_default();
         let short: String = title.chars().take(18).collect();
-        label(ui, rect.center(), 14.0, &format!("{short}{time} · вернуться"), Color32::WHITE, true);
+        let shown = ui.painter().text(rect.center(), Align2::CENTER_CENTER, format!("{short}{time} · вернуться к звонку"), FontId::new(13.0, theme::bold()), theme::TEXT);
+        ui.painter().circle_filled(shown.left_center() - vec2(12.0, 0.0), 4.0, theme::ONLINE);
         if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             self.callui.minimized = false;
         }
@@ -311,7 +312,7 @@ impl App {
         }
 
         let screen = ui.max_rect();
-        backdrop(ui, screen, if room.len() >= 2 { TALKING } else { RINGING });
+        ui.painter().rect_filled(screen, 0.0, theme::CANVAS);
         let middle = screen.center().x;
 
         let status = if !joined {
@@ -350,10 +351,10 @@ impl App {
                 if count > 1 || *kind == call::SCREEN {
                     let what = if *kind == call::SCREEN { ": экран" } else { "" };
                     let tag = format!("{}{what}", self.data.user_name(*user));
-                    let galley = ui.painter().layout_no_wrap(tag, FontId::proportional(13.0), Color32::WHITE);
-                    let back = Rect::from_min_size(fitted.left_bottom() + vec2(8.0, -30.0), galley.size() + vec2(16.0, 6.0));
-                    ui.painter().rect_filled(back, 9.0, Color32::from_black_alpha(140));
-                    ui.painter().galley(back.min + vec2(8.0, 3.0), galley, Color32::WHITE);
+                    let galley = ui.painter().layout_no_wrap(tag, FontId::proportional(13.0), theme::TEXT);
+                    let back = Rect::from_min_size(fitted.left_bottom() + vec2(8.0, -30.0), galley.size() + vec2(16.0, 8.0));
+                    ui.painter().rect_filled(back, theme::ROUND, theme::SIDE);
+                    ui.painter().galley(back.min + vec2(8.0, 4.0), galley, theme::TEXT);
                 }
             }
         } else {
@@ -363,7 +364,7 @@ impl App {
                 let (name, color, image) = if direct { self.person(peer) } else { (title.clone(), theme::color(None), None) };
                 let at = pos2(middle, stage.top() + stage.height() * 0.38);
                 if speaking.get(&peer).copied().unwrap_or(false) {
-                    ui.painter().circle_filled(at, 80.0, faded(45));
+                    ui.painter().circle_stroke(at, 75.0, Stroke::new(2.0_f32, theme::ONLINE));
                 }
                 face(ui, at, 140.0, &name, color, image);
             } else {
@@ -377,13 +378,13 @@ impl App {
                         let (name, color, image) = self.person(id);
                         let at = pos2(x + 64.0, y + 48.0);
                         if speaking.get(&id).copied().unwrap_or(false) && !(id == me && muted) {
-                            ui.painter().circle_stroke(at, 44.0, Stroke::new(3.0, Color32::WHITE));
+                            ui.painter().circle_stroke(at, 44.0, Stroke::new(2.0_f32, theme::ONLINE));
                         }
                         face(ui, at, 80.0, &name, color, image);
                         let who: String = if id == me { "Вы".into() } else { name.chars().take(14).collect() };
-                        label(ui, at + vec2(0.0, 56.0), 14.0, &who, Color32::WHITE, true);
+                        label(ui, at + vec2(0.0, 56.0), 14.0, &who, theme::TEXT, true);
                         if flag(p, "muted") {
-                            label(ui, at + vec2(0.0, 74.0), 11.5, "без звука", faded(180), false);
+                            label(ui, at + vec2(0.0, 74.0), 11.5, "без звука", theme::MUTED, false);
                         }
                         x += 128.0;
                     }
@@ -397,18 +398,19 @@ impl App {
             let size = fit(texture.size_vec2(), max);
             let place = Rect::from_min_size(stage.right_bottom() - size - vec2(8.0, 8.0), size);
             picture_in(ui, place, texture);
-            ui.painter().rect_stroke(place, 12.0, Stroke::new(1.0, faded(90)));
+            ui.painter().rect_stroke(place, theme::ROUND_ROW, Stroke::new(1.0_f32, theme::LINE_STRONG));
         }
 
-        label(ui, pos2(middle, screen.top() + 34.0), 21.0, &title.chars().take(24).collect::<String>(), Color32::WHITE, true);
-        label(ui, pos2(middle, screen.top() + 60.0), 14.0, &status, faded(200), false);
+        label(ui, pos2(middle, screen.top() + 34.0), 21.0, &title.chars().take(24).collect::<String>(), theme::TEXT, true);
+        label(ui, pos2(middle, screen.top() + 60.0), 14.0, &status, theme::MUTED, false);
         if let Some(note) = peer_note {
-            label(ui, pos2(middle, stage.bottom() - 6.0), 13.0, note, faded(200), false);
+            label(ui, pos2(middle, stage.bottom() - 6.0), 13.0, note, theme::MUTED, false);
         }
         let back = Rect::from_center_size(screen.left_top() + vec2(30.0, 34.0), vec2(44.0, 44.0));
         let back_response = ui.interact(back, egui::Id::new("call-back"), Sense::click());
-        ui_kit::paint(ui, back.center(), 30.0, Icon::Back, Color32::WHITE);
-        let minimize = back_response.on_hover_text("Свернуть").clicked();
+        let ink = if back_response.hovered() { theme::TEXT } else { theme::SOFT };
+        ui_kit::paint(ui, back.center(), 20.0, Icon::Back, ink);
+        let minimize = back_response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Свернуть").clicked();
 
         // кнопки внизу
         let (mut toggle_camera, mut toggle_sound) = (false, false);
@@ -424,8 +426,8 @@ impl App {
             x += step;
             at
         };
-        // включённое — белый круг с тёмным значком, как в Telegram
-        let look = |on: bool| if on { (Color32::WHITE, Color32::from_rgb(0x1c, 0x1c, 0x1e)) } else { (faded(46), Color32::WHITE) };
+        // включённое — светлый круг с тёмным значком
+        let look = |on: bool| if on { (theme::TEXT, theme::CANVAS) } else { (theme::HOVER, theme::TEXT) };
         let (fill, ink) = look(camera);
         if round_button(ui, next(), 30.0, Icon::Camera, fill, ink, "Видео") {
             toggle_camera = true;
@@ -455,7 +457,7 @@ impl App {
                 }
                 egui::popup::popup_above_or_below_widget(ui, id, &share, egui::AboveOrBelow::Above, egui::PopupCloseBehavior::CloseOnClick, |ui| {
                     ui.set_min_width(340.0);
-                    if call::SYSTEM_AUDIO && ui_kit::item(ui, if sound { "✔ Со звуком компьютера" } else { "Без звука компьютера" }) {
+                    if call::SYSTEM_AUDIO && ui_kit::item(ui, if sound { "Звук компьютера: включён" } else { "Звук компьютера: выключен" }) {
                         toggle_sound = true;
                     }
                     if sources.is_empty() {
@@ -469,7 +471,7 @@ impl App {
                 });
             }
         }
-        if round_button(ui, next(), 30.0, Icon::PhoneDown, DECLINE, Color32::WHITE, "Завершить") {
+        if round_button(ui, next(), 30.0, Icon::PhoneDown, theme::DANGER, theme::ACCENT_INK, "Завершить") {
             leave = true;
         }
 
@@ -537,17 +539,6 @@ impl App {
     }
 }
 
-/// Цвета фона сверху и снизу: пока звоним и когда разговариваем.
-const RINGING: [Color32; 2] = [Color32::from_rgb(0x4a, 0x4e, 0x9e), Color32::from_rgb(0x2a, 0x22, 0x4f)];
-const TALKING: [Color32; 2] = [Color32::from_rgb(0x1f, 0x7a, 0x72), Color32::from_rgb(0x16, 0x2f, 0x45)];
-const ACCEPT: Color32 = Color32::from_rgb(0x34, 0xc7, 0x59);
-const DECLINE: Color32 = Color32::from_rgb(0xff, 0x45, 0x3a);
-const BAR: Color32 = Color32::from_rgb(0x1f, 0x9d, 0x4c);
-
-fn faded(alpha: u8) -> Color32 {
-    Color32::from_white_alpha(alpha)
-}
-
 /// Время разговора: 00:42, 12:05, 1:02:03.
 fn clock(seconds: u64) -> String {
     let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
@@ -558,16 +549,6 @@ fn clock(seconds: u64) -> String {
     }
 }
 
-fn backdrop(ui: &egui::Ui, rect: Rect, [top, bottom]: [Color32; 2]) {
-    let mut mesh = egui::Mesh::default();
-    for (at, color) in [(rect.left_top(), top), (rect.right_top(), top), (rect.right_bottom(), bottom), (rect.left_bottom(), bottom)] {
-        mesh.colored_vertex(at, color);
-    }
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(0, 2, 3);
-    ui.painter().add(Shape::mesh(mesh));
-}
-
 fn label(ui: &egui::Ui, at: Pos2, size: f32, text: &str, color: Color32, strong: bool) {
     let family = if strong { theme::bold() } else { egui::FontFamily::Proportional };
     ui.painter().text(at, Align2::CENTER_CENTER, text, FontId::new(size, family), color);
@@ -575,17 +556,19 @@ fn label(ui: &egui::Ui, at: Pos2, size: f32, text: &str, color: Color32, strong:
 
 fn face(ui: &mut egui::Ui, center: Pos2, size: f32, name: &str, color: Color32, image: Option<String>) {
     ui.allocate_new_ui(egui::UiBuilder::new().max_rect(Rect::from_center_size(center, vec2(size, size))), |ui| {
-        avatar(ui, size, name, color, image, false);
+        avatar(ui, size, name, color, image);
     });
 }
 
 fn round_button_response(ui: &mut egui::Ui, center: Pos2, radius: f32, icon: Icon, fill: Color32, ink: Color32, caption: &str) -> egui::Response {
     let area = Rect::from_center_size(center, Vec2::splat(radius * 2.0));
     let response = ui.interact(area, egui::Id::new(("call-button", caption)), Sense::click());
-    let grow = if response.hovered() { 2.0 } else { 0.0 };
-    ui.painter().circle_filled(center, radius + grow, fill);
-    ui_kit::paint(ui, center, radius * 0.95, icon, ink);
-    label(ui, center + vec2(0.0, radius + 16.0), 12.5, caption, faded(225), false);
+    ui.painter().circle_filled(center, radius, theme::lively(fill, &response));
+    if response.has_focus() {
+        ui.painter().circle_stroke(center, radius + 2.0, Stroke::new(1.5_f32, theme::ACCENT_TEXT));
+    }
+    ui_kit::paint(ui, center, radius * 0.8, icon, ink);
+    label(ui, center + vec2(0.0, radius + 16.0), 12.5, caption, theme::MUTED, false);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
@@ -601,7 +584,7 @@ fn fit(size: Vec2, max: Vec2) -> Vec2 {
 /// Рисует видео по центру `place` без обрезки и возвращает занятый прямоугольник.
 fn picture_in(ui: &egui::Ui, place: Rect, texture: &TextureHandle) -> Rect {
     let area = Rect::from_center_size(place.center(), fit(texture.size_vec2(), place.size()));
-    egui::Image::new(egui::load::SizedTexture::new(texture.id(), area.size())).rounding(12.0).paint_at(ui, area);
+    egui::Image::new(egui::load::SizedTexture::new(texture.id(), area.size())).rounding(theme::ROUND_ROW).paint_at(ui, area);
     area
 }
 

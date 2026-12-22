@@ -410,6 +410,17 @@ CREATE TABLE story_views (
 );
 ALTER TABLE reports ADD COLUMN story_id INTEGER;
 "),
+    (20, "
+CREATE TABLE comments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, text TEXT NOT NULL, created_at INTEGER NOT NULL
+);
+CREATE INDEX comments_message ON comments (message_id, id);
+CREATE INDEX comments_user ON comments (user_id);
+ALTER TABLE channels ADD COLUMN page_of INTEGER;
+CREATE UNIQUE INDEX channels_page ON channels (page_of) WHERE page_of IS NOT NULL;
+ALTER TABLE reports ADD COLUMN comment_id INTEGER;
+"),
 ];
 
 /// Чистит имена, названия и статусы, сохранённые до появления проверки разметки.

@@ -1,135 +1,22 @@
-/* Движение. Всё проигрывается один раз, когда что-то появляется или отвечает на действие. */
-
-:root { --ease: cubic-bezier(.2, .8, .2, 1); --spring: cubic-bezier(.34, 1.45, .5, 1); }
+/* Движение только там, где что-то появилось или отозвалось: 120–150 мс, цвет и прозрачность. */
+:root { --ease: ease-out; }
 
 @keyframes fade { from { opacity: 0; } }
-@keyframes rise { from { opacity: 0; transform: translateY(10px); } }
-@keyframes drop { from { opacity: 0; transform: translateY(-14px); } }
-@keyframes from-right { from { opacity: 0; transform: translateX(28px); } }
-@keyframes zoom { from { opacity: 0; transform: scale(.82); } }
-@keyframes bubble-in { from { opacity: 0; transform: translateY(14px) scale(.94); } }
-@keyframes ring { 0% { box-shadow: 0 0 0 0 rgba(95, 211, 165, .55); } 70%, 100% { box-shadow: 0 0 0 14px rgba(95, 211, 165, 0); } }
 
-/* отклик на мышь и нажатие */
-button { transition: background-color .18s, color .18s, border-color .18s, opacity .18s, filter .18s, transform .16s var(--ease); }
-button:not(:disabled):active { transform: scale(.96); }
-.chat-row:not(:disabled):active, .member:not(:disabled):active, .menu-item:not(:disabled):active { transform: scale(.985); }
-input, textarea, .composer { transition: border-color .18s, box-shadow .18s, background-color .18s; }
-.fab:hover { transform: translateY(-2px) scale(1.06); }
-.fab .icon, .folder .icon, .icon-btn .icon, .send-btn .icon { transition: transform .22s var(--spring); }
-.fab:hover .icon { transform: rotate(-12deg); }
-.folder:hover .icon { transform: translateY(-2px) scale(1.12); }
-.icon-btn:hover .icon { transform: scale(1.14); }
-.send-btn:not(:disabled):hover .icon { transform: translate(2px, -2px) rotate(8deg); }
-.welcome-option:hover { transform: translateY(-2px); }
-.welcome-option:hover .welcome-icon { transform: scale(1.12) rotate(-6deg); }
-.emoji { transition: transform .15s var(--spring); }
-.emoji:hover { transform: scale(1.35); }
-.swatch:hover { transform: scale(1.15); }
+button, a.file-card, input, textarea, select, .composer { transition: background-color .12s, border-color .12s, color .12s, opacity .12s; }
 
-/* переписка */
-.msg.enter .bubble { animation: bubble-in .3s var(--spring); transform-origin: left bottom; }
-.msg.enter.own .bubble { transform-origin: right bottom; }
-.msg.enter .msg-gutter { animation: zoom .3s var(--spring); }
-.feed-inner.swap { animation: rise .24s var(--ease); }
-.chat-title > * { animation: fade .22s; }
-.reaction { animation: zoom .25s var(--spring); }
-.badge { animation: zoom .28s var(--spring); }
-.jump-down:not([hidden]) { animation: zoom .2s var(--spring); }
-.composer-context:not([hidden]), .composer-files:not([hidden]) { animation: rise .18s var(--ease); }
-.drop-veil:not([hidden]) { animation: fade .15s; }
-.history-start, .new-divider { animation: fade .3s; }
+.feed-inner.swap, .msg.enter .bubble, .reaction, .composer-context:not([hidden]), .composer-files:not([hidden]), .drop-veil:not([hidden]),
+.drawer-veil:not([hidden]), .rightbar:not([hidden]), .callbar:not([hidden]), .status:not([hidden]), .update-bar:not([hidden]),
+.popover, .modal[open], .modal[open]::backdrop, .toast, .stage:not([hidden]), .incoming-card, .screen:not([hidden]) > *, .auth-step:not([hidden]),
+.social:not([hidden]) { animation: fade .14s var(--ease); }
 
-/* боковые панели и меню */
-.drawer-veil:not([hidden]) { animation: fade .2s; }
-.drawer { animation: slide-in .26s var(--ease); }
-.drawer > * { animation: rise .3s var(--ease) backwards; }
-.drawer > :nth-child(2) { animation-delay: .03s; }
-.drawer > :nth-child(3) { animation-delay: .06s; }
-.drawer > :nth-child(4) { animation-delay: .09s; }
-.drawer > :nth-child(5) { animation-delay: .12s; }
-.drawer > :nth-child(n + 6) { animation-delay: .15s; }
-.drawer-veil.closing { opacity: 0; transition: opacity .18s; pointer-events: none; }
-.drawer-veil.closing .drawer { transform: translateX(-100%); transition: transform .18s ease-in; }
-@keyframes slide-in { from { transform: translateX(-100%); } }
-.rightbar:not([hidden]) { animation: from-right .26s var(--ease); }
-.callbar:not([hidden]) { animation: rise .26s var(--ease); }
-.status:not([hidden]), .update-bar:not([hidden]) { animation: drop .26s var(--ease); }
-.voice-members { animation: drop .24s var(--ease); }
+.drawer { animation: slide-in .15s var(--ease); }
+@keyframes slide-in { from { transform: translateX(-16px); opacity: 0; } }
+.drawer-veil.closing { opacity: 0; transition: opacity .15s; pointer-events: none; }
 
-/* окна и уведомления */
-.popover, .modal[open] { animation: pop .18s var(--spring); }
-.modal[open]::backdrop { animation: fade .2s; }
-.toast { animation: from-right .28s var(--ease); }
-.picker-list > *, .results > * { animation: rise .24s var(--ease) backwards; }
+/* сообщение ещё отправляется */
+.msg.pending .bubble { opacity: .6; }
 
-/* звонки */
-.stage:not([hidden]) { animation: drop .28s var(--ease); }
-.tile { animation: zoom .3s var(--spring); }
-.tile .avatar { transition: box-shadow .12s, transform .2s var(--spring); }
-.incoming-card { animation: drop .34s var(--spring); }
-.incoming-card .avatar { border-radius: 50%; animation: ring 1.4s ease-out infinite; }
-
-/* экраны до чата */
-.screen:not([hidden]) > * { animation: rise .34s var(--ease); }
-.auth-step:not([hidden]) { animation: from-right .28s var(--ease); }
-.brand-lg .mark i { animation: level .7s ease-in-out 2; }
-.brand-lg .mark i:nth-child(2) { animation-delay: .1s; }
-.brand-lg .mark i:nth-child(3) { animation-delay: .2s; }
-.brand-lg .mark i:nth-child(4) { animation-delay: .3s; }
-.form-error:not(:empty) { animation: shake .3s; }
-@keyframes shake { 25% { transform: translateX(-6px); } 75% { transform: translateX(5px); } }
-
-/* приветствие: пункты выезжают по очереди */
-.welcome > * { animation: rise .4s var(--ease) backwards; }
-.welcome .mark-big i { animation: level 1.6s ease-in-out infinite; }
-.welcome .mark-big i:nth-child(2) { animation-delay: .2s; }
-.welcome .mark-big i:nth-child(3) { animation-delay: .4s; }
-.welcome .mark-big i:nth-child(4) { animation-delay: .6s; }
-.welcome > :nth-child(2) { animation-delay: .05s; }
-.welcome > :nth-child(3) { animation-delay: .1s; }
-.welcome > :nth-child(4) { animation-delay: .16s; }
-.welcome > :nth-child(5) { animation-delay: .22s; }
-.welcome > :nth-child(6) { animation-delay: .28s; }
-.welcome > :nth-child(7) { animation-delay: .34s; }
-
-/* смена темы — плавно, а не вспышкой */
-body, .app, .rail, .sidebar, .main, .rightbar, .chat-head, .composer, .bubble, .chat-row, .modal, .popover, .drawer, .feed-wrap {
-  transition: background-color .35s var(--ease), color .35s var(--ease), border-color .35s var(--ease), box-shadow .35s var(--ease);
-}
-
-/* сообщение ещё отправляется — тихо дышит */
-.msg.pending .bubble { animation: sending 1.3s ease-in-out infinite; }
-@keyframes sending { 50% { opacity: .5; } }
-
-/* отклик при наведении: список чатов и меню */
-.chat-row .avatar, .menu-item .icon { transition: transform .24s var(--spring); }
-.chat-row:hover .avatar { transform: scale(1.06); }
-.menu-item:hover .icon { transform: translateX(2px) scale(1.1); }
-.member .avatar { transition: transform .24s var(--spring); }
-.member:hover .avatar { transform: scale(1.06); }
-
-/* главная кнопка: по наведению по ней пробегает блик */
-.btn-primary { position: relative; overflow: hidden; }
-.btn-primary::after { content: ''; position: absolute; inset: 0; pointer-events: none; transform: translateX(-120%) skewX(-18deg);
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .28), transparent); }
-:root:not([data-theme="light"]) .btn-primary::after { background: linear-gradient(90deg, transparent, rgba(0, 0, 0, .12), transparent); }
-.btn-primary:not(:disabled):hover::after { transform: translateX(120%) skewX(-18deg); transition: transform .6s var(--ease); }
-.send-btn:not(:disabled):active .icon { transform: translate(6px, -6px) rotate(8deg); transition-duration: .12s; }
-
-/* «Оформление»: карточки появляются по очереди, галочка выбора вспрыгивает */
-.look-grid > * { animation: rise .32s var(--ease) backwards; }
-.look-grid > :nth-child(2) { animation-delay: .04s; }
-.look-grid > :nth-child(3) { animation-delay: .08s; }
-.look-grid > :nth-child(4) { animation-delay: .12s; }
-.look-grid > :nth-child(5) { animation-delay: .16s; }
-.look-card[aria-pressed="true"]::after, .look-wall[aria-pressed="true"]::after { animation: zoom .32s var(--spring); }
-.look-card:active, .look-wall:active { transform: scale(.97); }
-
-/* код восстановления и безопасности проявляется, а не выскакивает */
-.recovery-code { animation: rise .45s var(--ease) .08s backwards; }
-
-/* кто выключил анимации в Windows, тот их не видит */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }

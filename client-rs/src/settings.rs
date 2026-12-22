@@ -16,7 +16,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { wall: 1, scale: 1.0, denoise: true, ptt: false }
+        Self { wall: 0, scale: 1.0, denoise: true, ptt: false }
     }
 }
 

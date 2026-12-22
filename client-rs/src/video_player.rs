@@ -33,6 +33,7 @@ struct Shared {
     frame: Mutex<Option<egui::ColorImage>>,
     state: Mutex<State>,
     closed: AtomicBool,
+    quiet: AtomicBool,
 }
 
 pub struct Player {
@@ -78,6 +79,10 @@ impl Player {
 
     pub fn pause(&self) {
         self.shared.state.lock().unwrap().playing = false;
+    }
+
+    pub fn set_quiet(&self, quiet: bool) {
+        self.shared.quiet.store(quiet, Ordering::Relaxed);
     }
 
     /// Перемотка: доля от длины, 0..1.
@@ -270,7 +275,8 @@ unsafe fn run(path: &std::path::Path, shared: &Shared, ctx: &egui::Context) -> w
             continue;
         }
         // звук готовим при первом запуске, а не ради превью
-        if !heard {
+        let quiet = shared.quiet.load(Ordering::Relaxed);
+        if !heard && !quiet {
             heard = true;
             audio = sound(path).map(|pcm| voice_note::Player::new(voice_note::Clip::from_pcm(pcm)));
             if let Some(a) = &audio {
@@ -278,7 +284,16 @@ unsafe fn run(path: &std::path::Path, shared: &Shared, ctx: &egui::Context) -> w
             }
         }
         if let Some(a) = &audio {
-            if !a.playing() && state.position < a.duration() - 0.1 {
+            if quiet {
+                if a.playing() {
+                    a.pause();
+                    clock = None;
+                }
+            } else if !a.playing() && state.position < a.duration() - 0.1 {
+                // пока звук был выключен, картинка ушла вперёд
+                if (a.position() - state.position).abs() > 0.3 {
+                    a.seek(state.position);
+                }
                 a.play();
             }
         }

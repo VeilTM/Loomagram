@@ -42,6 +42,15 @@ pub enum Icon {
     BellOff,
     Key,
     Power,
+    Feed,
+    Heart,
+    HeartFull,
+    Comment,
+    Sound,
+    SoundOff,
+    Gift,
+    Up,
+    Down,
 }
 
 /// Значок рисуется на сетке 24x24, масштабируется до `size`.
@@ -218,6 +227,51 @@ pub fn paint_on(painter: &egui::Painter, center: Pos2, size: f32, icon: Icon, co
             line(vec![p(12.0, 3.5), p(12.0, 11.0)], 2.2);
             line(vec![p(8.0, 6.5), p(5.3, 10.0), p(5.0, 13.5), p(6.5, 17.0), p(9.5, 19.5), p(12.0, 20.0), p(14.5, 19.5), p(17.5, 17.0), p(19.0, 13.5), p(18.7, 10.0), p(16.0, 6.5)], 2.0);
         }
+        Icon::Feed => {
+            painter.rect_stroke(Rect::from_min_max(p(4.0, 4.5), p(20.0, 19.5)), Rounding::same(2.5 * u), stroke);
+            line(vec![p(8.0, 9.5), p(16.0, 9.5)], 2.0);
+            line(vec![p(8.0, 14.0), p(13.0, 14.0)], 2.0);
+        }
+        Icon::Heart | Icon::HeartFull => {
+            let edge: Vec<Pos2> = (0..=40).map(|i| {
+                let a = i as f32 / 40.0 * std::f32::consts::TAU;
+                let x = 16.0 * a.sin().powi(3);
+                let y = 13.0 * a.cos() - 5.0 * (2.0 * a).cos() - 2.0 * (3.0 * a).cos() - (4.0 * a).cos();
+                p(12.0 + x * 0.54, 11.4 - y * 0.54)
+            }).collect();
+            if icon == Icon::HeartFull {
+                let mut fill = egui::Mesh::default();
+                fill.colored_vertex(p(12.0, 11.0), color);
+                for (i, at) in edge.iter().enumerate() {
+                    fill.colored_vertex(*at, color);
+                    if i > 0 {
+                        fill.add_triangle(0, i as u32, i as u32 + 1);
+                    }
+                }
+                painter.add(fill);
+            }
+            line(edge, 2.0);
+        }
+        Icon::Comment => line(vec![p(6.0, 4.5), p(18.0, 4.5), p(20.0, 6.5), p(20.0, 14.5), p(18.0, 16.5), p(11.5, 16.5), p(7.0, 20.5), p(7.0, 16.5), p(6.0, 16.5), p(4.0, 14.5), p(4.0, 6.5), p(6.0, 4.5)], 2.0),
+        Icon::Sound | Icon::SoundOff => {
+            line(vec![p(3.5, 9.5), p(7.0, 9.5), p(11.5, 5.5), p(11.5, 18.5), p(7.0, 14.5), p(3.5, 14.5), p(3.5, 9.5)], 2.0);
+            if icon == Icon::Sound {
+                for r in [4.0f32, 7.5] {
+                    line((-5..=5).map(|i| (i as f32 * 0.17).sin_cos()).map(|(s, c)| p(12.0 + r * c, 12.0 + r * s)).collect(), 2.0);
+                }
+            } else {
+                line(vec![p(15.0, 9.0), p(21.0, 15.0)], 2.0);
+                line(vec![p(21.0, 9.0), p(15.0, 15.0)], 2.0);
+            }
+        }
+        Icon::Gift => {
+            painter.rect_stroke(Rect::from_min_max(p(4.0, 8.5), p(20.0, 20.0)), Rounding::same(2.0 * u), stroke);
+            line(vec![p(4.0, 12.5), p(20.0, 12.5)], 2.0);
+            line(vec![p(12.0, 8.5), p(12.0, 20.0)], 2.0);
+            line(vec![p(12.0, 8.5), p(8.0, 7.5), p(7.5, 4.5), p(10.0, 4.0), p(12.0, 8.5), p(14.0, 4.0), p(16.5, 4.5), p(16.0, 7.5), p(12.0, 8.5)], 1.8);
+        }
+        Icon::Up => line(vec![p(6.0, 14.5), p(12.0, 8.5), p(18.0, 14.5)], 2.2),
+        Icon::Down => line(vec![p(6.0, 9.5), p(12.0, 15.5), p(18.0, 9.5)], 2.2),
         Icon::Smile => {
             painter.circle_stroke(p(12.0, 12.0), 8.5 * u, stroke);
             painter.circle_filled(p(9.0, 10.0), 1.2 * u, color);
@@ -240,55 +294,111 @@ pub fn paint_on(painter: &egui::Painter, center: Pos2, size: f32, icon: Icon, co
 pub enum Look {
     /// прозрачная, при наведении подсвечивается
     Ghost,
-    /// светлый круг с тёмным значком
+    /// главное действие
     Solid,
-    /// красный круг: выключено или опасно
-    Danger,
+}
+
+/// Отдельная область внутри готового прямоугольника.
+pub fn inside(ui: &mut Ui, rect: Rect, layout: egui::Layout) -> Ui {
+    ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(layout))
+}
+
+/// Рамка вокруг того, что выбрано с клавиатуры.
+fn focus_ring(ui: &Ui, rect: Rect, response: &Response) {
+    if response.has_focus() {
+        ui.painter().rect_stroke(rect.expand(1.0), Rounding::same(theme::ROUND + 1.0), Stroke::new(1.5_f32, theme::ACCENT_TEXT));
+    }
 }
 
 pub fn icon_button(ui: &mut Ui, icon: Icon, size: f32, look: Look) -> Response {
     let enabled = ui.is_enabled();
     let (rect, response) = ui.allocate_exact_size(vec2(size, size), Sense::click());
     let hovered = response.hovered() && enabled;
+    let on = ui.ctx().animate_bool_with_time(response.id, hovered, theme::FAST);
     let (fill, ink) = match (look, enabled) {
-        (Look::Solid, true) => (if hovered { Color32::from_rgb(0x64, 0x9a, 0xd3) } else { theme::ACCENT }, theme::ACCENT_INK),
-        (Look::Solid, false) => (theme::LINE, theme::MUTED),
-        (Look::Danger, _) => (if hovered { Color32::from_rgb(0xec, 0x86, 0x80) } else { theme::DANGER }, theme::ACCENT_INK),
-        (Look::Ghost, _) => (if hovered { theme::HOVER } else { Color32::TRANSPARENT }, if hovered { theme::TEXT } else { theme::SOFT }),
+        (Look::Solid, true) => (theme::lively(theme::ACCENT, &response), theme::ACCENT_INK),
+        (Look::Solid, false) => (theme::RAISED, theme::MUTED),
+        (Look::Ghost, true) => (theme::HOVER.gamma_multiply(on), if hovered { theme::TEXT } else { theme::SOFT }),
+        (Look::Ghost, false) => (Color32::TRANSPARENT, theme::LINE_STRONG),
     };
-    ui.painter().circle_filled(rect.center(), size / 2.0, fill);
-    paint(ui, rect.center(), size * if look == Look::Ghost { 0.62 } else { 0.56 }, icon, ink);
-    if hovered {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    response
+    ui.painter().rect_filled(rect, Rounding::same(theme::ROUND), fill);
+    paint(ui, rect.center(), (size * 0.56).min(20.0), icon, ink);
+    focus_ring(ui, rect, &response);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// Главная кнопка: светлая, на всю ширину.
+/// Главная кнопка: в узкой форме во всю ширину, в широком окне по подписи.
 pub fn primary(ui: &mut Ui, label: &str, enabled: bool) -> bool {
     let width = ui.available_width();
-    primary_sized(ui, label, enabled, vec2(width, 44.0))
-}
-
-pub fn primary_sized(ui: &mut Ui, label: &str, enabled: bool, size: egui::Vec2) -> bool {
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    let hovered = response.hovered() && enabled;
-    let fill = if !enabled { theme::RAISED } else if response.is_pointer_button_down_on() { Color32::from_rgb(0xc4, 0xc4, 0xc8) } else if hovered { Color32::WHITE } else { theme::ACCENT };
-    ui.painter().rect_filled(rect, Rounding::same(12.0), fill);
-    ui.painter().text(rect.center(), Align2::CENTER_CENTER, label, FontId::new(15.0, theme::bold()), if enabled { theme::ACCENT_INK } else { theme::MUTED });
-    if hovered {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    if width > 400.0 {
+        return primary_short(ui, label, enabled);
     }
-    enabled && response.clicked()
+    primary_sized(ui, label, enabled, vec2(width, theme::TAP.max(40.0)))
 }
 
-/// Спокойная кнопка: тёмная плашка без рамки.
+/// Главная кнопка по ширине подписи.
+pub fn primary_short(ui: &mut Ui, label: &str, enabled: bool) -> bool {
+    let width = ui.painter().layout_no_wrap(label.to_string(), FontId::new(theme::BODY, theme::bold()), theme::TEXT).size().x + 28.0;
+    primary_sized(ui, label, enabled, vec2(width.ceil(), theme::TAP))
+}
+
+fn primary_sized(ui: &mut Ui, label: &str, enabled: bool, size: egui::Vec2) -> bool {
+    let (rect, response) = ui.allocate_exact_size(size, if enabled { Sense::click() } else { Sense::hover() });
+    let (fill, line, ink) = if enabled { (theme::lively(theme::ACCENT, &response), Color32::TRANSPARENT, theme::ACCENT_INK) } else { (theme::RAISED, theme::LINE, theme::MUTED) };
+    ui.painter().rect(rect, Rounding::same(theme::ROUND), fill, Stroke::new(1.0_f32, line));
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, label, FontId::new(theme::BODY, theme::bold()), ink);
+    focus_ring(ui, rect, &response);
+    if enabled {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+    } else {
+        false
+    }
+}
+
+/// Спокойная кнопка: приподнятая плашка с тонкой границей.
 pub fn soft(ui: &mut Ui, label: &str) -> Response {
-    ui.add(egui::Button::new(RichText::new(label).size(14.0)).min_size(vec2(0.0, 34.0)))
+    ui.add(egui::Button::new(label).min_size(vec2(0.0, theme::TAP))).on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// Появление: 0 → 1 с мягким торможением. Начинается заново, если в прошлом кадре этого не рисовали.
-pub fn appear(ctx: &egui::Context, id: impl std::hash::Hash, seconds: f64) -> f32 {
+/// Кнопка необратимого действия.
+pub fn danger(ui: &mut Ui, label: &str) -> bool {
+    ui.add(egui::Button::new(RichText::new(label).color(theme::DANGER)).min_size(vec2(0.0, theme::TAP))).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}
+
+/// Пустой раздел: заголовок и пояснение по центру.
+pub fn empty(ui: &mut Ui, title: &str, note: &str) {
+    ui.add_space(40.0);
+    ui.vertical_centered(|ui| {
+        ui.label(RichText::new(title).family(theme::bold()));
+        if !note.is_empty() {
+            ui.set_max_width(360.0);
+            ui.add(egui::Label::new(RichText::new(note).size(theme::SECONDARY).color(theme::MUTED)).wrap());
+        }
+    });
+}
+
+/// Вкладка с чертой под выбранной. -> нажали ли.
+pub fn tab(ui: &mut Ui, label: &str, count: usize, selected: bool) -> bool {
+    let font = FontId::new(theme::BODY, theme::bold());
+    let galley = ui.painter().layout_no_wrap(label.to_string(), font, Color32::PLACEHOLDER);
+    let number = (count > 0).then(|| ui.painter().layout_no_wrap(count.min(99).to_string(), FontId::proportional(12.0), theme::MUTED));
+    let extra = number.as_ref().map_or(0.0, |n| n.size().x + 4.0);
+    let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + extra, 40.0), Sense::click());
+    let ink = if selected { theme::ACCENT_TEXT } else if response.hovered() { theme::TEXT } else { theme::MUTED };
+    let width = galley.size().x;
+    ui.painter().galley(pos2(rect.left(), rect.center().y - galley.size().y / 2.0), galley, ink);
+    if let Some(n) = number {
+        ui.painter().galley(pos2(rect.left() + width + 4.0, rect.center().y - n.size().y / 2.0), n, theme::MUTED);
+    }
+    if selected {
+        ui.painter().rect_filled(Rect::from_min_max(pos2(rect.left(), rect.bottom() - 2.0), rect.max), 0.0, theme::ACCENT_TEXT);
+    }
+    focus_ring(ui, rect, &response);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}
+
+/// Появление: прозрачность 0 → 1. Начинается заново, если в прошлом кадре этого не рисовали.
+pub fn appear(ctx: &egui::Context, id: impl std::hash::Hash) -> f32 {
     let id = egui::Id::new(("appear", id));
     let (pass, now) = (ctx.cumulative_pass_nr(), ctx.input(|i| i.time));
     let start = ctx.data_mut(|d| {
@@ -297,29 +407,24 @@ pub fn appear(ctx: &egui::Context, id: impl std::hash::Hash, seconds: f64) -> f3
         d.insert_temp(id, (pass, start));
         start
     });
-    let t = ((now - start) / seconds).clamp(0.0, 1.0) as f32;
+    let t = ((now - start) / theme::FAST as f64).clamp(0.0, 1.0) as f32;
     if t < 1.0 {
         ctx.request_repaint();
     }
-    ease(t)
-}
-
-pub fn ease(t: f32) -> f32 {
-    1.0 - (1.0 - t).powi(3)
+    t
 }
 
 /// Подпись над полем.
 pub fn caption(ui: &mut Ui, text: &str) {
-    ui.add_space(2.0);
-    ui.label(RichText::new(text).size(12.5).color(theme::MUTED));
-    ui.add_space(2.0);
+    ui.add_space(4.0);
+    ui.label(RichText::new(text).size(theme::SECONDARY).color(theme::MUTED));
 }
 
 fn field_frame(ui: &mut Ui, left_pad: f32, body: impl FnOnce(&mut Ui) -> Response) -> Response {
-    let frame = egui::Frame::none().fill(theme::DEEP).rounding(Rounding::same(12.0)).inner_margin(egui::Margin { left: 14.0 + left_pad, right: 14.0, top: 10.0, bottom: 10.0 });
+    let frame = egui::Frame::none().fill(theme::DEEP).rounding(Rounding::same(theme::ROUND)).inner_margin(egui::Margin { left: 12.0 + left_pad, right: 12.0, top: 8.0, bottom: 8.0 });
     let mut prepared = frame.begin(ui);
     let response = body(&mut prepared.content_ui);
-    prepared.frame.stroke = Stroke::new(1.0, if response.has_focus() { theme::MUTED } else { theme::LINE });
+    prepared.frame.stroke = Stroke::new(1.0_f32, if response.has_focus() { theme::ACCENT_TEXT } else if response.hovered() { theme::LINE_STRONG } else { theme::LINE });
     prepared.end(ui);
     response
 }
@@ -327,39 +432,39 @@ fn field_frame(ui: &mut Ui, left_pad: f32, body: impl FnOnce(&mut Ui) -> Respons
 /// Однострочное поле с рамкой, которая подсвечивается в фокусе.
 pub fn field(ui: &mut Ui, text: &mut String, hint: &str) -> Response {
     field_frame(ui, 0.0, |ui| {
-        ui.add(TextEdit::singleline(text).hint_text(RichText::new(hint).color(theme::MUTED)).frame(false).desired_width(f32::INFINITY).font(FontId::proportional(15.5)).margin(vec2(0.0, 0.0)))
+        ui.add(TextEdit::singleline(text).hint_text(RichText::new(hint).color(theme::MUTED)).frame(false).desired_width(f32::INFINITY).font(FontId::proportional(theme::BODY)).margin(vec2(0.0, 0.0)))
     })
 }
 
 pub fn search_field(ui: &mut Ui, text: &mut String, hint: &str) -> Response {
     let top = ui.cursor().min;
     let response = field_frame(ui, 24.0, |ui| {
-        ui.add(TextEdit::singleline(text).hint_text(RichText::new(hint).color(theme::MUTED)).frame(false).desired_width(f32::INFINITY).font(FontId::proportional(14.5)).margin(vec2(0.0, 0.0)))
+        ui.add(TextEdit::singleline(text).hint_text(RichText::new(hint).color(theme::MUTED)).frame(false).desired_width(f32::INFINITY).font(FontId::proportional(theme::BODY)).margin(vec2(0.0, 0.0)))
     });
-    paint(ui, pos2(top.x + 24.0, response.rect.center().y), 17.0, Icon::Search, theme::MUTED);
+    paint(ui, pos2(top.x + 20.0, response.rect.center().y), 16.0, Icon::Search, theme::MUTED);
     response
 }
 
 /// Поле на несколько строк с такой же рамкой, как у однострочного.
 pub fn text_area(ui: &mut Ui, text: &mut String, hint: &str, rows: usize, limit: usize) -> Response {
     field_frame(ui, 0.0, |ui| {
-        ui.add(TextEdit::multiline(text).hint_text(RichText::new(hint).color(theme::MUTED)).frame(false).desired_rows(rows).desired_width(f32::INFINITY).char_limit(limit).font(FontId::proportional(15.0)).margin(vec2(0.0, 0.0)))
+        ui.add(TextEdit::multiline(text).hint_text(RichText::new(hint).color(theme::MUTED)).frame(false).desired_rows(rows).desired_width(f32::INFINITY).char_limit(limit).font(FontId::proportional(theme::BODY)).margin(vec2(0.0, 0.0)))
     })
 }
 
-/// Выбор из нескольких вариантов в одну строку равными долями; подложка переезжает к выбранному.
+/// Выбор из нескольких вариантов в одну строку равными долями.
 pub fn segmented(ui: &mut Ui, id: &str, labels: &[&str], selected: usize) -> Option<usize> {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::hover());
-    ui.painter().rect_filled(rect, Rounding::same(12.0), theme::DEEP);
-    let part = (rect.width() - 6.0) / labels.len() as f32;
-    let at = ui.ctx().animate_value_with_time(egui::Id::new(("segment", id)), selected as f32, 0.18);
-    let thumb = Rect::from_min_size(pos2(rect.left() + 3.0 + part * at, rect.top() + 3.0), vec2(part, 30.0));
-    ui.painter().rect_filled(thumb, Rounding::same(9.0), theme::ACCENT);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), theme::TAP), Sense::hover());
+    ui.painter().rect(rect, Rounding::same(theme::ROUND), theme::DEEP, Stroke::new(1.0_f32, theme::LINE));
+    let part = rect.width() / labels.len() as f32;
     let mut picked = None;
     for (i, label) in labels.iter().enumerate() {
-        let cell = Rect::from_min_size(pos2(rect.left() + 3.0 + part * i as f32, rect.top() + 3.0), vec2(part, 30.0));
+        let cell = Rect::from_min_size(pos2(rect.left() + part * i as f32, rect.top()), vec2(part, rect.height()));
         let response = ui.interact(cell, egui::Id::new(("segment", id, i)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-        let ink = if i == selected { theme::ACCENT_INK } else if response.hovered() { theme::TEXT } else { theme::MUTED };
+        if i == selected {
+            ui.painter().rect(cell, Rounding::same(theme::ROUND), theme::HOVER, Stroke::new(1.0_f32, theme::LINE_STRONG));
+        }
+        let ink = if i == selected || response.hovered() { theme::TEXT } else { theme::MUTED };
         ui.painter().text(cell.center(), Align2::CENTER_CENTER, *label, FontId::proportional(13.0), ink);
         if response.clicked() {
             picked = Some(i);
@@ -368,19 +473,15 @@ pub fn segmented(ui: &mut Ui, id: &str, labels: &[&str], selected: usize) -> Opt
     picked
 }
 
-/// Вкладка-«пилюля». Возвращает true, если нажали.
+/// Вариант из набора. Возвращает true, если нажали.
 pub fn pill(ui: &mut Ui, label: &str, selected: bool) -> bool {
-    let galley = ui.painter().layout_no_wrap(label.to_string(), FontId::proportional(13.5), theme::TEXT);
-    let size = vec2(galley.size().x + 26.0, 30.0);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    let (fill, ink) = if selected { (theme::ACCENT, theme::ACCENT_INK) } else if response.hovered() { (theme::RAISED, theme::TEXT) } else { (Color32::TRANSPARENT, theme::MUTED) };
-    let on = ui.ctx().animate_bool_with_time(response.id, selected || response.hovered(), 0.14);
-    ui.painter().rect_filled(rect, Rounding::same(15.0), fill.gamma_multiply(on));
-    ui.painter().text(rect.center(), Align2::CENTER_CENTER, label, FontId::new(13.5, if selected { theme::bold() } else { egui::FontFamily::Proportional }), ink);
-    if response.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    response.clicked()
+    let galley = ui.painter().layout_no_wrap(label.to_string(), FontId::proportional(13.0), Color32::PLACEHOLDER);
+    let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + 24.0, 32.0), Sense::click());
+    let (fill, line, ink) = if selected { (theme::HOVER, theme::LINE_STRONG, theme::TEXT) } else if response.hovered() { (theme::RAISED, theme::LINE, theme::TEXT) } else { (Color32::TRANSPARENT, theme::LINE, theme::MUTED) };
+    ui.painter().rect(rect, Rounding::same(theme::ROUND), fill, Stroke::new(1.0_f32, line));
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, ink);
+    focus_ring(ui, rect, &response);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
 /// Всплывающее меню под значком.
@@ -390,8 +491,8 @@ pub fn menu(ui: &mut Ui, id: &str, anchor: &Response, content: impl FnOnce(&mut 
         ui.memory_mut(|m| m.toggle_popup(id));
     }
     egui::popup::popup_below_widget(ui, id, anchor, egui::PopupCloseBehavior::CloseOnClick, |ui| {
-        ui.set_min_width(210.0);
-        ui.spacing_mut().button_padding = vec2(12.0, 8.0);
+        ui.set_min_width(264.0);
+        ui.spacing_mut().item_spacing.y = 0.0;
         content(ui);
     });
 }
@@ -403,16 +504,17 @@ pub fn menu_above(ui: &mut Ui, id: &str, anchor: &Response, content: impl FnOnce
         ui.memory_mut(|m| m.toggle_popup(id));
     }
     egui::popup::popup_above_or_below_widget(ui, id, anchor, egui::AboveOrBelow::Above, egui::PopupCloseBehavior::CloseOnClick, |ui| {
-        ui.set_min_width(220.0);
+        ui.set_min_width(240.0);
+        ui.spacing_mut().item_spacing.y = 0.0;
         content(ui);
     });
 }
 
-/// Узор на фоне переписки: редкие бледные значки, как обои в Telegram.
+/// Узор на фоне переписки, если человек его включил.
 pub fn wallpaper(ui: &Ui, area: Rect, style: u8) {
     const ICONS: [Icon; 8] = [Icon::Send, Icon::Smile, Icon::Lock, Icon::Phone, Icon::Camera, Icon::Bell, Icon::Bookmark, Icon::Key];
     const STEP: f32 = 92.0;
-    let ink = Color32::from_rgb(0x1c, 0x1c, 0x20);
+    let ink = theme::RAISED;
     let painter = ui.painter().with_clip_rect(area);
     if style == 0 {
         return;
@@ -456,75 +558,76 @@ pub fn wallpaper(ui: &Ui, area: Rect, style: u8) {
 
 /// Пункт меню: плоский, на всю ширину.
 pub fn item(ui: &mut Ui, label: &str) -> bool {
-    item_colored(ui, label, theme::TEXT)
+    let (rect, response) = menu_line(ui);
+    ui.painter().text(rect.left_center() + vec2(12.0, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(theme::BODY), theme::TEXT);
+    response.clicked()
 }
 
-pub fn item_colored(ui: &mut Ui, label: &str, color: Color32) -> bool {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
-    let hover = ui.ctx().animate_bool_with_time(response.id, response.hovered(), 0.12);
-    ui.painter().rect_filled(rect, Rounding::same(8.0), theme::HOVER.gamma_multiply(hover));
-    if response.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+fn menu_line(ui: &mut Ui) -> (Rect, Response) {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), theme::TAP), Sense::click());
+    let hover = ui.ctx().animate_bool_with_time(response.id, response.hovered() || response.has_focus(), theme::FAST);
+    ui.painter().rect_filled(rect, Rounding::same(theme::ROUND), theme::HOVER.gamma_multiply(hover));
+    (rect, response.on_hover_cursor(egui::CursorIcon::PointingHand))
+}
+
+/// Один вариант из списка: выбранный отмечен галочкой.
+pub fn choice(ui: &mut Ui, label: &str, on: bool) -> bool {
+    let (rect, response) = menu_line(ui);
+    if on {
+        paint(ui, rect.left_center() + vec2(16.0, 0.0), 16.0, Icon::Check, theme::ACCENT_TEXT);
     }
-    ui.painter().text(rect.left_center() + vec2(12.0, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(14.5), color);
+    ui.painter().text(rect.left_center() + vec2(36.0, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(theme::BODY), if on { theme::TEXT } else { theme::SOFT });
     response.clicked()
 }
 
 /// Пункт меню со значком слева: так устроены боковое меню и меню сообщения.
 pub fn row(ui: &mut Ui, icon: Icon, label: &str, color: Color32) -> bool {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::click());
-    let hover = ui.ctx().animate_bool_with_time(response.id, response.hovered(), 0.12);
-    ui.painter().rect_filled(rect, Rounding::same(10.0), theme::HOVER.gamma_multiply(hover));
-    if response.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    let ink = if color == theme::TEXT { theme::SOFT } else { color };
-    paint(ui, rect.left_center() + vec2(22.0, 0.0), 21.0, icon, ink);
-    ui.painter().text(rect.left_center() + vec2(46.0, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(15.0), color);
+    let (rect, response) = menu_line(ui);
+    let ink = if color == theme::TEXT { theme::MUTED } else { color };
+    paint(ui, rect.left_center() + vec2(20.0, 0.0), 18.0, icon, ink);
+    ui.painter().text(rect.left_center() + vec2(40.0, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(theme::BODY), color);
     response.clicked()
 }
 
-/// Дата между сообщениями: маленькая плашка по центру.
+/// Дата между сообщениями.
 pub fn day_pill(ui: &mut Ui, label: &str) {
-    let galley = ui.painter().layout_no_wrap(label.to_string(), FontId::proportional(12.5), theme::SOFT);
+    let galley = ui.painter().layout_no_wrap(label.to_string(), FontId::proportional(12.0), theme::MUTED);
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
-    let pill = Rect::from_center_size(row.center(), vec2(galley.size().x + 24.0, 22.0));
-    ui.painter().rect_filled(pill, Rounding::same(11.0), theme::RAISED);
-    ui.painter().galley(pill.center() - galley.size() / 2.0, galley, theme::SOFT);
+    ui.painter().rect_filled(Rect::from_center_size(row.center(), galley.size() + vec2(16.0, 6.0)), Rounding::same(theme::ROUND), theme::MAIN);
+    ui.painter().galley(row.center() - galley.size() / 2.0, galley, theme::MUTED);
 }
 
 /// Переключатель с подписью.
 pub fn toggle(ui: &mut Ui, on: &mut bool, label: &str) {
-    let (row, response) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
+    let (row, response) = ui.allocate_exact_size(vec2(ui.available_width(), theme::TAP), Sense::click());
     if response.clicked() {
         *on = !*on;
     }
-    let track = Rect::from_min_size(row.right_center() - vec2(40.0, 11.0), vec2(40.0, 22.0));
-    let t = ui.ctx().animate_bool_with_time(response.id, *on, 0.16);
-    ui.painter().rect_filled(track, Rounding::same(11.0), theme::HOVER);
-    ui.painter().rect_filled(track, Rounding::same(11.0), theme::ACCENT.gamma_multiply(t));
-    let knob = pos2(egui::lerp(track.left() + 11.0..=track.right() - 11.0, ease(t)), track.center().y);
-    ui.painter().circle_filled(knob, 8.0, if *on { theme::ACCENT_INK } else { theme::SOFT });
-    ui.painter().text(row.left_center(), Align2::LEFT_CENTER, label, FontId::proportional(14.5), theme::TEXT);
+    let track = Rect::from_min_size(row.right_center() - vec2(36.0, 10.0), vec2(36.0, 20.0));
+    let t = ui.ctx().animate_bool_with_time(response.id, *on, theme::FAST);
+    let line = if response.hovered() { theme::LINE_STRONG } else { theme::LINE };
+    ui.painter().rect(track, Rounding::same(theme::ROUND), theme::DEEP, Stroke::new(1.0_f32, line));
+    ui.painter().rect_filled(track, Rounding::same(theme::ROUND), theme::ACCENT.gamma_multiply(t));
+    let knob = pos2(if *on { track.right() - 10.0 } else { track.left() + 10.0 }, track.center().y);
+    ui.painter().rect_filled(Rect::from_center_size(knob, vec2(14.0, 14.0)), Rounding::same(4.0), if *on { theme::ACCENT_INK } else { theme::MUTED });
+    ui.painter().text(row.left_center(), Align2::LEFT_CENTER, label, FontId::proportional(theme::BODY), theme::TEXT);
+    focus_ring(ui, track, &response);
     response.on_hover_cursor(egui::CursorIcon::PointingHand);
 }
 
-/// Ссылка-текст: приглушённая, при наведении светлеет.
+/// Ссылка-текст.
 pub fn text_link(ui: &mut Ui, label: &str) -> bool {
-    let galley = ui.painter().layout_no_wrap(label.to_string(), FontId::proportional(13.5), theme::MUTED);
+    let galley = ui.painter().layout_no_wrap(label.to_string(), FontId::proportional(13.0), Color32::PLACEHOLDER);
     let (rect, response) = ui.allocate_exact_size(galley.size() + vec2(0.0, 8.0), Sense::click());
-    let color = if response.hovered() { theme::TEXT } else { theme::MUTED };
-    ui.painter().text(rect.center(), Align2::CENTER_CENTER, label, FontId::proportional(13.5), color);
-    if response.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    response.clicked()
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, if response.hovered() { theme::TEXT } else { theme::ACCENT_TEXT });
+    focus_ring(ui, rect, &response);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
-/// Сообщение об ошибке: красноватая плашка.
+/// Сообщение об ошибке.
 pub fn error_box(ui: &mut Ui, text: &str) {
-    egui::Frame::none().fill(Color32::from_rgba_unmultiplied(0xe2, 0x70, 0x6a, 28)).rounding(Rounding::same(10.0)).inner_margin(egui::Margin::symmetric(12.0, 9.0)).show(ui, |ui| {
+    egui::Frame::none().fill(theme::DANGER.gamma_multiply(0.1)).stroke(Stroke::new(1.0_f32, theme::DANGER.gamma_multiply(0.4))).rounding(Rounding::same(theme::ROUND)).inner_margin(egui::Margin::symmetric(12.0, 8.0)).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.add(egui::Label::new(RichText::new(text).size(13.5).color(theme::DANGER)).wrap());
+        ui.add(egui::Label::new(RichText::new(text).size(13.0).color(theme::DANGER)).wrap());
     });
 }

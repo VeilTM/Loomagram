@@ -63,7 +63,7 @@ pub fn handle(ctx: &Arc<Ctx>, conn: &Arc<Conn>, t: &str, req: &Value) -> Option<
             let title = clean_name(get(req, "name"), 48, "Название: от 1 до 48 символов")?;
             let own = ctx
                 .db
-                .get("SELECT COUNT(*) AS n FROM channels WHERE type IS NOT NULL AND created_by = ?", p![uid])?
+                .get("SELECT COUNT(*) AS n FROM channels WHERE type IS NOT NULL AND page_of IS NULL AND created_by = ?", p![uid])?
                 .map_or(0, |r| r.int("n"));
             check(own < MAX_OWN_CHATS, &format!("Можно создать не больше {MAX_OWN_CHATS} групп и каналов"))?;
             let all = ctx.db.get("SELECT COUNT(*) AS n FROM channels WHERE type IS NOT NULL", p![])?.map_or(0, |r| r.int("n"));
@@ -84,14 +84,14 @@ pub fn handle(ctx: &Arc<Ctx>, conn: &Arc<Conn>, t: &str, req: &Value) -> Option<
 
         "find_chats" => (|| {
             let rows = ctx.db.all(
-                "SELECT c.id, c.name, c.type, c.created_by, COUNT(m.user_id) AS count, MAX(m.user_id = ?) AS joined
+                "SELECT c.id, IFNULL((SELECT display_name FROM users u WHERE u.id = c.page_of), c.name) AS name, c.page_of, c.type, c.created_by, COUNT(m.user_id) AS count, MAX(m.user_id = ?) AS joined
                  FROM channels c JOIN channel_members m ON m.channel_id = c.id
                  WHERE c.type IS NOT NULL GROUP BY c.id HAVING c.private = 0 OR joined = 1 ORDER BY count DESC, c.id",
                 p![uid],
             )?;
             let chats: Vec<Value> = rows
                 .iter()
-                .map(|r| json!({"id": r.int("id"), "name": r.str("name"), "kind": r.val("type"), "ownerId": r.val("created_by"),
+                .map(|r| json!({"id": r.int("id"), "name": r.str("name"), "kind": r.val("type"), "ownerId": r.val("created_by"), "pageOf": r.val("page_of"),
                                 "count": r.int("count"), "joined": r.int("joined") == 1}))
                 .collect();
             Ok(json!({"chats": chats}))
@@ -129,6 +129,7 @@ pub fn handle(ctx: &Arc<Ctx>, conn: &Arc<Conn>, t: &str, req: &Value) -> Option<
         "set_private" => (|| {
             let row = ctx.require_chat(get(req, "channelId"))?;
             check_s(row.opt_int("created_by") == Some(uid) || ctx.is_host(uid)?, "Это может только создатель", 403)?;
+            check(row.is_null("page_of"), "Страница человека открыта для всех")?;
             ctx.db.run("UPDATE channels SET private = ? WHERE id = ?", p![get(req, "value") == &json!(true), row.int("id")])?;
             let fresh = ctx.channel_row(row.int("id"))?.unwrap_or(row);
             ctx.announce(&fresh, &ctx.member_ids(fresh.int("id"))?)?;

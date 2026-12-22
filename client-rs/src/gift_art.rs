@@ -140,7 +140,7 @@ pub fn paint(painter: &egui::Painter, rect: Rect, id: &str, color: Color32, seri
             p.circle_stroke(c, s * 0.13, Stroke::new(s * 0.014, alpha(Color32::WHITE, 0.85)));
         }
     }
-    painter.rect_stroke(rect, round, Stroke::new(1.5, alpha(mix(tint, Color32::WHITE, 0.4), 0.8)));
+    painter.rect_stroke(rect, round, Stroke::new(1.5_f32, alpha(mix(tint, Color32::WHITE, 0.4), 0.8)));
 }
 
 /// Плитка подарка нужного размера; с подписью «№N» внизу, если показываем номер.

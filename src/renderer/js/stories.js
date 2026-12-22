@@ -365,5 +365,5 @@
     setInterval(() => { if (known) VG.render('stories'); }, 60000); // отжившие уходят сами
   }
 
-  VG.stories = { init, load, reset };
+  VG.stories = { init, load, reset, shrink };
 })(window.VG);

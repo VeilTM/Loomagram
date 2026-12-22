@@ -389,7 +389,10 @@ impl Session {
         if let Some(name) = payload.as_ref().and_then(|p| p.pointer("/f/n")).cloned() {
             item["fileName"] = name;
         }
-        item.as_object_mut().map(|o| o.remove("enc"));
+        // непрочитанное оставляем: ключ может прийти позже (см. Cmd::Reopen)
+        if payload.is_some() {
+            item.as_object_mut().map(|o| o.remove("enc"));
+        }
     }
 
     pub fn open_channel(&mut self, channel: &mut Value) {

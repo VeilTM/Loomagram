@@ -14,11 +14,11 @@
   display: flex; flex-direction: column; justify-content: flex-start; gap: 6px; padding: 18px 20px;
   text-align: left; border: 1px solid var(--line); border-radius: 16px; background: var(--side);
 }
-.choice:hover { background: var(--raised); border-color: var(--amber); }
+.choice:hover { background: var(--raised); border-color: var(--accent); }
 .choice-title { font: 600 18px/1.25 var(--display); }
 .choice-note { color: var(--muted); font-size: 13px; }
-.choice-host { background: var(--amber); border-color: var(--amber); color: var(--amber-ink); }
-.choice-host:hover { background: var(--amber); filter: brightness(1.07); }
+.choice-host { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.choice-host:hover { background: var(--accent); filter: brightness(1.07); }
 .choice-host .choice-note { color: #4a3509; }
 
 .panel-form {

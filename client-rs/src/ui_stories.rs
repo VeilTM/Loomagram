@@ -22,6 +22,7 @@ const REACTIONS: [(&str, &str); 6] = [
 const STILL_SECONDS: f64 = 6.0; // сколько показывать фото и текст
 const MAX_SIDE: u32 = 1920;
 const MAX_BYTES: usize = 50 * 1024 * 1024;
+/// Фоны историй: номер хранит сервер, порядок и цвета одинаковы во всех программах.
 const BACKGROUNDS: [Color32; 6] = [
     Color32::from_rgb(0x2b, 0x52, 0x78),
     Color32::from_rgb(0x1f, 0x6f, 0x54),
@@ -30,9 +31,6 @@ const BACKGROUNDS: [Color32; 6] = [
     Color32::from_rgb(0xa3, 0x54, 0x1f),
     Color32::from_rgb(0x20, 0x26, 0x2d),
 ];
-const BACKDROP: Color32 = Color32::from_rgb(0x0a, 0x0d, 0x10);
-const FRESH: Color32 = Color32::from_rgb(0x3f, 0xae, 0x5a);
-const WATCHED: Color32 = Color32::from_rgb(0x3a, 0x47, 0x54);
 #[cfg(windows)]
 const DRAFT_VIDEO: &str = "story-draft";
 
@@ -69,12 +67,12 @@ pub struct Draft {
     busy: bool,
 }
 
-struct Media {
-    name: String,
-    mime: String,
-    bytes: Vec<u8>,
+pub struct Media {
+    pub name: String,
+    pub mime: String,
+    pub bytes: Vec<u8>,
     /// Превью фото; у видео его даёт проигрыватель.
-    uri: Option<String>,
+    pub uri: Option<String>,
 }
 
 fn now_ms() -> i64 {
@@ -165,14 +163,14 @@ fn shrink(bytes: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// Вписывает размер в область, не растягивая.
-fn fit(area: egui::Rect, size: egui::Vec2) -> egui::Rect {
+pub fn fit(area: egui::Rect, size: egui::Vec2) -> egui::Rect {
     egui::Rect::from_center_size(area.center(), size * (area.width() / size.x.max(1.0)).min(area.height() / size.y.max(1.0)))
 }
 
 /// Текст по центру, самым крупным шрифтом, при котором помещается.
 fn centered_text(ui: &egui::Ui, area: egui::Rect, body: &str) {
     for size in [28.0, 22.0, 18.0, 15.0, 12.0] {
-        let mut job = egui::text::LayoutJob::simple(body.to_string(), FontId::new(size, theme::display()), Color32::WHITE, area.width());
+        let mut job = egui::text::LayoutJob::simple(body.to_string(), FontId::new(size, theme::bold()), Color32::WHITE, area.width());
         job.halign = egui::Align::Center;
         let galley = ui.fonts(|f| f.layout_job(job));
         if galley.size().y <= area.height() || size == 12.0 {
@@ -184,7 +182,7 @@ fn centered_text(ui: &egui::Ui, area: egui::Rect, body: &str) {
 }
 
 /// Рисует реакцию; незнакомую — буквой шрифта.
-fn reaction(ui: &egui::Ui, center: egui::Pos2, size: f32, emoji: &str) {
+pub fn reaction(ui: &egui::Ui, center: egui::Pos2, size: f32, emoji: &str) {
     match REACTIONS.iter().position(|(e, _)| *e == emoji) {
         Some(i) => egui::Image::from_bytes(format!("bytes://reaction-{i}.svg"), REACTIONS[i].1.as_bytes()).paint_at(ui, egui::Rect::from_center_size(center, egui::Vec2::splat(size))),
         None => {
@@ -193,7 +191,7 @@ fn reaction(ui: &egui::Ui, center: egui::Pos2, size: f32, emoji: &str) {
     }
 }
 
-fn is_video(file: &Value) -> bool {
+pub fn is_video(file: &Value) -> bool {
     text(file, "mime").starts_with("video/")
 }
 
@@ -226,38 +224,37 @@ impl App {
                 }
             });
         });
-        ui.add_space(4.0);
         if let Some(user) = open {
             self.open_stories(user);
         }
     }
 
     fn story_circle(&mut self, ui: &mut egui::Ui, user: i64, label: &str, ring: Option<bool>, plus: bool) -> bool {
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(68.0, 84.0), Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(64.0, 76.0), Sense::hover());
         if !ui.is_rect_visible(rect) {
             return false;
         }
         if ui.rect_contains_pointer(rect) {
-            ui.painter().rect_filled(rect, 12.0, theme::HOVER);
+            ui.painter().rect_filled(rect, theme::ROUND_ROW, theme::RAISED);
         }
-        let center = egui::pos2(rect.center().x, rect.top() + 34.0);
+        let center = egui::pos2(rect.center().x, rect.top() + 28.0);
         let (name, color) = (self.data.user_name(user), theme::color(self.data.users.get(&user).and_then(|u| u["color"].as_str())));
         let image = self.avatar_file(user);
-        let mut face = ui.child_ui(egui::Rect::from_center_size(center, egui::Vec2::splat(52.0)), egui::Layout::left_to_right(egui::Align::Min), None);
-        avatar(&mut face, 52.0, &name, color, image, false);
+        let mut face = ui_kit::inside(ui, egui::Rect::from_center_size(center, egui::Vec2::splat(44.0)), egui::Layout::left_to_right(egui::Align::Min));
+        avatar(&mut face, 44.0, &name, color, image);
         let p = ui.painter();
         if let Some(fresh) = ring {
-            p.circle_stroke(center, 29.5, Stroke::new(2.0_f32, if fresh { FRESH } else { WATCHED }));
+            p.circle_stroke(center, 25.0, Stroke::new(2.0_f32, if fresh { theme::ACCENT_TEXT } else { theme::LINE_STRONG }));
         }
         if plus {
-            let at = center + egui::vec2(18.0, 18.0);
-            p.circle(at, 10.0, theme::ACCENT, Stroke::new(2.0_f32, theme::SIDE));
-            ui_kit::paint(ui, at, 13.0, Icon::Plus, theme::ACCENT_INK);
+            let at = center + egui::vec2(16.0, 16.0);
+            p.circle(at, 9.0, theme::ACCENT, Stroke::new(2.0_f32, theme::SIDE));
+            ui_kit::paint(ui, at, 12.0, Icon::Plus, theme::ACCENT_INK);
         }
         let mut job = egui::text::LayoutJob::simple_singleline(label.to_string(), FontId::proportional(12.0), if ring == Some(true) { theme::TEXT } else { theme::SOFT });
-        job.wrap = egui::text::TextWrapping::truncate_at_width(64.0);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(60.0);
         let galley = ui.fonts(|f| f.layout_job(job));
-        let at = egui::pos2(rect.center().x - galley.size().x / 2.0, rect.top() + 67.0);
+        let at = egui::pos2(rect.center().x - galley.size().x / 2.0, rect.top() + 56.0);
         ui.painter().galley(at, galley, theme::SOFT);
         // нажатие ловим поверх аватарки, иначе она забрала бы его себе
         let response = ui.interact(rect, ui.id().with(("story", user, plus)), Sense::click());
@@ -325,8 +322,8 @@ impl App {
                 turn = i.key_pressed(egui::Key::ArrowRight) as i64 - i.key_pressed(egui::Key::ArrowLeft) as i64;
             });
         }
-        egui::CentralPanel::default().frame(egui::Frame::none().fill(BACKDROP)).show(ctx, |ui| {
-            let full = ui.max_rect();
+        egui::CentralPanel::default().frame(egui::Frame::none().fill(theme::CANVAS)).show(ctx, |ui| {
+            let full = ui.max_rect().shrink2(egui::vec2(0.0, 8.0));
             let own = int(&story, "userId") == self.data.me_id();
             let width = full.width().min((full.height() * 0.56).max(340.0));
             let card = egui::Rect::from_center_size(full.center(), egui::vec2(width, full.height()));
@@ -351,7 +348,7 @@ impl App {
             }
             self.story_head(ui, stage, &story, own, (view.index, count, part as f32), &mut close);
             let foot = egui::Rect::from_min_max(egui::pos2(card.left() + 12.0, stage.bottom() + 8.0), card.max - egui::vec2(12.0, 8.0));
-            let mut foot = ui.child_ui(foot, egui::Layout::top_down(if own { egui::Align::Center } else { egui::Align::Min }), None);
+            let mut foot = ui_kit::inside(ui, foot, egui::Layout::top_down(if own { egui::Align::Center } else { egui::Align::Min }));
             if own {
                 self.story_views_button(&mut foot, &story);
             } else {
@@ -381,16 +378,16 @@ impl App {
         let mut clip = None;
         if !file.is_object() {
             let bg = BACKGROUNDS.get(int(story, "bg") as usize).copied().unwrap_or(BACKGROUNDS[0]);
-            ui.painter().rect_filled(stage, 14.0, bg);
+            ui.painter().rect_filled(stage, theme::ROUND_ROW, bg);
             centered_text(ui, egui::Rect::from_min_max(stage.min + egui::vec2(28.0, 84.0), stage.max - egui::vec2(28.0, 28.0)), &body);
         } else {
-            ui.painter().rect_filled(stage, 14.0, Color32::BLACK);
+            ui.painter().rect_filled(stage, theme::ROUND_ROW, Color32::BLACK);
             if is_video(file) {
                 (ready, failed, clip) = self.story_video(ui, stage, file, view, paused);
             } else {
                 match self.image(file) {
                     Some(uri) => match egui::Image::new(uri).load_for_size(ui.ctx(), stage.size()) {
-                        Ok(egui::load::TexturePoll::Ready { texture }) => egui::Image::from_texture(texture).rounding(Rounding::same(14.0)).paint_at(ui, fit(stage, texture.size)),
+                        Ok(egui::load::TexturePoll::Ready { texture }) => egui::Image::from_texture(texture).rounding(Rounding::same(theme::ROUND_ROW)).paint_at(ui, fit(stage, texture.size)),
                         Ok(_) => ready = false,
                         Err(_) => failed = true,
                     },
@@ -399,7 +396,7 @@ impl App {
                 }
             }
             if failed {
-                ui.painter().text(stage.center(), Align2::CENTER_CENTER, "Не удалось показать", FontId::proportional(15.0), theme::SOFT);
+                ui.painter().text(stage.center(), Align2::CENTER_CENTER, "Не удалось показать", FontId::proportional(theme::BODY), theme::SOFT);
             } else if !ready {
                 ui.put(egui::Rect::from_center_size(stage.center(), egui::Vec2::splat(28.0)), egui::Spinner::new());
             }
@@ -407,7 +404,7 @@ impl App {
                 let galley = ui.painter().layout(body, FontId::proportional(16.0), Color32::WHITE, stage.width() - 36.0);
                 let height = (galley.size().y + 28.0).min(stage.height() * 0.45);
                 let strip = egui::Rect::from_min_max(egui::pos2(stage.left(), stage.bottom() - height), stage.max);
-                ui.painter().rect_filled(strip, Rounding { sw: 14.0, se: 14.0, ..Rounding::ZERO }, Color32::from_black_alpha(155));
+                ui.painter().rect_filled(strip, Rounding { sw: theme::ROUND_ROW, se: theme::ROUND_ROW, ..Rounding::ZERO }, Color32::from_black_alpha(155));
                 ui.painter().with_clip_rect(strip).galley(strip.min + egui::vec2(18.0, 14.0), galley, Color32::WHITE);
             }
         }
@@ -435,7 +432,7 @@ impl App {
         match self.videos.get(&id) {
             Some(Video::Ready { player, texture, .. }) => {
                 if let Some(t) = texture {
-                    egui::Image::from_texture((t.id(), t.size_vec2())).rounding(Rounding::same(14.0)).paint_at(ui, fit(stage, t.size_vec2()));
+                    egui::Image::from_texture((t.id(), t.size_vec2())).rounding(Rounding::same(theme::ROUND_ROW)).paint_at(ui, fit(stage, t.size_vec2()));
                 }
                 let mut state = player.state();
                 if state.error {
@@ -462,9 +459,9 @@ impl App {
     /// Своего проигрывателя здесь нет: ролик открывается в браузере, показ ждёт.
     #[cfg(not(windows))]
     fn story_video(&mut self, ui: &mut egui::Ui, stage: egui::Rect, file: &Value, view: &mut View, _paused: bool) -> (bool, bool, Option<f64>) {
-        let button = egui::Rect::from_center_size(stage.center(), egui::vec2(190.0, 44.0));
+        let button = egui::Rect::from_center_size(stage.center(), egui::vec2(160.0, 40.0));
         view.started = true;
-        if ui.put(button, egui::Button::new(RichText::new("Смотреть видео").size(15.0)).rounding(14.0)).clicked() {
+        if ui.put(button, egui::Button::new(RichText::new("Смотреть видео").size(theme::BODY))).clicked() {
             self.browse_file(text(file, "id"));
         }
         (true, false, Some(0.0))
@@ -480,17 +477,17 @@ impl App {
             ui.painter().rect_filled(egui::Rect::from_min_size(bar.min, egui::vec2(bar.width() * done, 3.0)), 2.0, Color32::WHITE);
         }
         let row = egui::Rect::from_min_size(area.min + egui::vec2(0.0, 13.0), egui::vec2(area.width(), 48.0));
-        ui.painter().rect_filled(row, 24.0, Color32::from_black_alpha(115));
+        ui.painter().rect_filled(row, theme::ROUND_ROW, Color32::from_black_alpha(150));
         let user = int(story, "userId");
         let name = self.data.user_name(user);
         let color = theme::color(self.data.users.get(&user).and_then(|u| u["color"].as_str()));
         let image = self.avatar_file(user);
         let face = egui::Rect::from_min_size(row.min + egui::vec2(6.0, 6.0), egui::Vec2::splat(36.0));
-        avatar(&mut ui.child_ui(face, egui::Layout::left_to_right(egui::Align::Min), None), 36.0, &name, color, image, false);
+        avatar(&mut ui_kit::inside(ui, face, egui::Layout::left_to_right(egui::Align::Min)), 36.0, &name, color, image);
         let names = ui.painter().with_clip_rect(egui::Rect::from_min_max(row.min, row.max - egui::vec2(92.0, 0.0)));
-        names.text(row.min + egui::vec2(52.0, 6.0), Align2::LEFT_TOP, if own { "Моя история" } else { &name }, FontId::new(15.0, theme::bold()), Color32::WHITE);
+        names.text(row.min + egui::vec2(52.0, 6.0), Align2::LEFT_TOP, if own { "Моя история" } else { &name }, FontId::new(theme::BODY, theme::bold()), Color32::WHITE);
         names.text(row.min + egui::vec2(52.0, 26.0), Align2::LEFT_TOP, fmt_time(int(story, "createdAt")), FontId::proportional(12.0), theme::SOFT);
-        let mut tools = ui.child_ui(row.shrink2(egui::vec2(4.0, 4.0)), egui::Layout::right_to_left(egui::Align::Center), None);
+        let mut tools = ui_kit::inside(ui, row.shrink2(egui::vec2(4.0, 4.0)), egui::Layout::right_to_left(egui::Align::Center));
         tools.spacing_mut().item_spacing.x = 2.0;
         *close |= ui_kit::icon_button(&mut tools, Icon::Close, theme::TAP, Look::Ghost).on_hover_text("Закрыть").clicked();
         if own {
@@ -505,7 +502,7 @@ impl App {
     fn story_views_button(&mut self, ui: &mut egui::Ui, story: &Value) {
         let views = int(story, "views");
         let label = if views > 0 { format!("Просмотров: {views}") } else { "Пока никто не посмотрел".into() };
-        let button = egui::Button::new(RichText::new(label).size(15.0).color(Color32::WHITE)).fill(theme::RAISED).rounding(14.0).min_size(egui::vec2(ui.available_width(), 46.0));
+        let button = egui::Button::new(RichText::new(label)).min_size(egui::vec2(ui.available_width(), 44.0));
         if ui.add(button).clicked() && views > 0 {
             self.request("story_views", json!({ "id": story["id"] }), Pend::StoryViews);
         }
@@ -520,9 +517,9 @@ impl App {
             for (emoji, _) in REACTIONS {
                 let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 40.0), Sense::click());
                 if response.hovered() || current == emoji {
-                    ui.painter().rect_filled(egui::Rect::from_center_size(rect.center(), egui::vec2(46.0, 40.0)), 14.0, theme::HOVER);
+                    ui.painter().rect_filled(egui::Rect::from_center_size(rect.center(), egui::vec2(44.0, 40.0)), theme::ROUND, theme::HOVER);
                 }
-                reaction(ui, rect.center(), 28.0, emoji);
+                reaction(ui, rect.center(), 24.0, emoji);
                 if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     // веб-версия шлёт сердце с невидимым знаком: одинаковый вид — одинаковая реакция
                     let sent = if emoji == "❤" { "❤\u{fe0f}" } else { emoji };
@@ -536,11 +533,11 @@ impl App {
         ui.add_space(4.0);
         let mut send = false;
         ui.horizontal(|ui| {
-            let width = ui.available_width() - 52.0;
-            let field = ui.allocate_ui(egui::vec2(width, 44.0), |ui| ui_kit::field(ui, &mut view.reply, "Ответить лично…")).inner;
+            let width = ui.available_width() - theme::TAP - ui.spacing().item_spacing.x;
+            let field = ui.allocate_ui(egui::vec2(width, theme::TAP), |ui| ui_kit::field(ui, &mut view.reply, "Ответить лично…")).inner;
             view.typing = field.has_focus();
             send = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            send |= ui_kit::icon_button(ui, Icon::Send, 42.0, Look::Solid).on_hover_text("Отправить").clicked();
+            send |= ui_kit::icon_button(ui, Icon::Send, theme::TAP, Look::Solid).on_hover_text("Отправить").clicked();
         });
         let body = view.reply.trim().chars().take(1000).collect::<String>();
         if !send || body.is_empty() {
@@ -576,7 +573,7 @@ impl App {
             let (mut open, mut sure) = (true, false);
             crate::ui_dialogs::modal_small(ctx, "Удалить историю?", &mut open, |ui| {
                 ui.label("Она исчезнет у всех.");
-                sure = ui.button(RichText::new("Удалить").color(theme::DANGER)).clicked();
+                sure = ui_kit::danger(ui, "Удалить");
             });
             if sure {
                 self.quiet("story_delete", json!({ "id": id }));
@@ -595,7 +592,7 @@ impl App {
                         let color = theme::color(self.data.users.get(&user).and_then(|u| u["color"].as_str()));
                         let image = self.avatar_file(user);
                         ui.horizontal(|ui| {
-                            avatar(ui, 36.0, &name, color, image, false);
+                            avatar(ui, 36.0, &name, color, image);
                             ui.label(&name);
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(26.0), Sense::hover());
@@ -629,7 +626,7 @@ impl App {
         let frame: Option<(egui::TextureId, egui::Vec2)> = None;
         crate::ui_dialogs::modal_small(ctx, "Новая история", &mut open, |ui| {
             let (area, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 250.0), Sense::hover());
-            ui.painter().rect_filled(area, 14.0, if draft.media.is_some() { Color32::BLACK } else { BACKGROUNDS[draft.bg] });
+            ui.painter().rect_filled(area, theme::ROUND_ROW, if draft.media.is_some() { Color32::BLACK } else { BACKGROUNDS[draft.bg] });
             let typed = draft.text.chars().count();
             let (field, size, align) = match &draft.media {
                 None => (area.shrink(16.0), if typed < 100 { 24.0 } else if typed < 250 { 18.0 } else { 14.0 }, egui::Align::Center),
@@ -641,14 +638,14 @@ impl App {
                     } else if let Some((id, size)) = frame {
                         egui::Image::from_texture((id, size)).paint_at(ui, fit(area, size));
                     } else {
-                        ui.painter().text(area.center() - egui::vec2(0.0, 30.0), Align2::CENTER_CENTER, &m.name, FontId::proportional(14.0), theme::SOFT);
+                        ui.painter().text(area.center() - egui::vec2(0.0, 30.0), Align2::CENTER_CENTER, &m.name, FontId::proportional(theme::BODY), theme::SOFT);
                     }
                     let strip = egui::Rect::from_min_max(egui::pos2(area.left(), area.bottom() - 64.0), area.max);
-                    ui.painter().rect_filled(strip, Rounding { sw: 14.0, se: 14.0, ..Rounding::ZERO }, Color32::from_black_alpha(155));
+                    ui.painter().rect_filled(strip, Rounding { sw: theme::ROUND_ROW, se: theme::ROUND_ROW, ..Rounding::ZERO }, Color32::from_black_alpha(155));
                     (strip.shrink2(egui::vec2(14.0, 8.0)), 15.0, egui::Align::Min)
                 }
             };
-            let mut inside = ui.child_ui(field, egui::Layout::top_down(egui::Align::Min), None);
+            let mut inside = ui_kit::inside(ui, field, egui::Layout::top_down(egui::Align::Min));
             egui::ScrollArea::vertical().id_salt("story-text").max_height(field.height()).show(&mut inside, |ui| {
                 ui.add_enabled(
                     !draft.busy,
@@ -661,7 +658,7 @@ impl App {
                         .margin(egui::Margin::ZERO)
                         .horizontal_align(align)
                         .vertical_align(align)
-                        .font(FontId::new(size, if align == egui::Align::Center { theme::display() } else { egui::FontFamily::Proportional }))
+                        .font(FontId::new(size, if align == egui::Align::Center { theme::bold() } else { egui::FontFamily::Proportional }))
                         .text_color(Color32::WHITE)
                         .hint_text(RichText::new("Напишите что-нибудь…").color(Color32::from_white_alpha(190))),
                 );
@@ -671,9 +668,9 @@ impl App {
                     ui.spacing_mut().item_spacing.x = 8.0;
                     for (i, color) in BACKGROUNDS.iter().enumerate() {
                         let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(36.0), Sense::click());
-                        ui.painter().circle_filled(rect.center(), 14.0, *color);
+                        ui.painter().rect_filled(rect.shrink(4.0), theme::ROUND, *color);
                         if i == draft.bg {
-                            ui.painter().circle_stroke(rect.center(), 17.0, Stroke::new(2.0_f32, theme::ACCENT));
+                            ui.painter().rect_stroke(rect.shrink(1.0), theme::ROUND_ROW, Stroke::new(1.5_f32, theme::ACCENT_TEXT));
                         }
                         if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(format!("Фон {}", i + 1)).clicked() {
                             draft.bg = i;
@@ -689,7 +686,7 @@ impl App {
                 }
             });
             let hint = "Увидят люди, которым вы писали в личных чатах, 24 часа. Истории не зашифрованы, в отличие от личных чатов.";
-            ui.add(egui::Label::new(RichText::new(hint).size(12.5).color(theme::MUTED)).wrap());
+            ui.add(egui::Label::new(RichText::new(hint).size(12.0).color(theme::MUTED)).wrap());
             let full = draft.media.is_some() || !draft.text.trim().is_empty();
             post = ui_kit::primary(ui, if draft.busy { "Публикуем…" } else { "Опубликовать" }, full && !draft.busy);
         });
@@ -697,7 +694,7 @@ impl App {
             self.forget_media(&mut draft);
         }
         if pick {
-            self.picking = None; // файл из окна выбора уйдёт в историю, а не в чат
+            (self.picking, self.feed.picking) = (None, false); // файл из окна выбора уйдёт в историю, а не в чат
             crate::platform::pick_file();
         }
         if post {
@@ -728,30 +725,35 @@ impl App {
         self.request("story_post", json!({ "fileId": file, "text": draft.text, "bg": draft.bg }), Pend::StoryPosted(draft.id));
     }
 
-    /// Файл, выбранный в окне новой истории.
-    pub fn story_media(&mut self, name: String, bytes: Vec<u8>, _path: Option<&std::path::Path>) {
-        let Some(mut draft) = self.stories.draft.take() else { return };
-        self.forget_media(&mut draft);
+    /// Фото или видео для публикации: фото уменьшается, лишнее отсеивается.
+    pub fn read_media(&mut self, name: String, bytes: Vec<u8>) -> Result<Media, &'static str> {
         let mime = crate::app::guess_mime(&name);
-        let media = if bytes.len() > MAX_BYTES {
+        if bytes.len() > MAX_BYTES {
             Err("Файл больше 50 МБ")
         } else if mime.starts_with("video/") {
-            #[cfg(windows)]
-            if let Some(path) = _path {
-                let player = crate::video_player::Player::open(path.to_path_buf(), self.ctx.clone());
-                self.videos.insert(DRAFT_VIDEO.into(), crate::app::Video::Ready { player, texture: None, seen: 0 });
-            }
             Ok(Media { name, mime, bytes, uri: None })
         } else if mime.starts_with("image/") {
-            let ready = if mime == "image/gif" { Some((name, mime, bytes)) } else { shrink(&bytes).map(|b| ("story.jpg".into(), "image/jpeg".into(), b)) };
+            let ready = if mime == "image/gif" { Some((name, mime, bytes)) } else { shrink(&bytes).map(|b| ("photo.jpg".into(), "image/jpeg".into(), b)) };
             ready.ok_or("Это фото не открывается, выберите другое").map(|(name, mime, bytes)| {
-                let uri = format!("bytes://story-{}", self.next_tag());
+                let uri = format!("bytes://media-{}", self.next_tag());
                 self.ctx.include_bytes(uri.clone(), bytes.clone());
                 Media { name, mime, bytes, uri: Some(uri) }
             })
         } else {
-            Err("В историю можно добавить только фото или видео")
-        };
+            Err("Добавить можно только фото или видео")
+        }
+    }
+
+    /// Файл, выбранный в окне новой истории.
+    pub fn story_media(&mut self, name: String, bytes: Vec<u8>, _path: Option<&std::path::Path>) {
+        let Some(mut draft) = self.stories.draft.take() else { return };
+        self.forget_media(&mut draft);
+        let media = self.read_media(name, bytes);
+        #[cfg(windows)]
+        if let (Ok(Media { uri: None, .. }), Some(path)) = (&media, _path) {
+            let player = crate::video_player::Player::open(path.to_path_buf(), self.ctx.clone());
+            self.videos.insert(DRAFT_VIDEO.into(), crate::app::Video::Ready { player, texture: None, seen: 0 });
+        }
         match media {
             Ok(m) => draft.media = Some(m),
             Err(error) => self.toast(error),

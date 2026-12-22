@@ -2,7 +2,7 @@
 use crate::{
     app::{App, Pend},
     state::{flag, int, text},
-    theme,
+    theme, ui_kit,
 };
 use eframe::egui::{self, vec2, RichText};
 use serde_json::{json, Value};
@@ -23,6 +23,7 @@ pub struct Report {
     user: i64,
     message: Option<i64>,
     story: Option<i64>,
+    remark: Option<i64>,
     quote: String,
     reason: usize,
     comment: String,
@@ -87,6 +88,10 @@ impl App {
         self.staff.report = Some(Report { user: int(story, "userId"), story: Some(int(story, "id")), quote: quote.to_string(), ..Report::default() });
     }
 
+    pub fn open_comment_report(&mut self, comment: &Value) {
+        self.staff.report = Some(Report { user: int(comment, "userId"), remark: Some(int(comment, "id")), quote: text(comment, "text").to_string(), ..Report::default() });
+    }
+
     fn open_ticket(&mut self, user: i64) {
         self.staff.ticket = Some(Thread { user, ..Thread::default() });
         self.request("admin_thread", json!({ "userId": user }), Pend::Ticket(user));
@@ -124,18 +129,19 @@ impl App {
         let Some(mut report) = self.staff.report.take() else { return };
         let (mut open, mut send) = (true, false);
         let name = self.data.user_name(report.user);
-        crate::ui_dialogs::modal(ctx, "Жалоба", &mut open, |ui| {
+        crate::ui_dialogs::modal_small(ctx, "Жалоба", &mut open, |ui| {
             ui.label(RichText::new(format!("На кого: {name}")).family(theme::bold()));
-            if report.message.is_some() || report.story.is_some() {
+            if report.message.or(report.story).or(report.remark).is_some() {
                 ui.label(RichText::new(report.quote.chars().take(200).collect::<String>()).color(theme::MUTED));
             }
-            ui.add_space(6.0);
             for (i, (_, label)) in REASONS.iter().enumerate() {
-                ui.radio_value(&mut report.reason, i, *label);
+                if ui_kit::choice(ui, label, report.reason == i) {
+                    report.reason = i;
+                }
             }
-            crate::ui_kit::text_area(ui, &mut report.comment, "Что произошло (необязательно)", 3, 500);
+            ui_kit::text_area(ui, &mut report.comment, "Что произошло (необязательно)", 3, 500);
             ui.label(RichText::new("Команда сервера увидит это сообщение.").size(12.0).color(theme::MUTED));
-            send = ui.button(RichText::new("Отправить жалобу").color(theme::DANGER)).clicked();
+            send = ui_kit::danger(ui, "Отправить жалобу");
         });
         if send {
             let mut data = json!({ "userId": report.user, "reason": REASONS[report.reason].0, "comment": report.comment.trim() });
@@ -145,6 +151,9 @@ impl App {
             }
             if let Some(id) = report.story {
                 data["storyId"] = json!(id);
+            }
+            if let Some(id) = report.remark {
+                data["commentId"] = json!(id);
             }
             self.request("report", data, Pend::Report);
         } else if open {
@@ -176,10 +185,11 @@ impl App {
             return;
         }
         let mut open = true;
-        crate::ui_dialogs::modal_sized(ctx, "Панель команды", 560.0, &mut open, |ui| {
-            ui.horizontal_wrapped(|ui| {
+        crate::ui_dialogs::modal(ctx, "Панель команды", &mut open, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 20.0;
                 for (tab, label) in [(Tab::Reports, "Жалобы"), (Tab::Support, "Поддержка"), (Tab::People, "Люди"), (Tab::Stats, "Сводка")] {
-                    if ui.selectable_label(self.staff.tab == tab, label).clicked() {
+                    if ui_kit::tab(ui, label, 0, self.staff.tab == tab) {
                         self.staff.tab = tab;
                         self.staff.ticket = None;
                     }
@@ -206,10 +216,10 @@ impl App {
         let mut on = flag(state, "enabled");
         let was = on;
         ui.add_enabled_ui(flag(&self.data.me, "isOwner"), |ui| {
-            crate::ui_kit::toggle(ui, &mut on, "Нейронка разбирает жалобы и отвечает в поддержку");
+            ui_kit::toggle(ui, &mut on, "Нейронка разбирает жалобы и отвечает в поддержку");
         });
         if was && !error.is_empty() {
-            ui.label(RichText::new(error).color(theme::DANGER).size(12.5));
+            ui.label(RichText::new(error).color(theme::DANGER).size(12.0));
         }
         if on != was {
             self.quiet("set_assistant", json!({ "value": on }));
@@ -241,6 +251,10 @@ impl App {
                     ui.label(RichText::new("На историю").size(12.0).color(theme::MUTED));
                     self.reported_story(ui, &r["storyFile"]);
                 }
+                let remark = int(r, "commentId") > 0;
+                if remark {
+                    ui.label(RichText::new("На комментарий").size(12.0).color(theme::MUTED));
+                }
                 if !text(r, "comment").is_empty() {
                     ui.label(text(r, "comment"));
                 }
@@ -254,17 +268,20 @@ impl App {
                     ui.label(RichText::new(format!("Решено: {action}")).size(12.0).color(theme::MUTED));
                     return;
                 }
-                ui.horizontal(|ui| {
-                    if ui.button("Отклонить").clicked() {
+                ui.horizontal_wrapped(|ui| {
+                    if ui_kit::soft(ui, "Отклонить").clicked() {
                         self.quiet("admin_report", json!({ "reportId": id, "action": "dismiss" }));
                     }
-                    if int(r, "messageId") > 0 && ui.button("Удалить сообщение").clicked() {
+                    if int(r, "messageId") > 0 && !remark && ui_kit::soft(ui, "Удалить сообщение").clicked() {
                         self.staff.confirm = Some(("Удалить сообщение? Вернуть его будет нельзя.".into(), "admin_report", json!({ "reportId": id, "action": "delete_message" })));
                     }
-                    if story && ui.button("Удалить историю").clicked() {
+                    if story && ui_kit::soft(ui, "Удалить историю").clicked() {
                         self.staff.confirm = Some(("Удалить историю? Вернуть её будет нельзя.".into(), "admin_report", json!({ "reportId": id, "action": "delete_message" })));
                     }
-                    if ui.button(RichText::new("Заблокировать").color(theme::DANGER)).clicked() {
+                    if remark && ui_kit::soft(ui, "Удалить комментарий").clicked() {
+                        self.staff.confirm = Some(("Удалить комментарий? Вернуть его будет нельзя.".into(), "admin_report", json!({ "reportId": id, "action": "delete_message" })));
+                    }
+                    if ui_kit::danger(ui, "Заблокировать") {
                         let ask = format!("Заблокировать {}?", self.data.user_name(target));
                         self.staff.confirm = Some((ask, "admin_report", json!({ "reportId": id, "action": "ban" })));
                     }
@@ -277,13 +294,13 @@ impl App {
         if text(file, "mime").starts_with("image/") {
             match self.image(file) {
                 Some(uri) => {
-                    ui.add(egui::Image::new(uri).max_width(240.0).max_height(300.0).rounding(10.0));
+                    ui.add(egui::Image::new(uri).max_width(240.0).max_height(300.0).rounding(theme::ROUND_ROW));
                 }
                 None => {
                     ui.spinner();
                 }
             }
-        } else if file.is_object() && ui.button("Смотреть видео").clicked() {
+        } else if file.is_object() && ui_kit::soft(ui, "Смотреть видео").clicked() {
             self.browse_file(text(file, "id"));
         }
     }
@@ -294,10 +311,10 @@ impl App {
             let user = thread.user;
             let mut back = false;
             ui.horizontal(|ui| {
-                back = ui.button("← К обращениям").clicked();
+                back = ui_kit::soft(ui, "К обращениям").clicked();
                 ui.label(RichText::new(self.data.user_name(user)).family(theme::bold()));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Закрыть обращение").clicked() {
+                    if ui_kit::soft(ui, "Закрыть обращение").clicked() {
                         self.quiet("admin_close", json!({ "userId": user }));
                         back = true;
                     }
@@ -322,7 +339,7 @@ impl App {
             card(ui, |ui| {
                 ui.label(RichText::new(format!("{mark}{}{status}", self.data.user_name(user))).family(theme::bold()));
                 ui.label(RichText::new(text(t, "text")).color(theme::MUTED));
-                if ui.button("Открыть").clicked() {
+                if ui_kit::soft(ui, "Открыть").clicked() {
                     self.open_ticket(user);
                 }
             });
@@ -330,7 +347,7 @@ impl App {
     }
 
     fn tab_people(&mut self, ui: &mut egui::Ui) {
-        ui.add(egui::TextEdit::singleline(&mut self.staff.filter).hint_text("Поиск по имени").desired_width(f32::INFINITY));
+        ui_kit::search_field(ui, &mut self.staff.filter, "Поиск по имени");
         let needle = self.staff.filter.to_lowercase();
         let me = self.data.me_id();
         let owner = flag(&self.data.me, "isOwner");
@@ -350,7 +367,7 @@ impl App {
             ui.vertical(|ui| {
                 ui.horizontal(|ui| {
                     ui.add(egui::Label::new(RichText::new(&name).family(theme::bold())).truncate());
-                    ui.label(RichText::new(format!("@{}", text(u, "username"))).color(theme::MUTED).size(12.5));
+                    ui.label(RichText::new(format!("@{}", text(u, "username"))).color(theme::MUTED).size(12.0));
                     if flag(u, "isOwner") {
                         ui.label(RichText::new("владелец").color(theme::SOFT).size(12.0));
                     }
@@ -362,13 +379,13 @@ impl App {
                     let banned = flag(u, "banned");
                     // администратора может заблокировать только владелец, вечный бан снимает тоже только он
                     let may = (owner || !flag(u, "isAdmin")) && (owner || !flag(u, "bannedForever"));
-                    if may && banned && ui.button("Разблокировать").clicked() {
+                    if may && banned && ui_kit::soft(ui, "Разблокировать").clicked() {
                         self.quiet("unban", json!({ "userId": id }));
                     }
-                    if may && !banned && ui.button(RichText::new("Заблокировать").color(theme::DANGER)).clicked() {
+                    if may && !banned && ui_kit::danger(ui, "Заблокировать") {
                         self.staff.confirm = Some((format!("Заблокировать {name}?"), "ban", json!({ "userId": id })));
                     }
-                    if owner && !flag(u, "isOwner") && ui.button(RichText::new("Удалить").color(theme::DANGER)).clicked() {
+                    if owner && !flag(u, "isOwner") && ui_kit::danger(ui, "Удалить") {
                         let ask = format!("Удалить {name} насовсем? Пропадут аккаунт, его боты, сообщения и личные чаты. Вернуть это нельзя.");
                         self.staff.confirm = Some((ask, "delete_user", json!({ "userId": id })));
                     }
@@ -376,7 +393,7 @@ impl App {
                 // права отдельной строкой: три кнопки в одну не помещаются на телефоне
                 if owner {
                     let admin = flag(u, "isAdmin");
-                    if ui.button(if admin { "Снять админа" } else { "Сделать админом" }).clicked() {
+                    if ui_kit::soft(ui, if admin { "Снять админа" } else { "Сделать админом" }).clicked() {
                         let ask = if admin { format!("Снять права администратора у {name}?") } else { format!("Дать {name} права администратора?") };
                         self.staff.confirm = Some((ask, "set_admin", json!({ "userId": id, "value": !admin })));
                     }
@@ -407,8 +424,8 @@ impl App {
         crate::ui_dialogs::modal_small(ctx, "Подтвердите", &mut open, |ui| {
             ui.label(question);
             ui.horizontal(|ui| {
-                yes = ui.button(RichText::new("Да").color(theme::DANGER)).clicked();
-                no = ui.button("Отмена").clicked();
+                yes = ui_kit::danger(ui, "Да");
+                no = ui_kit::soft(ui, "Отмена").clicked();
             });
         });
         if yes {
@@ -421,11 +438,10 @@ impl App {
 }
 
 fn card(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
-    egui::Frame::none().fill(theme::RAISED).rounding(10.0).inner_margin(egui::Margin::same(10.0)).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        content(ui);
-    });
-    ui.add_space(6.0);
+    ui.add_space(4.0);
+    ui.scope(content);
+    ui.add_space(4.0);
+    ui.separator();
 }
 
 /// Лента обращения и поле ответа. -> текст, который надо отправить.
@@ -437,14 +453,14 @@ fn conversation(ui: &mut egui::Ui, thread: &mut Thread, as_staff: bool, empty: &
         for m in &thread.messages {
             let mine = flag(m, "staff") == as_staff;
             let who = if mine { "Вы" } else if flag(m, "staff") { "Поддержка" } else { "Пользователь" };
-            ui.label(RichText::new(who).size(11.5).color(theme::MUTED));
+            ui.label(RichText::new(who).size(12.0).color(theme::MUTED));
             ui.label(text(m, "text"));
             ui.add_space(4.0);
         }
     });
-    crate::ui_kit::text_area(ui, &mut thread.draft, "Сообщение…", 3, 2000);
+    ui_kit::text_area(ui, &mut thread.draft, "Сообщение…", 3, 2000);
     let ready = !thread.draft.trim().is_empty();
-    if crate::ui_kit::primary(ui, "Отправить", ready) {
+    if ui_kit::primary(ui, "Отправить", ready) {
         return Some(std::mem::take(&mut thread.draft).trim().to_string());
     }
     None

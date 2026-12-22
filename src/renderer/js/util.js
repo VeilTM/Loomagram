@@ -68,6 +68,9 @@ window.VG = window.VG || {};
     down: 'M6 9l6 6 6-6',
     exit: 'M14 4H5v16h9M10 12h11M17 8l4 4-4 4',
     block: 'M12 3a9 9 0 100 18 9 9 0 000-18zM5.7 5.7l12.6 12.6',
+    heart: 'M12 20C5 15 3 11.500 3 8.500A4.500 4.500 0 0112 7a4.500 4.500 0 019 1.500c0 3-2 6.500-9 11.500z',
+    mute: 'M4 9v6h4l5 4V5L8 9H4zM17 9.500l5 5M22 9.500l-5 5',
+    feed: 'M4 5h16v7H4zM4 16h16M4 20h10',
     shrink: 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5',
   };
 
@@ -149,6 +152,13 @@ window.VG = window.VG || {};
 
   const when = (ms) => (dayKey(ms) === dayKey(Date.now()) ? time(ms) : `${day(ms)}, ${time(ms)}`);
 
+  // 1 пост, 2 поста, 5 постов
+  function plural(n, one, few, many) {
+    const tens = n % 100;
+    const ones = n % 10;
+    return tens > 10 && tens < 20 ? many : ones === 1 ? one : ones > 1 && ones < 5 ? few : many;
+  }
+
   function fileSize(bytes) {
     if (bytes < 1024) return `${bytes} Б`;
     if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} КБ`;
@@ -205,6 +215,7 @@ window.VG = window.VG || {};
   // Лицо чата: собеседник, звезда «Избранного» или цветной кружок с буквой названия.
   const PALETTE = ['#f2b14c', '#ef7d5b', '#e56b8a', '#c58be8', '#8f9cf0', '#5cb8e0', '#4fcfb4', '#8fca6b'];
   function chatFace(channel, size, presence) {
+    if (channel.pageOf) return avatar(VG.store.user(channel.pageOf), { size });
     if (channel.kind !== 'dm') return avatar({ color: PALETTE[channel.id % PALETTE.length] }, { name: channel.name, size });
     if (VG.store.isSaved(channel)) return avatar(null, { size, icon: 'star' });
     return avatar(VG.store.dmPeer(channel), { size, presence });
@@ -352,7 +363,7 @@ window.VG = window.VG || {};
   }
 
   Object.assign(VG, {
-    $, el, icon, iconButton, reconcile, clear, time, when, day, dayKey, fileSize, linkify, avatar,
+    $, el, icon, iconButton, reconcile, clear, time, when, day, dayKey, plural, fileSize, linkify, avatar,
     chatFace, kindIcon, readableOn, storage, toast, modal, confirmDialog, popover, closePopover, emojiPicker, copy,
     onRender, render, flush, EMOJI,
   });

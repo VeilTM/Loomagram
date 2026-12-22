@@ -138,7 +138,7 @@
       const fallback = [...store.channels.values()][0];
       const target = !fresh && exists ? store.current : store.channels.has(saved) ? saved : fallback?.id;
       if (!exists) store.current = null;
-      if (target !== undefined) VG.chat.open(target);
+      if (target !== undefined) VG.social.quietly(() => VG.chat.open(target));
     } else {
       const channel = store.channel();
       if (channel.unread > 0 && store.unreadMarker === null) store.unreadMarker = channel.lastReadId ?? 0;
@@ -153,6 +153,7 @@
   }
 
   function onUpdated({ message }) {
+    VG.social.onUpdated(message);
     const channel = store.channels.get(message.channelId);
     if (channel?.last?.id === message.id) {
       channel.last = { ...channel.last, text: message.text };
@@ -173,6 +174,7 @@
   }
 
   function onDeleted({ channelId, messageId, last }) {
+    VG.social.onDeleted(messageId);
     const channel = store.channels.get(channelId);
     if (channel && last !== undefined) channel.last = last;
     if (channel?.pinnedMessage?.id === messageId) {
@@ -233,6 +235,7 @@
   }
 
   function onChannelDeleted({ channelId }) {
+    VG.social.setJoined(channelId, false);
     if (!store.channels.has(channelId)) return;
     if (VG.voice.channelId === channelId) VG.voice.leave({ local: true });
     const wasCurrent = store.current === channelId;
@@ -244,7 +247,7 @@
       VG.composer.reset();
       store.current = null;
       const next = [...store.channels.values()][0];
-      if (next) VG.chat.open(next.id);
+      if (next) VG.social.quietly(() => VG.chat.open(next.id));
       VG.toast('Чат убран из списка');
     }
     store.drafts.delete(channelId);
@@ -271,6 +274,7 @@
     VG.calls.reset();
     VG.search.reset();
     VG.stories.reset();
+    VG.social.reset();
     VG.admin.reset();
     VG.sidebar.closeDrawer();
     for (const id of ['rail-list', 'side-list', 'feed-inner', 'rightbar', 'stage', 'callbar', 'incoming']) VG.clear($(id));
@@ -293,6 +297,7 @@
     VG.extras.init();
     VG.sidebar.init();
     VG.stories.init();
+    VG.social.init();
     VG.onRender('right', renderRight);
 
     // Как в Telegram, правая панель открывается по щелчку на шапке, а не сама.
@@ -342,6 +347,7 @@
       if (e.key === 'Escape') {
         if (VG.closePopover() || VG.sidebar.closeDrawer() || VG.calls.collapse() || VG.composer.cancelContext()) e.preventDefault();
         else if (store.panel === 'search') togglePanel(null);
+        else VG.social.close();
       } else if ((e.ctrlKey || e.metaKey) && e.code === 'KeyF') {
         e.preventDefault();
         VG.search.toggle(true);

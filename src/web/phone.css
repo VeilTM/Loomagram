@@ -12,9 +12,9 @@
   body:not(.list-view) .sidebar, body:not(.list-view) .rail { display: none; }
 
   .rail { order: 2; width: 100%; margin: 0; padding-bottom: env(safe-area-inset-bottom); flex-direction: row; background: var(--side); border-top: 1px solid var(--line); }
-  .rail-menu { width: 56px; height: auto; margin: 4px; }
-  .rail-list { flex-direction: row; overflow-x: auto; overflow-y: hidden; }
-  .folder { flex: 1 0 64px; margin: 4px 2px; }
+  .rail-menu { width: 44px; height: auto; margin: 4px 0; }
+  .rail-list { flex-direction: row; gap: 0; padding: 0 4px; overflow-x: auto; overflow-y: hidden; }
+  .folder { flex: 1 0 56px; margin: 4px 1px; }
 
   .phone-back { display: grid; place-items: center; flex: none; font-size: 30px; line-height: 1; }
   .chat-head { gap: 4px; padding: 0 6px; }

@@ -24,6 +24,7 @@ mod ui_kit;
 mod ui_dialogs;
 mod gift_art;
 mod ui_extra;
+mod ui_feed;
 mod ui_login;
 mod ui_side;
 mod ui_staff;
@@ -111,9 +112,16 @@ impl App {
         if let Some(path) = platform::take_picked() {
             if let Some(id) = self.picking.take() {
                 self.send_file(id, path);
-            } else if self.stories.draft.is_some() {
+            } else if self.stories.draft.is_some() || self.feed.picking {
                 match std::fs::read(&path) {
-                    Ok(bytes) => self.story_media(path.file_name().map_or("file".into(), |n| n.to_string_lossy().to_string()), bytes, Some(&path)),
+                    Ok(bytes) => {
+                        let name = path.file_name().map_or("file".into(), |n| n.to_string_lossy().to_string());
+                        if self.feed.picking {
+                            self.page_media(name, bytes);
+                        } else {
+                            self.story_media(name, bytes, Some(&path));
+                        }
+                    }
                     Err(_) => self.toast("Не удалось прочитать файл"),
                 }
             }
@@ -122,6 +130,8 @@ impl App {
         if let Some((name, bytes)) = platform::take_picked() {
             if let Some(id) = self.picking.take() {
                 self.send_bytes(id, name, bytes);
+            } else if self.feed.picking {
+                self.page_media(name, bytes);
             } else {
                 self.story_media(name, bytes, None);
             }
@@ -138,10 +148,10 @@ impl App {
         let mut open = true;
         let (mut send, mut cancel) = (false, false);
         ui_dialogs::modal_small(ctx, "Отправить картинку из буфера?", &mut open, |ui| {
-            ui.add(egui::Image::from_bytes("bytes://pasted.png", png.clone()).max_width(360.0).max_height(300.0).rounding(10.0));
+            ui.add(egui::Image::from_bytes("bytes://pasted.png", png.clone()).max_width(360.0).max_height(300.0).rounding(theme::ROUND_ROW));
             ui.horizontal(|ui| {
-                send = ui.button("Отправить").clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter));
-                cancel = ui.button("Отмена").clicked();
+                send = ui_kit::primary_short(ui, "Отправить", true) || ui.input(|i| i.key_pressed(egui::Key::Enter));
+                cancel = ui_kit::soft(ui, "Отмена").clicked();
             });
         });
         if send {
@@ -172,9 +182,11 @@ impl App {
     }
 
     fn show_main(&mut self, ctx: &egui::Context) {
-        let selected = self.selected.filter(|id| self.data.channel(*id).is_some());
+        let cover = self.feed.commenting() && ctx.screen_rect().width() < 1080.0;
+        let selected = self.in_chat().filter(|id| !cover && self.data.channel(*id).is_some());
+        let social = self.feed.shown();
         // на телефоне помещается что-то одно: список чатов или переписка
-        let list = self.narrow && selected.is_none();
+        let list = self.narrow && selected.is_none() && !social && !cover;
         self.call_tick(ctx);
         if self.show_call_screen(ctx) {
             self.show_extra(ctx);
@@ -188,46 +200,51 @@ impl App {
         if self.call.is_some() {
             egui::TopBottomPanel::top("call").frame(egui::Frame::none()).show(ctx, |ui| self.show_call_bar(ui));
         }
-        let side = egui::Frame::none().fill(theme::SIDE).inner_margin(egui::Margin { left: 10.0, right: 10.0, top: 10.0, bottom: 4.0 });
+        let side = egui::Frame::none().fill(theme::SIDE).inner_margin(egui::Margin { left: 8.0, right: 8.0, top: 12.0, bottom: 0.0 });
         if !self.narrow {
-            egui::SidePanel::left("side").exact_width(352.0).resizable(false).frame(side).show(ctx, |ui| self.show_side(ui));
+            egui::SidePanel::left("side").exact_width(336.0).resizable(false).frame(side).show(ctx, |ui| self.show_side(ui));
         }
         if let Some(info) = self.update.clone() {
-            egui::TopBottomPanel::top("update")
-                .frame(egui::Frame::none().fill(theme::ACCENT).inner_margin(egui::Margin::symmetric(16.0, 8.0)))
-                .show(ctx, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new(format!("Вышла новая версия {}", info.version)).color(theme::ACCENT_INK).family(theme::bold()));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let label = if self.updating { "Устанавливаем…" } else if cfg!(windows) && info.installer.is_some() { "Обновить" } else { "Скачать" };
-                            let button = egui::Button::new(egui::RichText::new(label).color(theme::ACCENT).family(theme::bold())).fill(theme::ACCENT_INK).rounding(14.0);
-                            if ui.add_enabled(!self.updating, button).clicked() {
-                                self.install_update();
-                            }
-                        });
+            egui::TopBottomPanel::top("update").frame(egui::Frame::none().fill(theme::RAISED).inner_margin(egui::Margin::symmetric(16.0, 8.0))).show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(format!("Вышла версия {}", info.version)).family(theme::bold()));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let label = if self.updating { "Устанавливаем…" } else if cfg!(windows) && info.installer.is_some() { "Обновить" } else { "Скачать" };
+                        if ui_kit::primary_short(ui, label, !self.updating) {
+                            self.install_update();
+                        }
                     });
                 });
+            });
+        }
+        // рядом с перепиской или лентой комментарии стоят колонкой, если хватает места; иначе занимают их место
+        if self.feed.commenting() && !cover {
+            egui::SidePanel::right("comments").exact_width(344.0).resizable(false).frame(egui::Frame::none().fill(theme::SIDE)).show(ctx, |ui| self.show_comments(ui));
         }
         if let Some(id) = selected {
             egui::TopBottomPanel::bottom("composer")
-                .frame(egui::Frame::none().fill(theme::MAIN).inner_margin(egui::Margin::symmetric(if self.narrow { 8.0 } else { 18.0 }, 0.0)))
+                .frame(egui::Frame::none().fill(theme::MAIN).inner_margin(egui::Margin::symmetric(if self.narrow { 8.0 } else { 16.0 }, 0.0)))
                 .show(ctx, |ui| self.show_composer(ui, id));
             egui::TopBottomPanel::top("header")
-                .frame(egui::Frame::none().fill(theme::MAIN).stroke(egui::Stroke::new(1.0, theme::LINE)).inner_margin(egui::Margin::symmetric(if self.narrow { 6.0 } else { 14.0 }, 11.0)))
+                .frame(egui::Frame::none().fill(theme::MAIN).inner_margin(egui::Margin::symmetric(if self.narrow { 8.0 } else { 12.0 }, 10.0)))
                 .show(ctx, |ui| self.show_chat_header(ui, id));
         }
-        if list {
+        if cover {
+            egui::CentralPanel::default().frame(egui::Frame::none().fill(theme::SIDE)).show(ctx, |ui| self.show_comments(ui));
+        } else if social {
+            egui::CentralPanel::default().frame(egui::Frame::none().fill(theme::MAIN)).show(ctx, |ui| self.show_social(ui));
+        } else if list {
             egui::CentralPanel::default().frame(side).show(ctx, |ui| self.show_side(ui));
         } else {
-            egui::CentralPanel::default().frame(egui::Frame::none().fill(theme::MAIN).inner_margin(egui::Margin::symmetric(if self.narrow { 8.0 } else { 18.0 }, 0.0))).show(ctx, |ui| match selected {
+            egui::CentralPanel::default().frame(egui::Frame::none().fill(theme::MAIN).inner_margin(egui::Margin::symmetric(if self.narrow { 8.0 } else { 16.0 }, 0.0))).show(ctx, |ui| match selected {
                 Some(id) => {
-                    ui_kit::wallpaper(ui, ui.max_rect().expand2(egui::vec2(18.0, 0.0)), self.settings.wall);
+                    ui_kit::wallpaper(ui, ui.max_rect().expand2(egui::vec2(16.0, 0.0)), self.settings.wall);
                     self.show_feed(ui, id);
                 }
                 None => {
                     ui.vertical_centered(|ui| {
                         ui.add_space(ui.available_height() * 0.42);
-                        ui.label(egui::RichText::new(if self.ready { "Выберите чат слева" } else { "Подключаемся к серверу…" }).size(18.0).color(theme::MUTED));
+                        ui.label(egui::RichText::new(if self.ready { "Выберите чат" } else { "Подключаемся к серверу…" }).color(theme::MUTED));
                     });
                 }
             });
@@ -255,8 +272,8 @@ impl App {
         if selected.is_some() && ctx.input(|i| !i.raw.hovered_files.is_empty()) {
             let screen = ctx.screen_rect();
             let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("drop-here")));
-            painter.rect_filled(screen, 0.0, egui::Color32::from_black_alpha(190));
-            painter.text(screen.center(), egui::Align2::CENTER_CENTER, "Отпустите, чтобы отправить в этот чат", egui::FontId::proportional(20.0), egui::Color32::WHITE);
+            painter.rect_filled(screen, 0.0, theme::CANVAS.gamma_multiply(0.85));
+            painter.text(screen.center(), egui::Align2::CENTER_CENTER, "Отпустите, чтобы отправить в этот чат", egui::FontId::proportional(16.0), theme::TEXT);
         }
         self.show_drawer(ctx);
         self.shortcuts(ctx);
@@ -282,8 +299,8 @@ impl App {
         }
         egui::Area::new(egui::Id::new("toasts")).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -70.0]).order(egui::Order::Foreground).show(ctx, |ui| {
             for (text, at) in &self.toasts {
-                ui.set_opacity(ui_kit::appear(ui.ctx(), ("toast", *at), 0.25));
-                egui::Frame::none().fill(theme::RAISED).stroke(egui::Stroke::new(1.0, theme::LINE)).rounding(10.0).inner_margin(egui::Margin::symmetric(14.0, 8.0)).show(ui, |ui| {
+                ui.set_opacity(ui_kit::appear(ui.ctx(), ("toast", *at)));
+                egui::Frame::none().fill(theme::RAISED).stroke(egui::Stroke::new(1.0_f32, theme::LINE_STRONG)).rounding(theme::ROUND_ROW).shadow(theme::shadow()).inner_margin(egui::Margin::symmetric(12.0, 8.0)).show(ui, |ui| {
                     ui.label(text);
                 });
                 ui.add_space(4.0);

@@ -25,6 +25,7 @@ pub fn erase_user(db: &Db, files_dir: &Path, user_id: i64) -> R<()> {
             // чаты, которые исчезают целиком: личные и те, где кроме него никого нет
             let doomed = "SELECT c.id FROM channels c WHERE
                 (c.kind = 'dm' AND c.id IN (SELECT channel_id FROM channel_members WHERE user_id = ?1))
+                OR c.page_of = ?1
                 OR (c.created_by = ?1 AND NOT EXISTS (SELECT 1 FROM channel_members m WHERE m.channel_id = c.id AND m.user_id != ?1))";
             let found = db.all(
                 &format!(
@@ -101,6 +102,9 @@ impl Ctx {
     fn remove_messages(&self, user_id: i64) -> R<()> {
         let rows = self.db.all("SELECT id, channel_id, file_id FROM messages WHERE user_id = ?", p![user_id])?;
         self.db.run("DELETE FROM messages WHERE user_id = ?", p![user_id])?;
+        for comment in self.db.all("SELECT id FROM comments WHERE user_id = ?", p![user_id])? {
+            self.drop_comment(comment.int("id"))?;
+        }
         for row in &rows {
             if let Some(channel) = self.channel_row(row.int("channel_id"))? {
                 let last = self.last_message(row.int("channel_id"), 0)?;

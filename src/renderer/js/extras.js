@@ -272,7 +272,7 @@
           class: 'poll-option' + (mine ? ' mine' : ''),
           'aria-pressed': String(mine),
           title: option.userIds.map((id) => store.user(id).displayName).join(', '),
-          onclick: () => request('vote', { messageId: message.id, option: i }).catch(() => {}),
+          onclick: () => request('vote', { messageId: message.id, option: i }).then((r) => { if (r.message) VG.social.patch(message.id, r.message); }).catch(() => {}),
         }, el('span', { class: 'poll-text', text: (mine ? '✓ ' : '') + option.text }), el('b', { text: voters ? `${share}%` : '' }));
         node.style.setProperty('--share', `${share}%`);
         return node;

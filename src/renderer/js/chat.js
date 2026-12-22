@@ -24,6 +24,7 @@
     if (!channel) return;
     VG.closePopover();
     VG.sidebar.closeDrawer();
+    VG.social.close();
     const changed = store.current !== channelId;
     // Список переключается на ту папку, где лежит открытый чат.
     if (store.space !== null && !store.inSpace(store.space).includes(channel)) store.space = null;
@@ -176,7 +177,7 @@
 
   function isWatching(channelId) {
     // list-view — телефон показывает список чатов, переписки на экране нет
-    return store.current === channelId && document.hasFocus() && !document.hidden && nearBottom()
+    return store.current === channelId && !VG.social.visible() && document.hasFocus() && !document.hidden && nearBottom()
       && !(document.body.classList.contains('list-view') && window.matchMedia('(max-width: 700px)').matches);
   }
 
@@ -386,6 +387,9 @@
       message.file ? (message.media === 'voice' ? VG.extras.voicePlayer(message)
         : message.media === 'circle' ? VG.extras.circlePlayer(message) : attachment(message.file)) : null,
       inline ? null : el('div', { class: 'msg-foot' }, reactions(message), meta),
+      typeof message.comments === 'number' ? el('button', {
+        type: 'button', class: 'comments-line', onclick: () => VG.social.comments(message, store.canManage(channel)),
+      }, icon('message', 16), message.comments ? `${message.comments} ${VG.plural(message.comments, 'комментарий', 'комментария', 'комментариев')}` : 'Комментировать') : null,
       actions(message)));
   }
 
@@ -498,7 +502,7 @@
         const author = store.user(message.userId);
         items.push({
           key: 'm' + message.id,
-          sig: JSON.stringify([message.poll, message.userId === store.me.id && message.id <= (channel.peerReadId || 0), message.text, message.editedAt, message.reactions, message.replyTo, message.file?.id, shape,
+          sig: JSON.stringify([message.poll, message.comments, message.userId === store.me.id && message.id <= (channel.peerReadId || 0), message.text, message.editedAt, message.reactions, message.replyTo, message.file?.id, shape,
             author.displayName, author.color, author.avatarFileId, store.canDeleteMessage(message), net.endpoint?.url,
             message.replyTo ? store.user(message.replyTo.userId).displayName : '']),
           make: () => {
@@ -542,7 +546,7 @@
       const peer = store.dmPeer(channel);
       return peer.status ? `${VG.seen(peer)} · ${peer.status}` : VG.seen(peer);
     }
-    if (channel.kind === 'channel') return `подписчиков: ${channel.count}`;
+    if (channel.kind === 'channel') return `${channel.count} ${VG.plural(channel.count, 'подписчик', 'подписчика', 'подписчиков')}`;
     const online = channel.members.filter((id) => store.user(id).online).length;
     return `участников: ${channel.count}, в сети: ${online}`;
   }
@@ -578,7 +582,7 @@
       ...VG.sidebar.prefEntries(channel),
       channel.kind !== 'dm' && store.canManage(channel) && ['users', 'Пригласить', () => VG.extras.invite(channel)],
       channel.kind !== 'dm' && store.canManage(channel) && ['plus', 'Добавить бота', () => VG.dialogs.addBot(channel)],
-      store.owns(channel) && ['server', channel.private ? 'Сделать открытой' : 'Сделать закрытой', () => net.request('set_private', { channelId: channel.id, value: !channel.private }).catch((e) => VG.toast(e.message, 'error'))],
+      store.owns(channel) && !channel.pageOf && ['server', channel.private ? 'Сделать открытой' : 'Сделать закрытой', () => net.request('set_private', { channelId: channel.id, value: !channel.private }).catch((e) => VG.toast(e.message, 'error'))],
       ...VG.dialogs.exits(channel),
     ])));
   }
@@ -626,5 +630,5 @@
   VG.onRender('feed', renderFeed);
   VG.onRender('header', renderHeader);
   VG.onRender('typing', renderTyping);
-  VG.chat = { init, open, loadHistory, catchUp, jumpTo, markRead, isWatching, toBottom, forget };
+  VG.chat = { init, attachment, open, loadHistory, catchUp, jumpTo, markRead, isWatching, toBottom, forget };
 })(window.VG);

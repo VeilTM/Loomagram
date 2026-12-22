@@ -504,7 +504,8 @@
       el('p', { class: 'hint', text: 'Подарки' }),
       grid,
     ];
-    const actions = userId === store.me?.id ? [] : [button('Подарить', 'btn-primary', () => { dialog.close(); shop(userId); })];
+    const page = button('Страница', '', () => { dialog.close(); VG.social.openPage(userId); });
+    const actions = userId === store.me?.id ? [page] : [page, button('Подарить', 'btn-primary', () => { dialog.close(); shop(userId); })];
     const dialog = modal({ title: 'Профиль', body, actions });
     try {
       const { gifts } = await net.request('user_gifts', { userId });

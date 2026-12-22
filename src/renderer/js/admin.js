@@ -77,7 +77,7 @@
 
   /* ---------- жалоба ---------- */
 
-  function report(userId, message, story) {
+  function report(userId, message, story, remark) {
     const user = store.user(userId);
     const reason = el('select', { 'aria-label': 'Причина' },
       REASONS.map(([value, text]) => el('option', { value, text })));
@@ -85,7 +85,7 @@
     const send = button('Отправить жалобу', 'btn-danger', async () => {
       send.disabled = true;
       try {
-        await request('report', { userId, messageId: message?.id, storyId: story?.id, reason: reason.value, comment: comment.value.trim() });
+        await request('report', { userId, messageId: message?.id, storyId: story?.id, commentId: remark?.id, reason: reason.value, comment: comment.value.trim() });
         dialog.close();
         VG.toast('Жалоба отправлена');
       } catch {
@@ -93,12 +93,12 @@
       }
     });
     const dialog = modal({
-      title: story ? 'Пожаловаться на историю' : message ? 'Пожаловаться на сообщение' : `Пожаловаться на ${user.displayName}`,
+      title: remark ? 'Пожаловаться на комментарий' : story ? 'Пожаловаться на историю' : message ? 'Пожаловаться на сообщение' : `Пожаловаться на ${user.displayName}`,
       body: [
-        message ? el('blockquote', { class: 'ticket-quote', text: store.preview(message) }) : null,
+        message || remark ? el('blockquote', { class: 'ticket-quote', text: remark ? remark.text : store.preview(message) }) : null,
         el('label', { class: 'field' }, 'Причина', reason),
         el('label', { class: 'field' }, 'Комментарий', comment),
-        el('p', { class: 'hint', text: story ? 'Команда сервера увидит эту историю.' : message ? 'Команда сервера увидит это сообщение.' : 'Личную переписку команда не видит: опишите, что случилось.' }),
+        el('p', { class: 'hint', text: remark ? 'Команда сервера увидит этот комментарий.' : story ? 'Команда сервера увидит эту историю.' : message ? 'Команда сервера увидит это сообщение.' : 'Личную переписку команда не видит: опишите, что случилось.' }),
       ],
       actions: [button('Отмена', 'btn-ghost', () => dialog.close()), send],
     });
@@ -125,6 +125,7 @@
       el('header', {}, person(r.targetId),
         el('span', { class: 'admin-tag', text: REASONS.find(([v]) => v === r.reason)?.[1] || r.reason })),
       r.messageId ? el('blockquote', { class: 'ticket-quote', text: r.text || `Файл: ${r.fileName || 'без названия'}` }) : null,
+      r.commentId ? el('blockquote', { class: 'ticket-quote', text: `Комментарий: ${r.text}` }) : null,
       r.storyId ? el('blockquote', { class: 'ticket-quote', text: `История${r.text ? ': ' + r.text : ''}` }) : null,
       r.storyFile ? VG.net.fileSrc(r.storyFile.mime.startsWith('video/') ? el('video', { class: 'lightbox', controls: true }) : el('img', { class: 'lightbox', alt: 'Файл истории' }), r.storyFile) : null,
       r.comment ? el('p', { text: r.comment }) : null,
@@ -132,7 +133,7 @@
       open
         ? el('footer', {},
           act('dismiss', 'Отклонить', 'btn-ghost'),
-          r.messageId ? act('delete_message', 'Удалить сообщение', '') : r.storyId ? act('delete_message', 'Удалить историю', '') : null,
+          r.messageId ? act('delete_message', 'Удалить сообщение', '') : r.storyId ? act('delete_message', 'Удалить историю', '') : r.commentId ? act('delete_message', 'Удалить комментарий', '') : null,
           act('ban', r.category ? 'Бан навсегда' : 'Заблокировать', 'btn-danger',
             `Заблокировать ${store.user(r.targetId).displayName}${r.category ? ' навсегда' : ''}?`))
         : el('p', { class: 'hint', text: `Решено: ${ACTIONS[r.action] || r.action}, ${r.note ? 'автоматически' : store.user(r.resolvedBy).displayName}` }),

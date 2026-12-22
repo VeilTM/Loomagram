@@ -23,7 +23,7 @@ fn public_report(r: &Row) -> Value {
         "id": r.int("id"), "reporterId": r.val("reporter_id"), "targetId": r.val("target_id"), "messageId": r.val("message_id"),
         "text": r.val("text"), "fileName": r.val("file_name"), "reason": r.val("reason"), "comment": r.val("comment"),
         "status": r.val("status"), "action": r.val("action"), "resolvedBy": r.val("resolved_by"), "createdAt": r.val("created_at"),
-        "note": r.val("note"), "category": r.val("category"), "storyId": r.val("story_id"),
+        "note": r.val("note"), "category": r.val("category"), "storyId": r.val("story_id"), "commentId": r.val("comment_id"),
     })
 }
 
@@ -135,6 +135,9 @@ impl Ctx {
                 self.drop_story(&story)?;
             }
         }
+        if let (true, Some(id)) = (action == "delete_message" || forever, report.opt_int("comment_id")) {
+            self.drop_comment(id)?;
+        }
         self.db.run(
             "UPDATE reports SET status = 'closed', action = ?, resolved_by = ?, note = ? WHERE id = ?",
             p![action, staff.int("id"), note, report.int("id")],
@@ -160,7 +163,7 @@ pub fn handle(ctx: &Arc<Ctx>, conn: &Arc<Conn>, t: &str, req: &Value) -> Option<
             let message_id = get(req, "messageId");
             if !message_id.is_null() {
                 // Жаловаться можно только на то, что человек видит сам: копия уйдёт команде.
-                let (m, _) = ctx.require_message(uid, message_id)?;
+                let (m, _) = ctx.reachable_message(uid, message_id)?;
                 check(m.int("user_id") == target.int("id"), "Это сообщение другого человека")?;
                 // Зашифрованное сервер прочитать не может: текст присылает тот, кто жалуется, и проверить его нечем.
                 if crate::model::sealed(&m) {
@@ -179,18 +182,24 @@ pub fn handle(ctx: &Arc<Ctx>, conn: &Arc<Conn>, t: &str, req: &Value) -> Option<
             };
             check(story.as_ref().map_or(true, |s| s.int("user_id") == target.int("id")), "Это история другого человека")?;
             let sid = story.as_ref().map(|s| s.int("id"));
+            let remark = match get(req, "commentId") {
+                Value::Null => None,
+                id => Some(ctx.visible_comment(uid, id)?),
+            };
+            check(remark.as_ref().map_or(true, |c| c.int("user_id") == target.int("id")), "Это комментарий другого человека")?;
+            let kid = remark.as_ref().map(|c| c.int("id"));
             let mid = message.as_ref().map(|m| m.int("id"));
             let same = ctx.db.get(
-                "SELECT 1 AS x FROM reports WHERE status = 'open' AND reporter_id = ? AND target_id = ? AND message_id IS ? AND story_id IS ?",
-                p![uid, target.int("id"), mid, sid],
+                "SELECT 1 AS x FROM reports WHERE status = 'open' AND reporter_id = ? AND target_id = ? AND message_id IS ? AND story_id IS ? AND comment_id IS ?",
+                p![uid, target.int("id"), mid, sid, kid],
             )?;
             check(same.is_none(), "Такая жалоба уже отправлена")?;
             check_s(ctx.report_limit.hit(&uid.to_string()), "Слишком много жалоб. Попробуйте позже", 429)?;
-            let text = sealed_text.clone().unwrap_or_else(|| message.as_ref().or(story.as_ref()).map_or(String::new(), |m| m.str("text").to_string()));
+            let text = sealed_text.clone().unwrap_or_else(|| message.as_ref().or(story.as_ref()).or(remark.as_ref()).map_or(String::new(), |m| m.str("text").to_string()));
             ctx.db.run(
-                "INSERT INTO reports (reporter_id, target_id, message_id, text, file_name, reason, comment, created_at, unverified, story_id)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                p![uid, target.int("id"), mid, text, file_name, reason.unwrap(), note, now_ms(), sealed_text.is_some(), sid],
+                "INSERT INTO reports (reporter_id, target_id, message_id, text, file_name, reason, comment, created_at, unverified, story_id, comment_id)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                p![uid, target.int("id"), mid, text, file_name, reason.unwrap(), note, now_ms(), sealed_text.is_some(), sid, kid],
             )?;
             ctx.admin_changed();
             if let Some(a) = ctx.assistant.get() {

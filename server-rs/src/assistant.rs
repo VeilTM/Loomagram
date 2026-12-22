@@ -278,10 +278,10 @@ impl Assistant {
         let (earlier, subject) = subject;
         let mut decision = self.ask(REPORT, schema(json!({"action": {"type": "string", "enum": ACTIONS}, "reason": {"type": "string"}})), subject).await?;
         let action = decision["action"].as_str().unwrap_or("").to_string();
-        if !ACTIONS.contains(&action.as_str()) || (action == "delete_message" && row.is_null("message_id")) {
+        if !ACTIONS.contains(&action.as_str()) || (action == "delete_message" && row.is_null("message_id") && row.is_null("comment_id")) {
             return Err(Fail::Form);
         }
-        if !row.is_null("message_id") && INSULT.is_match(row.str("text")).unwrap_or(false) {
+        if !(row.is_null("message_id") && row.is_null("comment_id")) && INSULT.is_match(row.str("text")).unwrap_or(false) {
             let floor = if earlier > 0 { "ban" } else { "delete_message" };
             let rank = |a: &str| ACTIONS.iter().position(|x| *x == a).unwrap_or(0);
             if rank(&action) < rank(floor) {

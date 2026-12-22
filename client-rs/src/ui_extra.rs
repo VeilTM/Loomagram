@@ -4,9 +4,9 @@ use crate::{
     app::{App, Pend},
     state::{flag, int, text},
     theme,
-    ui_dialogs::modal,
+    ui_dialogs::{modal, modal_small},
     ui_kit::{self, Icon, Look},
-    ui_side::avatar,
+    ui_side::entry,
 };
 use chrono::{Duration, Local, NaiveDateTime, TimeZone};
 use eframe::egui::{self, Key, RichText};
@@ -20,8 +20,6 @@ pub enum Extra {
     Invite { channel: i64, code: String },
     Bots { list: Vec<Value>, name: String, handle: String },
     BotKey { handle: String, token: String },
-    /// Профиль человека: кто, и его подарки.
-    Profile { user: i64, gifts: Vec<Value> },
     /// Магазин: ответ сервера, вкладка, кому дарим, номер заказа в ожидании ссылки.
     Shop { data: Value, tab: u8, to: Option<i64>, order: Option<i64>, asked: f64, promo: String },
     /// Команды и описание бота: по строке «команда - описание».
@@ -41,7 +39,7 @@ pub enum Extra {
     Volumes,
 }
 
-/// Значок платной галочки: круг цвета бренда с белой отметкой.
+/// Значок платной галочки.
 pub fn badge(ui: &mut egui::Ui, size: f32) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
     paint_badge(ui.painter(), rect.center(), size);
@@ -50,7 +48,7 @@ pub fn badge(ui: &mut egui::Ui, size: f32) {
 /// Та же галочка там, где строка рисуется вручную (список чатов).
 pub fn paint_badge(p: &egui::Painter, c: egui::Pos2, k: f32) {
     p.circle_filled(c, k * 0.5, theme::ACCENT);
-    let stroke = egui::Stroke::new((k * 0.11).max(1.5), theme::ACCENT_INK);
+    let stroke = egui::Stroke::new((k * 0.11).max(1.5_f32), theme::ACCENT_INK);
     p.line_segment([c + egui::vec2(-0.2 * k, 0.02 * k), c + egui::vec2(-0.05 * k, 0.17 * k)], stroke);
     p.line_segment([c + egui::vec2(-0.05 * k, 0.17 * k), c + egui::vec2(0.22 * k, -0.15 * k)], stroke);
 }
@@ -83,24 +81,6 @@ fn parse_when(input: &str) -> Option<i64> {
     Local.from_local_datetime(&naive).earliest().map(|d| d.timestamp_millis())
 }
 
-/// Строка списка с аватаркой; возвращает нажатие по ней.
-fn person(ui: &mut egui::Ui, name: &str, note: &str, color: egui::Color32) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 48.0), egui::Sense::click());
-    if response.hovered() {
-        ui.painter().rect_filled(rect, 10.0, theme::HOVER);
-    }
-    let square = egui::Rect::from_min_size(rect.min + egui::vec2(6.0, 4.0), egui::vec2(40.0, 40.0));
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(square));
-    avatar(&mut child, 40.0, name, color, None, false);
-    let painter = ui.painter().with_clip_rect(rect);
-    let y = if note.is_empty() { 15.0 } else { 6.0 };
-    painter.text(rect.min + egui::vec2(56.0, y), egui::Align2::LEFT_TOP, name, egui::FontId::new(14.5, theme::bold()), theme::TEXT);
-    if !note.is_empty() {
-        painter.text(rect.min + egui::vec2(56.0, 26.0), egui::Align2::LEFT_TOP, note, egui::FontId::proportional(12.5), theme::MUTED);
-    }
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
 impl App {
     /// Добавляет к отправляемому срок жизни и время отправки, выбранные для чата.
     pub fn send_options(&mut self, channel: i64, data: &mut Value) {
@@ -118,11 +98,6 @@ impl App {
     pub fn open_bots(&mut self) {
         self.dialogs.extra = Some(Extra::Bots { list: vec![], name: String::new(), handle: String::new() });
         self.request("my_bots", json!({}), Pend::Bots);
-    }
-
-    pub fn open_profile(&mut self, user: i64) {
-        self.dialogs.extra = Some(Extra::Profile { user, gifts: vec![] });
-        self.request("user_gifts", json!({ "userId": user }), Pend::UserGifts);
     }
 
     pub fn open_media(&mut self, channel: i64) {
@@ -183,7 +158,7 @@ impl App {
                 if ui_kit::row(ui, Icon::UserPlus, "Приглашение", theme::TEXT) {
                     self.open_invite(id, false);
                 }
-                if ui_kit::row(ui, Icon::Smile, "Добавить бота", theme::TEXT) {
+                if ui_kit::row(ui, Icon::Plus, "Добавить бота", theme::TEXT) {
                     self.dialogs.extra = Some(Extra::AddBot(id));
                 }
             }
@@ -197,7 +172,7 @@ impl App {
         } else {
             let peer = self.data.peer(channel);
             if peer != me {
-                if ui_kit::row(ui, Icon::Bookmark, "Подарить подарок или галочку", theme::TEXT) {
+                if ui_kit::row(ui, Icon::Gift, "Подарить подарок или галочку", theme::TEXT) {
                     self.open_shop(Some(peer));
                 }
                 let blocked = self.data.blocked.contains(&peer);
@@ -239,7 +214,7 @@ impl App {
                             let admin = channel["admins"].as_array().map_or(false, |a| a.iter().any(|x| x.as_i64() == Some(user)));
                             let role = if user == creator { "создатель" } else if admin { "администратор" } else { "" };
                             let color = theme::color(self.data.users.get(&user).and_then(|u| u.get("color")).and_then(Value::as_str));
-                            let response = person(ui, &self.data.user_name(user), role, color);
+                            let response = entry(ui, &self.data.user_name(user), role, Some((color, None)));
                             if response.clicked() && user != me {
                                 then = Some(Box::new(move |app| app.request("open_dm", json!({ "userId": user }), Pend::Open)));
                             }
@@ -262,9 +237,9 @@ impl App {
             Extra::Invite { channel, code } => {
                 let id = *channel;
                 let full = format!("vg+{code}");
-                crate::ui_dialogs::modal_small(ctx, "Приглашение", &mut open, |ui| {
+                modal_small(ctx, "Приглашение", &mut open, |ui| {
                     ui.label(RichText::new("Отправьте этот код человеку: он вставит его в «Найти группы и каналы».").color(theme::SOFT));
-                    ui.label(RichText::new(&full).monospace().size(17.0));
+                    ui.label(RichText::new(&full).monospace().size(16.0));
                     if ui_kit::primary(ui, "Скопировать", true) {
                         crate::platform::copy(&full);
                         then = Some(Box::new(|app| app.toast("Код скопирован")));
@@ -314,70 +289,6 @@ impl App {
                     }
                 });
             }
-            Extra::Profile { user, gifts } => {
-                let user = *user;
-                let info = self.data.users.get(&user).cloned().unwrap_or(Value::Null);
-                let name = self.data.user_name(user);
-                let color = theme::color(info.get("color").and_then(Value::as_str));
-                let image = self.avatar_file(user);
-                let me = self.data.me_id();
-                let mut gift_to = false;
-                let mut write = false;
-                let mut media = false;
-                let dm = self.data.channels.iter().find(|c| text(c, "kind") == "dm" && self.data.peer(c) == user).map(|c| int(c, "id"));
-                modal(ctx, "Профиль", &mut open, |ui| {
-                    ui.horizontal(|ui| {
-                        avatar(ui, 64.0, &name, color, image, false);
-                        ui.vertical(|ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new(&name).size(19.0).family(theme::bold()));
-                                if flag(&info, "badge") {
-                                    badge(ui, 18.0);
-                                }
-                            });
-                            ui.label(RichText::new(format!("@{}", text(&info, "username"))).color(theme::MUTED));
-                            if !text(&info, "status").is_empty() {
-                                ui.add(egui::Label::new(RichText::new(text(&info, "status")).color(theme::SOFT)).wrap());
-                            }
-                        });
-                    });
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        if user != me {
-                            write = ui.button("Написать").clicked();
-                        }
-                        if dm.is_some() {
-                            media = ui.button("Медиа и файлы").clicked();
-                        }
-                    });
-                    ui_kit::caption(ui, "Подарки");
-                    if gifts.is_empty() {
-                        ui.label(RichText::new("Подарков пока нет").color(theme::MUTED));
-                    }
-                    egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            for g in gifts.iter() {
-                                let id = g.get("gift").and_then(Value::as_str).unwrap_or("");
-                                let tip = format!("{} №{} из {}", text(g, "name"), int(g, "serial"), int(g, "supply"));
-                                crate::gift_art::tile(ui, 76.0, id, theme::color(g.get("color").and_then(Value::as_str)), int(g, "serial"), true).on_hover_text(tip);
-                            }
-                        });
-                    });
-                    if user != me && ui_kit::primary(ui, "Подарить", true) {
-                        gift_to = true;
-                    }
-                });
-                if gift_to {
-                    then = Some(Box::new(move |app| app.open_shop(Some(user))));
-                }
-                if write {
-                    open = false;
-                    then = Some(Box::new(move |app| app.request("open_dm", json!({ "userId": user }), Pend::Open)));
-                }
-                if let (true, Some(channel)) = (media, dm) {
-                    then = Some(Box::new(move |app| app.open_media(channel)));
-                }
-            }
             Extra::Shop { data, tab, to, order, asked, promo } => {
                 let now = ctx.input(|i| i.time);
                 let waiting = *order;
@@ -420,10 +331,10 @@ impl App {
                     if to.is_none() {
                         // промокод с эфира: открывается в назначенный момент, получают самые быстрые
                         ui.horizontal(|ui| {
-                            let field = ui.add(egui::TextEdit::singleline(promo).hint_text("Промокод с эфира").desired_width(240.0).char_limit(24));
+                            let field = ui.allocate_ui(egui::vec2(240.0, theme::TAP), |ui| ui_kit::field(ui, promo, "Промокод с эфира")).inner;
                             let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                            if (ui.button("Получить").clicked() || enter) && !promo.trim().is_empty() {
-                                redeem = Some(promo.clone());
+                            if (ui_kit::soft(ui, "Получить").clicked() || enter) && !promo.trim().is_empty() {
+                                redeem = Some(promo.trim().chars().take(24).collect());
                             }
                         });
                     }
@@ -441,28 +352,28 @@ impl App {
                             } else {
                                 format!("Переведите {rub} ₽ на карту {transfer}. В сообщении к переводу напишите @{nick}: покупка придёт сама через минуту.")
                             };
-                            ui.add(egui::Label::new(RichText::new(line).color(theme::SOFT).size(13.5)).wrap());
+                            ui.add(egui::Label::new(RichText::new(line).color(theme::SOFT).size(13.0)).wrap());
                             if donation {
                                 // сумма и сообщение подставляются в ссылку; если страница их не понимает, сообщение можно скопировать
                                 let sep = if transfer.contains('?') { '&' } else { '?' };
-                                if ui.button("Открыть страницу доната").clicked() {
+                                if ui_kit::soft(ui, "Открыть страницу доната").clicked() {
                                     open_page = Some(format!("{transfer}{sep}amount={rub}&currency=RUB&message=%40{nick}"));
                                 }
-                                if ui.button(format!("Скопировать сообщение @{nick}")).clicked() {
+                                if ui_kit::soft(ui, &format!("Скопировать сообщение @{nick}")).clicked() {
                                     copy_text = Some(format!("@{nick}"));
                                 }
-                            } else if ui.button("Скопировать номер карты").clicked() {
+                            } else if ui_kit::soft(ui, "Скопировать номер карты").clicked() {
                                 copy_text = Some(transfer.clone());
                             }
                         }
-                        if waiting.is_some() {
+                        if waiting.is_some() || !(card || crypto) {
                             return;
                         }
                         ui.horizontal(|ui| {
-                            if card && ui.button("Картой").clicked() {
+                            if card && ui_kit::soft(ui, "Картой").clicked() {
                                 buy = Some((kind, item.to_string(), "card"));
                             }
-                            if crypto && ui.button("Криптой").clicked() {
+                            if crypto && ui_kit::soft(ui, "Криптой").clicked() {
                                 buy = Some((kind, item.to_string(), "crypto"));
                             }
                         });
@@ -498,14 +409,14 @@ impl App {
                             for g in &mine {
                                 gift_card(ui, g, Some(format!("{} · №{} из {}", text(g, "rarity"), int(g, "serial"), int(g, "supply"))));
                                 if to.is_some() {
-                                    if ui.button(format!("Подарить {}", who.as_deref().unwrap_or(""))).clicked() {
+                                    if ui_kit::soft(ui, &format!("Подарить {}", who.as_deref().unwrap_or(""))).clicked() {
                                         give = Some(int(g, "id"));
                                     }
                                 }
                                 ui.separator();
                             }
                             if to.is_none() && !mine.is_empty() {
-                                ui.label(RichText::new("Чтобы передарить, откройте чат с человеком и выберите «Подарить подарок».").color(theme::MUTED).size(12.5));
+                                ui.label(RichText::new("Чтобы передарить, откройте чат с человеком и выберите «Подарить подарок».").color(theme::MUTED).size(12.0));
                             }
                         }
                     });
@@ -540,10 +451,10 @@ impl App {
             Extra::BotEdit { id, handle, commands, about } => {
                 let (id, title) = (*id, format!("Бот @{handle}"));
                 modal(ctx, &title, &mut open, |ui| {
-                    ui.label(RichText::new("Описание видят в пустом чате с ботом").color(theme::MUTED).size(12.0));
-                    ui.add(egui::TextEdit::multiline(about).desired_rows(2).desired_width(f32::INFINITY).hint_text("Что умеет бот"));
-                    ui.label(RichText::new("Команды: по одной в строке, «команда - описание»").color(theme::MUTED).size(12.0));
-                    ui.add(egui::TextEdit::multiline(commands).desired_rows(6).desired_width(f32::INFINITY).hint_text("start - Начать\nhelp - Помощь"));
+                    ui_kit::caption(ui, "Описание видят в пустом чате с ботом");
+                    ui_kit::text_area(ui, about, "Что умеет бот", 2, 1000);
+                    ui_kit::caption(ui, "Команды: по одной в строке, «команда - описание»");
+                    ui_kit::text_area(ui, commands, "start - Начать\nhelp - Помощь", 6, 10000);
                     if ui_kit::primary(ui, "Сохранить", true) {
                         let list: Vec<Value> = commands
                             .lines()
@@ -564,7 +475,7 @@ impl App {
             }
             Extra::BotKey { handle, token } => {
                 let title = format!("Ключ @{handle}");
-                modal(ctx, &title, &mut open, |ui| {
+                modal_small(ctx, &title, &mut open, |ui| {
                     ui.label(RichText::new("Показывается один раз. С этим ключом бот входит на сервер, никому его не передавайте.").color(theme::SOFT));
                     ui.add(egui::Label::new(RichText::new(token.as_str()).monospace().size(13.0)).wrap());
                     if ui_kit::primary(ui, "Скопировать", true) {
@@ -584,7 +495,7 @@ impl App {
                     egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
                         for (user, name, username) in &bots {
                             let user = *user;
-                            if person(ui, name, &format!("@{username}"), theme::color(None)).clicked() {
+                            if entry(ui, name, &format!("@{username}"), Some((theme::color(None), None))).clicked() {
                                 then = Some(Box::new(move |app| {
                                     app.quiet("add_bot", json!({ "channelId": id, "userId": user }));
                                     app.dialogs.extra = None;
@@ -597,10 +508,10 @@ impl App {
             Extra::Ttl(channel) => {
                 let id = *channel;
                 let current = self.ttl.get(&id).copied().unwrap_or(0);
-                crate::ui_dialogs::modal_small(ctx, "Исчезающие сообщения", &mut open, |ui| {
+                modal_small(ctx, "Исчезающие сообщения", &mut open, |ui| {
                     ui.label(RichText::new("Новые сообщения сами удалятся у всех через выбранное время.").color(theme::SOFT));
                     for (value, label) in TTL {
-                        if ui_kit::row(ui, if value == current { Icon::Check } else { Icon::Trash }, label, theme::TEXT) {
+                        if ui_kit::choice(ui, label, value == current) {
                             then = Some(Box::new(move |app| {
                                 if value == 0 {
                                     app.ttl.remove(&id);
@@ -615,7 +526,7 @@ impl App {
             }
             Extra::Schedule { channel, when } => {
                 let id = *channel;
-                crate::ui_dialogs::modal_small(ctx, "Отправить позже", &mut open, |ui| {
+                modal_small(ctx, "Отправить позже", &mut open, |ui| {
                     ui.label(RichText::new("Сообщение уйдёт в указанное время, даже если вы закроете приложение.").color(theme::SOFT));
                     ui.horizontal_wrapped(|ui| {
                         for (label, ahead) in [("Через час", Duration::hours(1)), ("Через 3 часа", Duration::hours(3)), ("Через сутки", Duration::days(1))] {
@@ -647,9 +558,10 @@ impl App {
                             ui.horizontal(|ui| {
                                 ui.vertical(|ui| {
                                     ui.set_max_width(280.0);
+                                    ui.spacing_mut().item_spacing.y = 0.0;
                                     let body = text(item, "text");
                                     ui.add(egui::Label::new(if body.is_empty() { "Вложение" } else { body }).truncate());
-                                    ui.label(RichText::new(fmt_full(int(item, "sendAt"))).size(12.5).color(theme::MUTED));
+                                    ui.label(RichText::new(fmt_full(int(item, "sendAt"))).size(12.0).color(theme::MUTED));
                                 });
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     if ui_kit::icon_button(ui, Icon::Trash, 34.0, Look::Ghost).on_hover_text("Отменить отправку").clicked() {
@@ -685,7 +597,7 @@ impl App {
                     ui.horizontal_wrapped(|ui| {
                         for (m, uri) in items.iter().zip(&thumbs) {
                             if let Some(uri) = uri {
-                                let picture = egui::Image::new(uri.clone()).fit_to_exact_size(egui::vec2(116.0, 116.0)).maintain_aspect_ratio(false).rounding(10.0).sense(egui::Sense::click());
+                                let picture = egui::Image::new(uri.clone()).fit_to_exact_size(egui::vec2(116.0, 116.0)).maintain_aspect_ratio(false).rounding(theme::ROUND_ROW).sense(egui::Sense::click());
                                 if ui.add(picture).on_hover_text("Нажмите, чтобы сохранить").clicked() {
                                     save = Some(m["file"].clone());
                                 }
@@ -705,10 +617,10 @@ impl App {
                             ui.label(RichText::new(title).family(theme::bold()));
                             ui.horizontal(|ui| {
                                 ui.label(RichText::new(date.clone()).color(theme::MUTED).size(13.0));
-                                if video && ui.button("Смотреть").clicked() {
+                                if video && ui_kit::soft(ui, "Смотреть").clicked() {
                                     watch = Some(file.clone());
                                 }
-                                if ui.button("Сохранить").clicked() {
+                                if ui_kit::soft(ui, "Сохранить").clicked() {
                                     save = Some(file.clone());
                                 }
                             });
@@ -720,7 +632,7 @@ impl App {
                             ui.separator();
                         }
                     }
-                    if more && ui.button("Показать ещё").clicked() {
+                    if more && ui_kit::soft(ui, "Показать ещё").clicked() {
                         older = items.last().map(|m| int(m, "id"));
                     }
                 });
@@ -744,7 +656,7 @@ impl App {
                     egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
                         for (id, title) in &chats {
                             let id = *id;
-                            if person(ui, title, "", theme::color(None)).clicked() {
+                            if entry(ui, title, "", Some((theme::color(None), None))).clicked() {
                                 then = Some(Box::new(move |app| {
                                     app.request("forward", json!({ "messageId": message, "channelId": id }), Pend::Send);
                                     app.dialogs.extra = None;
@@ -758,12 +670,12 @@ impl App {
             Extra::Switcher(query) => {
                 let needle = query.trim().to_lowercase();
                 let chats: Vec<(i64, String)> = self.data.channels.iter().map(|c| (int(c, "id"), self.data.title(c))).filter(|(_, t)| t.to_lowercase().contains(&needle)).take(12).collect();
-                modal(ctx, "Перейти к чату", &mut open, |ui| {
+                modal_small(ctx, "Перейти к чату", &mut open, |ui| {
                     let field = ui_kit::field(ui, query, "Название или имя");
                     let mut pick = (field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))).then(|| chats.first().map(|c| c.0)).flatten();
                     field.request_focus();
                     for (id, title) in &chats {
-                        if person(ui, title, "", theme::color(None)).clicked() {
+                        if entry(ui, title, "", Some((theme::color(None), None))).clicked() {
                             pick = Some(*id);
                         }
                     }
@@ -777,9 +689,9 @@ impl App {
             }
             Extra::ClearDm(channel) => {
                 let id = *channel;
-                crate::ui_dialogs::modal_small(ctx, "Удалить чат у себя?", &mut open, |ui| {
+                modal_small(ctx, "Удалить чат у себя?", &mut open, |ui| {
                     ui.label("Переписка пропадёт только у вас, у собеседника она останется. Вернуть её нельзя.");
-                    if ui_kit::primary(ui, "Удалить", true) {
+                    if ui_kit::danger(ui, "Удалить") {
                         then = Some(Box::new(move |app| {
                             app.quiet("clear_dm", json!({ "channelId": id }));
                             app.selected = None;
@@ -790,7 +702,7 @@ impl App {
             }
             Extra::Look => {
                 let mut settings = self.settings.clone();
-                modal(ctx, "Оформление и звук", &mut open, |ui| {
+                modal_small(ctx, "Оформление и звук", &mut open, |ui| {
                     ui_kit::caption(ui, "Фон переписки");
                     ui.horizontal_wrapped(|ui| {
                         for (value, label) in [(0, "Без фона"), (1, "Значки"), (2, "Точки"), (3, "Клетка")] {
@@ -840,9 +752,9 @@ impl App {
             Extra::Block(user) => {
                 let user = *user;
                 let title = format!("Заблокировать {}?", self.data.user_name(user));
-                modal(ctx, &title, &mut open, |ui| {
+                modal_small(ctx, &title, &mut open, |ui| {
                     ui.label("Этот человек не сможет писать вам в личку и звонить. В общих группах всё останется как есть.");
-                    if ui_kit::primary(ui, "Заблокировать", true) {
+                    if ui_kit::danger(ui, "Заблокировать") {
                         then = Some(Box::new(move |app| {
                             app.quiet("set_block", json!({ "userId": user, "value": true }));
                             app.dialogs.extra = None;

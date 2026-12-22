@@ -18,6 +18,7 @@ mod notify;
 mod promo;
 mod raffle;
 mod shop;
+mod social;
 mod stories;
 mod ui;
 mod util;
