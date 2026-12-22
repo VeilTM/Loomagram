@@ -17,7 +17,7 @@ const POPULAR_MS: i64 = 30 * DAY_MS;
 const MEMBER: &str = "EXISTS (SELECT 1 FROM channel_members cm WHERE cm.channel_id = c.id AND cm.user_id = ?1)";
 
 /// В ленту идут личные страницы и каналы, создатель которых это разрешил.
-const IN_FEED: &str = "(c.page_of IS NOT NULL OR c.in_feed = 1)";
+const IN_FEED: &str = "c.page_of IS NOT NULL";
 /// Сколько свежих постов ранжируется во вкладке «Для вас».
 const CANDIDATES: i64 = 500;
 
@@ -244,7 +244,7 @@ impl Ctx {
         }
         let root = post.int("id");
         check_s(!channel.flag("private"), "Канал закрытый: его постами делиться нельзя", 403)?;
-        check_s(!channel.is_null("page_of") || channel.flag("in_feed"), "Этот канал не показывается в ленте: его постами делиться нельзя", 403)?;
+        check_s(!channel.is_null("page_of"), "Постами каналов делиться в ленте нельзя", 403)?;
         check(post.is_null("expires_at"), "Исчезающим постом поделиться нельзя")?;
         let extra: Value = post.opt_str("extra").and_then(|s| serde_json::from_str(s).ok()).unwrap_or(Value::Null);
         check(extra["poll"].is_null(), "Опросом поделиться нельзя: голоса остались бы у автора")?;
@@ -275,7 +275,7 @@ impl Ctx {
         Ok(json!({"message": message}))
     }
 
-    /// Кого почитать: открытые каналы и страницы, где есть посты и на которые человек ещё не подписан.
+    /// Кого почитать: страницы людей, где есть посты и на которые человек ещё не подписан.
     fn suggest(&self, uid: i64) -> R<Vec<Value>> {
         let rows = self.db.all(
             &format!(
@@ -318,7 +318,7 @@ impl Ctx {
     fn brief(&self, channel: &Row, uid: i64) -> R<Value> {
         let id = channel.int("id");
         Ok(json!({
-            "id": id, "name": self.channel_name(channel)?, "kind": "channel", "pageOf": channel.val("page_of"), "ownerId": channel.val("created_by"), "inFeed": channel.flag("in_feed"),
+            "id": id, "name": self.channel_name(channel)?, "kind": "channel", "pageOf": channel.val("page_of"), "ownerId": channel.val("created_by"),
             "count": self.member_ids(id)?.len(), "joined": self.is_member(id, uid)?,
         }))
     }
@@ -433,7 +433,14 @@ mod tests {
                 .1;
             db.run("INSERT INTO messages (channel_id, user_id, text, text_lower, created_at) VALUES (?, ?, 'x', 'x', ?)", p![id, owner, now - 1]).unwrap();
         }
-        db.run("UPDATE channels SET in_feed = 1 WHERE id IN (1, 2, 3, 4, 6)", p![]).unwrap();
+        // в ленте только страницы: каналы 1-4 и 6 делаем страницами, 7 остаётся обычным каналом
+        for id in [1i64, 2, 3, 4, 6] {
+            let name = format!("p{id}");
+            db.run("INSERT INTO users (id, username, username_lower, display_name, pass_salt, pass_hash, color, created_at) VALUES (?, ?, ?, ?, x'', x'', '#fff', 0)", p![10 + id, name.clone(), name.clone(), name]).unwrap();
+            db.run("UPDATE channels SET page_of = ? WHERE id = ?", p![10 + id, id]).unwrap();
+        }
+        db.run("INSERT INTO channels (name, kind, type, created_by, created_at, private) VALUES ('x', 'text', 'channel', 1, 0, 0)", p![]).unwrap();
+        db.run("INSERT INTO messages (channel_id, user_id, text, text_lower, created_at) VALUES (7, 1, 'x', 'x', ?)", p![now - 1]).unwrap();
         let ids = |uid: i64, tab: &str, author: Option<i64>| -> Vec<i64> {
             feed_rows(&db, uid, tab, author, "x", None, now).unwrap().0.iter().map(|r| r.int("id")).collect()
         };
@@ -449,9 +456,9 @@ mod tests {
         assert_eq!(ids(2, "videos", None), vec![1]);
         db.run("INSERT INTO comments (message_id, user_id, text, created_at) VALUES (1, 2, 'да', 0)", p![]).unwrap();
         assert_eq!(ids(2, "popular", None), vec![1, 5], "обсуждаемое выше свежего");
-        db.run("UPDATE channels SET in_feed = 0 WHERE id = 1", p![]).unwrap();
-        assert_eq!(ids(2, "popular", None), vec![5], "канал без разрешения в ленту не попадает");
-        db.run("UPDATE channels SET in_feed = 1 WHERE id = 1", p![]).unwrap();
+        db.run("UPDATE channels SET page_of = NULL WHERE id = 1", p![]).unwrap();
+        assert_eq!(ids(2, "popular", None), vec![5], "канал без страницы в ленту не попадает");
+        db.run("UPDATE channels SET page_of = 11 WHERE id = 1", p![]).unwrap();
         db.run("DELETE FROM reactions", p![]).unwrap();
         db.run("DELETE FROM comments", p![]).unwrap();
         // лайк поднимает весь канал: у постов 100 и 101 иначе всё поровну

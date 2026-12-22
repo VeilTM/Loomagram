@@ -89,7 +89,8 @@
   .social-head { padding: 0 8px; gap: 4px; }
   .social-head > .icon-btn:last-child { display: none; } /* есть стрелка назад */
   .social-head .tabs { min-width: 0; overflow-x: auto; scrollbar-width: none; }
-  .social-head .tabs button { flex: none; padding: 0 8px; }
+  .social-head .tabs button { flex: none; padding: 0 6px; }
+  .social-head .icon-btn { width: 32px; }
   .page-row .row { margin-left: 0; width: 100%; }
   .clip { padding: 0; }
   .clip-box { width: 100%; max-width: 100%; aspect-ratio: auto; }
@@ -101,7 +102,7 @@
 }
 
 /* уведомления, поиск, ответы */
-.social-head > .icon-btn:not(:last-child) { margin-left: auto; }
+.social-head > h1, .social-head > .tabs { margin-right: auto; }
 .social-head > .bell { position: relative; }
 .bell .badge { position: absolute; top: -2px; right: -4px; min-width: 16px; padding: 0 4px; font: 600 11px/16px var(--body); pointer-events: none; }
 .social-head > :last-child { margin-left: 0; }
@@ -153,3 +154,4 @@
 .device-row div { min-width: 0; display: flex; flex-direction: column; }
 .device-row b { font-weight: 600; overflow-wrap: anywhere; }
 .device-row span { color: var(--muted); font-size: 13px; }
+.suggest > p { margin: 0 0 8px; }

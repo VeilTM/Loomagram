@@ -186,3 +186,5 @@ input:focus, textarea:focus { border-color: var(--accent-text) !important; box-s
 .icon-btn.lock-warn { color: var(--danger); }
 .meta .unsealed { color: var(--danger); }
 .recovery-code { font: 600 18px/1.6 Consolas, monospace; text-align: center; user-select: all; word-spacing: 4px; }
+.menu-into { margin-left: auto; color: var(--muted); }
+.menu-back { color: var(--muted); }

@@ -237,14 +237,55 @@
     return button;
   }
 
-  function openDrawer() {
+  // Пункты разложены по разделам: внутри раздела только его кнопки и «Назад».
+  function openDrawer(group) {
     if (!store.me) return;
     const me = store.me;
+    const section = typeof group === 'string' ? group : ''; // из кнопки меню приходит событие
     const item = (iconName, text, run, danger, count) => el('button', {
       type: 'button',
       class: 'menu-item' + (danger ? ' danger' : ''),
       onclick: () => { closeDrawer(); run(); },
     }, icon(iconName, 20), el('span', { text }), count ? el('b', { class: 'menu-count', text: String(count) }) : null);
+    const into = (iconName, text, to) => el('button', { type: 'button', class: 'menu-item', onclick: () => openDrawer(to) },
+      icon(iconName, 20), el('span', { text }), el('span', { class: 'menu-into', text: '›', 'aria-hidden': 'true' }));
+    const host = VG.screens.mode() === 'host';
+    const sections = {
+      profile: ['Профиль', () => [
+        item('user', 'Мой профиль', () => VG.dialogs.profile()),
+        item('feed', 'Моя страница', () => VG.social.openPage(me.id)),
+        item('star', 'Подарки и галочка', () => VG.dialogs.shop()),
+        item('users', 'Пригласить друга', () => VG.alerts.invite())]],
+      chats: ['Чаты', () => [
+        item('users', 'Создать группу', () => VG.dialogs.createChat('group')),
+        item('megaphone', 'Создать канал', () => VG.dialogs.createChat('channel')),
+        item('search', 'Найти группу или канал', () => VG.dialogs.findChats()),
+        item('star', 'Избранное', () => openDm(me.id))]],
+      settings: ['Настройки', () => [
+        item('bell', 'Уведомления', () => VG.alerts.settings()),
+        item('edit', 'Оформление', () => VG.look.dialog()),
+        item('mic', 'Звонки', () => VG.voice.settings()),
+        item('lock', 'Шифрование', () => VG.encryption.settings()),
+        item('screen', 'Мои устройства', () => VG.devices.dialog()),
+        item('server', 'Мои боты', () => VG.dialogs.bots()),
+        autostartToggle(),
+        // на Linux значка в трее может не быть, и выйти было бы неоткуда
+        window.vibegram.platform === 'linux' ? item('power', 'Закрыть программу', () => window.vibegram.quit()) : null]],
+      server: ['Мой сервер', () => [
+        item('download', 'Резервная копия', () => VG.dialogs.backup()),
+        item('server', 'Доступ к моему ПК', () => VG.dialogs.serverPanel()),
+        item('mail', 'Почта для кодов', () => VG.dialogs.mailSetup())]],
+    };
+    const rows = section
+      ? [el('button', { type: 'button', class: 'menu-item menu-back', onclick: () => openDrawer('') }, el('span', { text: `‹  ${sections[section][0]}` })),
+        ...sections[section][1]()]
+      : [into('user', 'Профиль', 'profile'),
+        into('message', 'Чаты', 'chats'),
+        into('edit', 'Настройки', 'settings'),
+        host ? into('server', 'Мой сервер', 'server') : null,
+        item('message', 'Поддержка', () => VG.admin.support(), false, VG.admin.supportUnread() ? '!' : 0),
+        VG.admin.isStaff() ? item('warn', 'Администрирование', () => VG.admin.open(), false, VG.admin.pending()) : null,
+        item('exit', 'Выйти из аккаунта', () => VG.screens.logout(), true)];
     const drawer = $('drawer');
     clearTimeout(drawerTimer);
     drawer.classList.remove('closing');
@@ -255,29 +296,7 @@
         el('strong', { text: me.displayName }),
         el('span', { text: `@${me.username}` }),
         el('span', { text: net.status === 'online' ? `подключено ${VIA[net.endpoint?.via] || ''}` : 'переподключаюсь…' })),
-      item('user', 'Мой профиль', () => VG.dialogs.profile()),
-      item('feed', 'Моя страница', () => VG.social.openPage(me.id)),
-      item('users', 'Пригласить друга', () => VG.alerts.invite()),
-      item('users', 'Создать группу', () => VG.dialogs.createChat('group')),
-      item('megaphone', 'Создать канал', () => VG.dialogs.createChat('channel')),
-      item('search', 'Найти группу или канал', () => VG.dialogs.findChats()),
-      item('star', 'Избранное', () => openDm(me.id)),
-      item('star', 'Подарки и галочка', () => VG.dialogs.shop()),
-      item('server', 'Мои боты', () => VG.dialogs.bots()),
-      item('message', 'Поддержка', () => VG.admin.support(), false, VG.admin.supportUnread() ? '!' : 0),
-      VG.admin.isStaff() ? item('warn', 'Администрирование', () => VG.admin.open(), false, VG.admin.pending()) : null,
-      VG.screens.mode() === 'host' ? item('download', 'Резервная копия', () => VG.dialogs.backup()) : null,
-      VG.screens.mode() === 'host' ? item('server', 'Доступ к моему ПК', () => VG.dialogs.serverPanel()) : null,
-      VG.screens.mode() === 'host' ? item('mail', 'Почта для кодов', () => VG.dialogs.mailSetup()) : null,
-      item('bell', 'Уведомления', () => VG.alerts.settings()),
-      item('screen', 'Мои устройства', () => VG.devices.dialog()),
-      item('lock', 'Шифрование', () => VG.encryption.settings()),
-      item('mic', 'Звонки', () => VG.voice.settings()),
-      item('edit', 'Оформление', () => VG.look.dialog()),
-      autostartToggle(),
-      // на Linux значка в трее может не быть, и выйти было бы неоткуда
-      window.vibegram.platform === 'linux' ? item('power', 'Закрыть программу', () => window.vibegram.quit()) : null,
-      item('exit', 'Выйти из аккаунта', () => VG.screens.logout(), true)));
+      rows.filter(Boolean)));
     drawer.hidden = false;
     drawer.querySelector('.menu-item')?.focus({ preventScroll: true });
   }

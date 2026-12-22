@@ -363,6 +363,18 @@ fn tail(ui: &mut egui::Ui, busy: bool, error: Option<&str>) -> bool {
 }
 
 impl App {
+    fn has_page(&self) -> bool {
+        self.data.channels.iter().any(|c| int(c, "pageOf") == self.data.me_id())
+    }
+
+    /// Своя страница из ленты; если её ещё нет, сервер заводит.
+    fn open_my_page(&mut self) {
+        if !self.has_page() {
+            self.quiet("page_create", json!({}));
+        }
+        self.open_profile(self.data.me_id());
+    }
+
     pub fn open_feed(&mut self) {
         self.feed.leave();
         self.feed.open = true;
@@ -467,6 +479,7 @@ impl App {
             return;
         }
         let mut go = (false, false);
+        let mut mine = false;
         top_bar(ui, |ui| {
             if self.narrow && ui_kit::icon_button(ui, Icon::Back, theme::TAP, Look::Ghost).on_hover_text("К чатам").clicked() {
                 self.feed.leave();
@@ -474,7 +487,7 @@ impl App {
             ui.add_space(4.0);
             ui.spacing_mut().item_spacing.x = if self.narrow { 12.0 } else { 20.0 };
             // на узком телефоне вкладки прокручиваются: поиск и уведомления должны быть видны всегда
-            let room = ui.available_width() - 2.0 * theme::TAP - 12.0;
+            let room = ui.available_width() - 3.0 * theme::TAP - 16.0;
             egui::ScrollArea::horizontal().id_salt("feed-tabs").max_width(room).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
                     for (i, (_, label)) in TABS.iter().enumerate() {
@@ -484,8 +497,15 @@ impl App {
                     }
                 });
             });
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| go = self.alert_buttons(ui));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                go = self.alert_buttons(ui);
+                mine = ui_kit::icon_button(ui, Icon::Plus, theme::TAP, Look::Ghost).on_hover_text("Выложить на свою страницу").clicked();
+            });
         });
+        if mine {
+            self.open_my_page();
+            return;
+        }
         if go.0 {
             self.search_posts(String::new());
         } else if go.1 {
@@ -531,6 +551,17 @@ impl App {
                         return;
                     }
                 }
+                if tab != SEARCH && tab != POST && !self.has_page() {
+                    ui.add_space(16.0);
+                    ui.label(RichText::new("Своя страница").family(theme::bold()));
+                    ui.add(egui::Label::new(RichText::new("Выкладывайте видео и фото: их увидят все в ленте.").size(13.0).color(theme::c().muted)).wrap());
+                    ui.add_space(4.0);
+                    if ui_kit::primary_short(ui, "Создать страницу", true) {
+                        self.open_my_page();
+                    }
+                    ui.add_space(8.0);
+                    ui.separator();
+                }
                 if tab == 0 && self.feed.tabs[0].loaded && self.feed.tabs[0].posts.len() < 10 {
                     self.show_suggest(ui);
                 }
@@ -540,9 +571,9 @@ impl App {
                 } else if tab == SEARCH {
                     ui_kit::empty(ui, "Ничего не нашлось", "Попробуйте другое слово или хештег");
                 } else if tab == POPULAR {
-                    ui_kit::empty(ui, "Постов пока нет", "Здесь будут посты открытых каналов и страниц");
+                    ui_kit::empty(ui, "Постов пока нет", "Здесь будут посты со страниц людей");
                 } else {
-                    ui_kit::empty(ui, "Пока пусто", "Здесь появятся посты каналов и людей, на которых вы подписаны");
+                    ui_kit::empty(ui, "Пока пусто", "Здесь появятся посты людей, на которых вы подписаны");
                     ui.add_space(12.0);
                     if ui.vertical_centered(|ui| ui_kit::soft(ui, "Открыть популярное").clicked()).inner {
                         self.open_tab(POPULAR);
@@ -755,7 +786,7 @@ impl App {
                 }
             }
             let home = |c: &Value| c["pageOf"].as_i64() == Some(me);
-            if m["views"].is_i64() && !m["poll"].is_object() && (channel["pageOf"].is_i64() || flag(channel, "inFeed")) && !home(channel) && !home(&m["repost"]) && action(ui, Icon::Repost, "", false).on_hover_text("Поделиться у себя").clicked() {
+            if m["views"].is_i64() && !m["poll"].is_object() && channel["pageOf"].is_i64() && !home(channel) && !home(&m["repost"]) && action(ui, Icon::Repost, "", false).on_hover_text("Поделиться у себя").clicked() {
                 out.push(Do::Repost);
             }
             if let Some(views) = m["views"].as_i64().filter(|n| *n > 0) {
@@ -839,7 +870,11 @@ impl App {
         self.feed.clip = self.feed.clip.min(count.saturating_sub(1));
         let Some(post) = list.posts.get(self.feed.clip).cloned() else {
             if !busy && error.is_none() {
-                ui_kit::empty(ui, "Видео пока нет", "Здесь будут ролики из открытых каналов и страниц");
+                ui_kit::empty(ui, "Видео пока нет", "Выложите первое: его увидят все");
+                ui.add_space(12.0);
+                if ui.vertical_centered(|ui| ui_kit::soft(ui, "Выложить видео").clicked()).inner {
+                    self.open_my_page();
+                }
             } else if tail(ui, busy, error.as_deref()) {
                 self.feed.tabs[VIDEOS].error = None;
             }

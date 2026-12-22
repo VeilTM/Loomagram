@@ -140,17 +140,6 @@ pub fn handle(ctx: &Arc<Ctx>, conn: &Arc<Conn>, t: &str, req: &Value) -> Option<
         })(),
 
         // Канал попадает в ленту, только когда этого захотел его создатель.
-        "set_feed" => (|| {
-            let row = ctx.require_chat(get(req, "channelId"))?;
-            check_s(row.opt_int("created_by") == Some(uid), "Это может только создатель", 403)?;
-            check(row.str("type") == "channel" && row.is_null("page_of"), "В ленту можно добавить только канал")?;
-            let on = get(req, "value") == &json!(true);
-            check(!on || !row.flag("private"), "Сначала сделайте канал открытым")?;
-            ctx.db.run("UPDATE channels SET in_feed = ? WHERE id = ?", p![on, row.int("id")])?;
-            let fresh = ctx.channel_row(row.int("id"))?.unwrap_or(row);
-            ctx.announce(&fresh, &ctx.member_ids(fresh.int("id"))?)?;
-            Ok(empty())
-        })(),
 
         "set_chat_admin" => (|| {
             let row = ctx.require_chat(get(req, "channelId"))?;

@@ -308,6 +308,8 @@ impl App {
     pub fn show_drawer(&mut self, ctx: &egui::Context) {
         let t = ctx.animate_bool_with_time(egui::Id::new("drawer-open"), self.drawer, theme::FAST);
         if !self.drawer && t <= 0.0 {
+            // следующее открытие начинается с главного списка
+            ctx.data_mut(|d| d.remove::<u8>(egui::Id::new("drawer-group")));
             return;
         }
         let screen = ctx.screen_rect();
@@ -338,76 +340,109 @@ impl App {
                 let room = screen.bottom() - ui.cursor().top() - 16.0;
                 egui::ScrollArea::vertical().max_height(room).auto_shrink([false, true]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
+                // пункты разложены по разделам: внутри раздела только его кнопки и «Назад»
+                let group_id = egui::Id::new("drawer-group");
+                let group: u8 = ui.data(|d| d.get_temp(group_id)).unwrap_or(0);
+                let mut next = group;
+                if group != 0 {
+                    let title = ["Профиль", "Чаты", "Настройки"][usize::from(group - 1).min(2)];
+                    if ui_kit::row(ui, Icon::Back, title, theme::c().muted) {
+                        next = 0;
+                    }
+                    ui.separator();
+                }
                 let mut item = |ui: &mut egui::Ui, icon, label: &str| {
                     let clicked = ui_kit::row(ui, icon, label, theme::c().text);
                     picked |= clicked;
                     clicked
                 };
-                if item(ui, Icon::Feed, "Лента") {
-                    self.open_feed();
-                }
-                if item(ui, Icon::Bookmark, "Моя страница") {
-                    self.open_profile(me);
-                }
-                if item(ui, Icon::Pencil, "Имя и статус") {
-                    self.dialogs.profile = Some((text(&self.data.me, "displayName").to_string(), text(&self.data.me, "status").to_string()));
-                }
-                if item(ui, Icon::UserPlus, "Пригласить друга") {
-                    self.open_referral();
-                }
-                if item(ui, Icon::Users, "Новая группа") {
-                    self.dialogs.new_chat = Some((false, String::new()));
-                }
-                if item(ui, Icon::Megaphone, "Новый канал") {
-                    self.dialogs.new_chat = Some((true, String::new()));
-                }
-                if item(ui, Icon::UserPlus, "Написать человеку") {
-                    self.dialogs.direct = Some(String::new());
-                }
-                if item(ui, Icon::Bookmark, "Избранное") {
-                    self.request("open_dm", json!({ "userId": me }), Pend::Open);
-                }
-                if item(ui, Icon::Search, "Найти группы и каналы") {
-                    self.request("find_chats", json!({}), Pend::Find);
-                }
-                if item(ui, Icon::Gift, "Подарки и галочка") {
-                    self.open_shop(None);
-                }
-                if item(ui, Icon::Smile, "Мои боты") {
-                    self.open_bots();
-                }
-                ui.separator();
-                if item(ui, Icon::Sound, "Оформление и звук") {
-                    self.dialogs.extra = Some(crate::ui_extra::Extra::Look);
-                }
-                if item(ui, Icon::Screen, "Мои устройства") {
-                    self.open_devices();
-                }
-                if item(ui, Icon::Key, "Код восстановления") {
-                    let tag = self.next_tag();
-                    self.pend.insert(tag, Pend::Fingerprint);
-                    if let Some(cmd) = &self.cmd {
-                        let _ = cmd.send(crate::net::Cmd::ShowCode { tag });
+                // раздел меню не закрывает, поэтому мимо `item`
+                let mut section = |ui: &mut egui::Ui, icon, label: &str, to: u8| {
+                    let top = ui.cursor().top();
+                    if ui_kit::row(ui, icon, label, theme::c().text) {
+                        next = to;
+                    }
+                    let spot = egui::pos2(ui.max_rect().right() - 14.0, (top + ui.min_rect().bottom()) / 2.0);
+                    ui.painter().text(spot, egui::Align2::CENTER_CENTER, "›", egui::FontId::proportional(18.0), theme::c().muted);
+                };
+                match group {
+                    1 => {
+                        if item(ui, Icon::Bookmark, "Моя страница") {
+                            self.open_profile(me);
+                        }
+                        if item(ui, Icon::Pencil, "Имя и статус") {
+                            self.dialogs.profile = Some((text(&self.data.me, "displayName").to_string(), text(&self.data.me, "status").to_string()));
+                        }
+                        if item(ui, Icon::Gift, "Подарки и галочка") {
+                            self.open_shop(None);
+                        }
+                        if item(ui, Icon::UserPlus, "Пригласить друга") {
+                            self.open_referral();
+                        }
+                    }
+                    2 => {
+                        if item(ui, Icon::UserPlus, "Написать человеку") {
+                            self.dialogs.direct = Some(String::new());
+                        }
+                        if item(ui, Icon::Users, "Новая группа") {
+                            self.dialogs.new_chat = Some((false, String::new()));
+                        }
+                        if item(ui, Icon::Megaphone, "Новый канал") {
+                            self.dialogs.new_chat = Some((true, String::new()));
+                        }
+                        if item(ui, Icon::Search, "Найти группы и каналы") {
+                            self.request("find_chats", json!({}), Pend::Find);
+                        }
+                        if item(ui, Icon::Bookmark, "Избранное") {
+                            self.request("open_dm", json!({ "userId": me }), Pend::Open);
+                        }
+                    }
+                    3 => {
+                        if item(ui, Icon::Sound, "Оформление и звук") {
+                            self.dialogs.extra = Some(crate::ui_extra::Extra::Look);
+                        }
+                        if item(ui, Icon::Screen, "Мои устройства") {
+                            self.open_devices();
+                        }
+                        if item(ui, Icon::Key, "Код восстановления") {
+                            let tag = self.next_tag();
+                            self.pend.insert(tag, Pend::Fingerprint);
+                            if let Some(cmd) = &self.cmd {
+                                let _ = cmd.send(crate::net::Cmd::ShowCode { tag });
+                            }
+                        }
+                        if item(ui, Icon::Smile, "Мои боты") {
+                            self.open_bots();
+                        }
+                        if cfg!(not(any(target_os = "android", target_arch = "wasm32"))) {
+                            let autostart = crate::desktop::autostart();
+                            let label = if autostart { format!("{}: включено", crate::desktop::AUTOSTART_LABEL) } else { crate::desktop::AUTOSTART_LABEL.to_string() };
+                            if item(ui, Icon::Power, &label) && !crate::desktop::set_autostart(!autostart) {
+                                self.toast("Не получилось изменить автозапуск");
+                            }
+                        }
+                    }
+                    _ => {
+                        if item(ui, Icon::Feed, "Лента") {
+                            self.open_feed();
+                        }
+                        section(ui, Icon::Smile, "Профиль", 1);
+                        section(ui, Icon::Users, "Чаты", 2);
+                        section(ui, Icon::Screen, "Настройки", 3);
+                        if item(ui, Icon::Help, "Поддержка") {
+                            self.open_support();
+                        }
+                        if crate::ui_staff::is_staff(&self.data.me) && item(ui, Icon::Shield, "Панель команды") {
+                            self.open_panel();
+                        }
+                        ui.separator();
+                        if ui_kit::row(ui, Icon::Logout, "Выйти из аккаунта", theme::c().danger) {
+                            picked = true;
+                            self.dialogs.confirm_logout = true;
+                        }
                     }
                 }
-                if item(ui, Icon::Help, "Поддержка") {
-                    self.open_support();
-                }
-                if crate::ui_staff::is_staff(&self.data.me) && item(ui, Icon::Shield, "Панель команды") {
-                    self.open_panel();
-                }
-                if cfg!(not(any(target_os = "android", target_arch = "wasm32"))) {
-                    let autostart = crate::desktop::autostart();
-                    let label = if autostart { format!("{}: включено", crate::desktop::AUTOSTART_LABEL) } else { crate::desktop::AUTOSTART_LABEL.to_string() };
-                    if item(ui, Icon::Power, &label) && !crate::desktop::set_autostart(!autostart) {
-                        self.toast("Не получилось изменить автозапуск");
-                    }
-                }
-                ui.separator();
-                if ui_kit::row(ui, Icon::Logout, "Выйти из аккаунта", theme::c().danger) {
-                    picked = true;
-                    self.dialogs.confirm_logout = true;
-                }
+                ui.data_mut(|d| d.insert_temp(group_id, next));
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
                     ui.add_space(8.0);

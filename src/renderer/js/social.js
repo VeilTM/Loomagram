@@ -70,6 +70,15 @@
   const openPost = (postId, withComments) => open('post', null, { postId, withComments });
 
   const openPage = (userId) => open('page', userId);
+  const hasPage = () => [...store.channels.values()].some((c) => c.pageOf === store.me.id);
+
+  // Своя страница из ленты; если её ещё нет, сервер заводит.
+  async function openMine() {
+    try {
+      if (!hasPage()) VG.app.upsertChannel((await net.request('page_create', {})).channel);
+      openPage(store.me.id);
+    } catch (error) { fail(error); }
+  }
 
   function close() {
     if (quiet || !view) return false;
@@ -91,6 +100,7 @@
       })));
     const news = VG.alerts.unread();
     return el('header', { class: 'social-head' }, back, title,
+      iconButton('plus', 'Выложить на свою страницу', openMine),
       iconButton('search', 'Поиск по постам', () => search(), view.tab === 'search' ? 'active' : ''),
       el('span', { class: 'bell' }, iconButton('bell', 'Уведомления', () => open('notices'), view.tab === 'notices' ? 'active' : ''), news ? el('span', { class: 'badge', text: news > 99 ? '99+' : String(news) }) : null),
       iconButton('close', 'Закрыть', () => { close(); document.body.classList.add('list-view'); }));
@@ -192,7 +202,7 @@
     VG.sidebar.menu(anchor, [
       store.channels.has(channel.id) && ['message', 'Открыть в канале', () => VG.chat.jumpTo(channel.id, message.id)],
       message.text && ['copy', 'Копировать текст', () => VG.copy(message.text)],
-      !message.poll && (channel.pageOf || channel.inFeed) && !(message.repost ? message.repost.pageOf === store.me.id : channel.pageOf === store.me.id) && ['repost', 'Поделиться у себя', () => repost(message)],
+      !message.poll && channel.pageOf && !(message.repost ? message.repost.pageOf === store.me.id : channel.pageOf === store.me.id) && ['repost', 'Поделиться у себя', () => repost(message)],
       ['link', 'Поделиться ссылкой', () => VG.alerts.share({ messageId: message.id }, VG.plain(message.text || '').slice(0, 100))],
       (own || mineTo(channel)) && ['trash', 'Удалить пост', async () => {
         if (await VG.confirmDialog('Удалить пост?', 'Он исчезнет у всех вместе с комментариями.', 'Удалить')) net.request('delete', { messageId: message.id }).catch(fail);
@@ -220,7 +230,7 @@
   const shareButton = (message) => el('button', { type: 'button', class: 'act', title: 'Поделиться', 'aria-label': 'Поделиться', onclick: () => VG.alerts.share({ messageId: message.id }, VG.plain(message.text || '').slice(0, 100)) }, icon('link', 20));
 
   function repostButton(message, channel) {
-    if (message.poll || !(channel.pageOf || channel.inFeed) || channel.pageOf === store.me.id || message.repost?.pageOf === store.me.id) return null;
+    if (message.poll || !channel.pageOf || channel.pageOf === store.me.id || message.repost?.pageOf === store.me.id) return null;
     return el('button', { type: 'button', class: 'act', title: 'Поделиться у себя', 'aria-label': 'Поделиться у себя', onclick: () => repost(message) }, icon('repost', 20));
   }
 
@@ -543,8 +553,8 @@
   function emptyItem() {
     const own = view.userId === store.me.id;
     const [title, text, action] = view.error ? ['Не загрузилось', view.error, button('Повторить', '', () => open(view.tab, view.userId, { q: view.q, postId: view.postId }))]
-      : view.tab === 'following' ? ['Подписок пока нет', 'Здесь появятся посты каналов и людей, на которых вы подписаны.', button('Открыть популярное', '', () => open('popular'))]
-        : view.tab === 'videos' ? ['Видео пока нет', 'Здесь появятся ролики из открытых каналов и со страниц людей.', null]
+      : view.tab === 'following' ? ['Подписок пока нет', 'Здесь появятся посты людей, на которых вы подписаны.', button('Открыть популярное', '', () => open('popular'))]
+        : view.tab === 'videos' ? ['Видео пока нет', 'Выложите первое: его увидят все.', button('Выложить видео', '', openMine)]
           : view.tab === 'notices' ? ['Пока ничего нового', 'Здесь появятся отметки «нравится», комментарии и новые подписчики.', null]
           : view.tab === 'search' ? ['Ничего не нашлось', 'Попробуйте другое слово или хештег.', null]
           : view.tab === 'page' ? ['Постов пока нет', own ? 'Напишите первый пост: его увидят ваши подписчики.' : 'Когда человек что-нибудь опубликует, это появится здесь.', null]
@@ -566,6 +576,8 @@
     items.push(...(view.notices || []).map(VG.alerts.row));
     if (view.userId) items.push(pageItem());
     if (view.tab === 'following' || view.userId === store.me.id) items.push({ key: 'compose', sig: 'x', make: composer });
+    if (['following', 'popular', 'videos'].includes(view.tab) && !hasPage()) items.unshift({ key: 'mypage', sig: 'x', make: () => el('section', { class: 'suggest' },
+      el('h3', { text: 'Своя страница' }), el('p', { text: 'Выкладывайте видео и фото: их увидят все в ленте.' }), button('Создать страницу', 'btn-primary small-btn', openMine)) });
     if (view.suggest?.length && view.posts.length < 10) items.push(suggestItem());
     items.push(...view.posts.map(view.tab === 'videos' ? clipItem : postItem));
     if (view.loaded && !view.posts.length && !view.notices?.length) items.push(emptyItem());
