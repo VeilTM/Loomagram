@@ -13,7 +13,7 @@ use crate::{
 use eframe::egui::{self, pos2, vec2, Align, FontId, Layout, Rect, RichText, Sense, Stroke};
 use serde_json::{json, Value};
 
-const TABS: [(&str, &str); 3] = [("following", "Подписки"), ("popular", "Для вас"), ("videos", "Видео")];
+const TABS: [(&str, &str); 3] = [("following", "Подписки"), ("popular", "Для вас"), ("videos", "Клипы")];
 const POPULAR: usize = 1;
 const VIDEOS: usize = 2;
 /// Без вкладок: поиск, один пост и уведомления открываются кнопками.
@@ -426,7 +426,7 @@ impl App {
 
     /// Строка «Лента» над списком чатов.
     pub fn feed_entry(&mut self, ui: &mut egui::Ui) {
-        if self.feed.open && self.feed.page.is_none() {
+        if self.feed.open && self.feed.page.is_none() && self.feed.tab != VIDEOS {
             let place = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), theme::TAP));
             ui.painter().rect_filled(place, theme::ROUND, theme::c().hover);
         }
@@ -438,6 +438,14 @@ impl App {
             let spot = place.right_center() - vec2(20.0, 0.0);
             ui.painter().circle_filled(spot, 9.0, theme::c().accent);
             ui.painter().text(spot, egui::Align2::CENTER_CENTER, self.alerts.unread.min(99), FontId::new(11.0, theme::bold()), theme::c().accent_ink);
+        }
+        if self.feed.open && self.feed.page.is_none() && self.feed.tab == VIDEOS {
+            let place = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), theme::TAP));
+            ui.painter().rect_filled(place, theme::ROUND, theme::c().hover);
+        }
+        if ui_kit::row(ui, Icon::Clips, "Клипы", theme::c().text) {
+            self.open_feed();
+            self.open_tab(VIDEOS);
         }
     }
 
@@ -870,7 +878,7 @@ impl App {
         self.feed.clip = self.feed.clip.min(count.saturating_sub(1));
         let Some(post) = list.posts.get(self.feed.clip).cloned() else {
             if !busy && error.is_none() {
-                ui_kit::empty(ui, "Видео пока нет", "Выложите первое: его увидят все");
+                ui_kit::empty(ui, "Клипов пока нет", "Выложите первый: его увидят все");
                 ui.add_space(12.0);
                 if ui.vertical_centered(|ui| ui_kit::soft(ui, "Выложить видео").clicked()).inner {
                     self.open_my_page();

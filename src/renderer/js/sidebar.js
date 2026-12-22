@@ -36,7 +36,8 @@
     if (!store.me) return;
     const own = store.folders().map((name) => [`f:${name}`, name, 'file']);
     reconcile($('rail-list'), [
-      folder('feed', 'Лента', () => icon('feed', 22), VG.social.visible(), VG.alerts.unread(), () => VG.social.open(VG.alerts.unread() ? 'notices' : undefined)),
+      folder('feed', 'Лента', () => icon('feed', 22), VG.social.visible() && !VG.social.clips(), VG.alerts.unread(), () => VG.social.open(VG.alerts.unread() ? 'notices' : undefined)),
+      folder('clips', 'Клипы', () => icon('clips', 22), VG.social.clips(), 0, () => VG.social.open('videos')),
       ...[...FOLDERS, ...own].map(([space, label, iconName]) => folder(String(space), label,
       () => icon(iconName, 22), !VG.social.visible() && store.space === space, unreadOf(store.inSpace(space)), () => showSpace(space)))]);
   }

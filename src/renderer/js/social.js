@@ -5,7 +5,7 @@
   const { $, el, icon, iconButton, avatar, reconcile, store, net } = VG;
   const HEART = '❤️';
   const MAX_FILE = 50 * 1024 * 1024;
-  const TABS = [['following', 'Подписки'], ['popular', 'Для вас'], ['videos', 'Видео']];
+  const TABS = [['following', 'Подписки'], ['popular', 'Для вас'], ['videos', 'Клипы']];
 
   let view = null; // {tab, userId, postId, q, posts, next, loading, loaded, error, info, gifts}
   let panel = null; // открытое окно комментариев
@@ -27,6 +27,7 @@
   }
 
   const visible = () => view !== null;
+  const clips = () => view?.tab === 'videos';
   const fail = (error) => VG.toast(error.message, 'error');
   const button = (text, kind, onclick) => el('button', { type: 'button', class: `btn ${kind}`, text, onclick });
 
@@ -554,7 +555,7 @@
     const own = view.userId === store.me.id;
     const [title, text, action] = view.error ? ['Не загрузилось', view.error, button('Повторить', '', () => open(view.tab, view.userId, { q: view.q, postId: view.postId }))]
       : view.tab === 'following' ? ['Подписок пока нет', 'Здесь появятся посты людей, на которых вы подписаны.', button('Открыть популярное', '', () => open('popular'))]
-        : view.tab === 'videos' ? ['Видео пока нет', 'Выложите первое: его увидят все.', button('Выложить видео', '', openMine)]
+        : view.tab === 'videos' ? ['Клипов пока нет', 'Выложите первый: его увидят все.', button('Выложить видео', '', openMine)]
           : view.tab === 'notices' ? ['Пока ничего нового', 'Здесь появятся отметки «нравится», комментарии и новые подписчики.', null]
           : view.tab === 'search' ? ['Ничего не нашлось', 'Попробуйте другое слово или хештег.', null]
           : view.tab === 'page' ? ['Постов пока нет', own ? 'Напишите первый пост: его увидят ваши подписчики.' : 'Когда человек что-нибудь опубликует, это появится здесь.', null]
@@ -621,5 +622,5 @@
     close();
   }
 
-  VG.social = { init, repostLine, open, openPage, openPost, search, onNotice, close, quietly, visible, comments, patch, onUpdated, onDeleted, setJoined, reset };
+  VG.social = { init, repostLine, clips, open, openPage, openPost, search, onNotice, close, quietly, visible, comments, patch, onUpdated, onDeleted, setJoined, reset };
 })(window.VG);

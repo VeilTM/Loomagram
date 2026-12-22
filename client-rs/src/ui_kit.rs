@@ -53,6 +53,7 @@ pub enum Icon {
     Down,
     Eye,
     Repost,
+    Clips,
 }
 
 /// Значок рисуется на сетке 24x24, масштабируется до `size`.
@@ -68,6 +69,11 @@ pub fn paint_on(painter: &egui::Painter, center: Pos2, size: f32, icon: Icon, co
         painter.add(Shape::line(points, Stroke::new(width * u.max(0.75), color)));
     };
     match icon {
+        // вертикальный ролик с треугольником «играть»
+        Icon::Clips => {
+            painter.rect_stroke(Rect::from_min_max(p(5.5, 3.0), p(18.5, 21.0)), Rounding::same(3.0 * u), stroke);
+            painter.add(Shape::convex_polygon(vec![p(10.0, 8.8), p(15.0, 12.0), p(10.0, 15.2)], color, Stroke::NONE));
+        }
         Icon::Plus => {
             line(vec![p(12.0, 5.0), p(12.0, 19.0)], 2.2);
             line(vec![p(5.0, 12.0), p(19.0, 12.0)], 2.2);

@@ -25,7 +25,8 @@ fn tags(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '#')).filter(|w| w.len() > 1 && w.starts_with('#'))
 }
 
-/// «Для вас»: обсуждаемое и свежее выше, а каналы и хештеги, которые человек лайкал, комментировал и репостил, — ещё выше.
+/// «Для вас» и «Клипы»: обсуждаемое и свежее выше, а страницы и хештеги, которые человек лайкал, комментировал и репостил, — ещё выше.
+/// Уже просмотренное и своё уходит вниз.
 fn rank(db: &Db, uid: i64, rows: Vec<Row>, now: i64) -> R<Vec<Row>> {
     let mine = db.all(
         "SELECT * FROM (SELECT m.channel_id, m.text_lower, 1 AS w FROM messages m
@@ -44,6 +45,12 @@ fn rank(db: &Db, uid: i64, rows: Vec<Row>, now: i64) -> R<Vec<Row>> {
             *liked.entry(tag.to_string()).or_insert(0) += row.int("w");
         }
     }
+    // shortcut: только просмотры старше 10 минут, иначе порядок менялся бы во время листания и ролики выпадали бы из порций
+    let seen: std::collections::HashSet<i64> = db
+        .all("SELECT message_id FROM post_views WHERE user_id = ? AND at < ?", p![uid, now - 600_000])?
+        .iter()
+        .map(|r| r.int("message_id"))
+        .collect();
     let mut scored: Vec<(f64, Row)> = rows
         .into_iter()
         .map(|m| {
@@ -51,14 +58,15 @@ fn rank(db: &Db, uid: i64, rows: Vec<Row>, now: i64) -> R<Vec<Row>> {
             let same: i64 = tags(m.str("text_lower")).filter_map(|t| liked.get(t)).sum();
             let base = 1 + 2 * m.int("likes") + 3 * m.int("talk");
             let age = (now - m.int("created_at")).max(0) as f64 / DAY_MS as f64;
-            (base as f64 * (1.0 + 0.5 * channel + 0.3 * same.min(10) as f64) / (1.0 + age), m)
+            let old = if m.int("user_id") == uid || seen.contains(&m.int("id")) { 0.1 } else { 1.0 };
+            (old * base as f64 * (1.0 + 0.5 * channel + 0.3 * same.min(10) as f64) / (1.0 + age), m)
         })
         .collect();
     scored.sort_by(|a, b| b.0.total_cmp(&a.0).then(b.1.int("id").cmp(&a.1.int("id"))));
     Ok(scored.into_iter().map(|(_, m)| m).collect())
 }
 
-/// Страница ленты и курсор следующей. У «Для вас» курсор — сколько уже показано, у остальных — номер последнего поста.
+/// Страница ленты и курсор следующей. У «Для вас» и «Клипов» курсор — сколько уже показано, у остальных — номер последнего поста.
 fn feed_rows(db: &Db, uid: i64, tab: &str, author: Option<i64>, query: &str, cursor: Option<i64>, now: i64) -> R<(Vec<Row>, Option<i64>)> {
     let filter = match tab {
         "following" => MEMBER.to_string(),
@@ -71,10 +79,10 @@ fn feed_rows(db: &Db, uid: i64, tab: &str, author: Option<i64>, query: &str, cur
         "popular" => "c.private = 0 AND m.created_at > ?4 AND m.repost_of IS NULL".to_string(),
         _ => return Err(ApiError::new(400, "Неизвестная вкладка ленты")),
     };
-    let popular = tab == "popular";
-    let (before, offset) = if popular { (i64::MAX, cursor.unwrap_or(0)) } else { (cursor.unwrap_or(i64::MAX), 0) };
+    let ranked = tab == "popular" || tab == "videos";
+    let (before, offset) = if ranked { (i64::MAX, cursor.unwrap_or(0)) } else { (cursor.unwrap_or(i64::MAX), 0) };
     let shown = if tab == "page" { "1" } else { IN_FEED };
-    let (limit, skip) = if popular { (CANDIDATES, 0) } else { (FEED_PAGE + 1, 0) };
+    let (limit, skip) = if ranked { (CANDIDATES, 0) } else { (FEED_PAGE + 1, 0) };
     // «?2 IS ?2 AND ?4 < ?5 AND ?6 IS ?6» всегда верно: так у всех вкладок одинаковое число параметров
     let mut rows = db.all(
         &format!(
@@ -89,13 +97,13 @@ fn feed_rows(db: &Db, uid: i64, tab: &str, author: Option<i64>, query: &str, cur
         ),
         p![uid, author, before, now - POPULAR_MS, now, query],
     )?;
-    if popular {
+    if ranked {
         rows = rank(db, uid, rows, now)?.into_iter().skip(offset.max(0) as usize).collect();
     }
     let more = rows.len() as i64 > FEED_PAGE;
     rows.truncate(FEED_PAGE as usize);
     let next = match rows.last() {
-        Some(_) if more && popular => Some(offset + FEED_PAGE),
+        Some(_) if more && ranked => Some(offset + FEED_PAGE),
         Some(last) if more => Some(last.int("id")),
         _ => None,
     };
@@ -380,7 +388,7 @@ pub fn handle(ctx: &Arc<Ctx>, conn: &Arc<Conn>, t: &str, req: &Value) -> Option<
             for id in get(req, "ids").as_array().into_iter().flatten().take(50) {
                 if let Ok((post, _)) = ctx.require_post(uid, id) {
                     if post.int("user_id") != uid {
-                        ctx.db.run("INSERT OR IGNORE INTO post_views (message_id, user_id) VALUES (?, ?)", p![post.int("id"), uid])?;
+                        ctx.db.run("INSERT OR IGNORE INTO post_views (message_id, user_id, at) VALUES (?, ?, ?)", p![post.int("id"), uid, now_ms()])?;
                     }
                 }
             }
@@ -454,6 +462,12 @@ mod tests {
         db.run("INSERT INTO files (id, user_id, name, size, mime, created_at) VALUES ('v', 1, 'v', 1, 'video/mp4', 0)", p![]).unwrap();
         db.run("UPDATE messages SET file_id = 'v' WHERE id = 1", p![]).unwrap();
         assert_eq!(ids(2, "videos", None), vec![1]);
+        db.run("UPDATE messages SET file_id = 'v' WHERE id = 5", p![]).unwrap();
+        assert_eq!(ids(2, "videos", None), vec![5, 1]);
+        db.run("INSERT INTO post_views (message_id, user_id, at) VALUES (5, 2, 0)", p![]).unwrap();
+        assert_eq!(ids(2, "videos", None), vec![1, 5], "просмотренный ролик уходит вниз");
+        db.run("DELETE FROM post_views", p![]).unwrap();
+        db.run("UPDATE messages SET file_id = NULL WHERE id = 5", p![]).unwrap();
         db.run("INSERT INTO comments (message_id, user_id, text, created_at) VALUES (1, 2, 'да', 0)", p![]).unwrap();
         assert_eq!(ids(2, "popular", None), vec![1, 5], "обсуждаемое выше свежего");
         db.run("UPDATE channels SET page_of = NULL WHERE id = 1", p![]).unwrap();
