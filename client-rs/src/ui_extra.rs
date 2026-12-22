@@ -162,6 +162,13 @@ impl App {
                     self.dialogs.extra = Some(Extra::AddBot(id));
                 }
             }
+            if owner && text(channel, "kind") == "channel" && channel["pageOf"].is_null() {
+                let shown = flag(channel, "inFeed");
+                if ui_kit::row(ui, Icon::Feed, if shown { "Убрать из ленты" } else { "Показывать в ленте" }, theme::c().text) {
+                    self.quiet("set_feed", json!({ "channelId": id, "value": !shown }));
+                    self.toast(if shown { "Посты канала убраны из ленты" } else { "Посты канала видны в ленте" });
+                }
+            }
             if owner {
                 let private = flag(channel, "private");
                 if ui_kit::row(ui, Icon::Lock, if private { "Сделать открытым" } else { "Сделать закрытым" }, theme::c().text) {

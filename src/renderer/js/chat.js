@@ -584,6 +584,7 @@
       channel.kind !== 'dm' && store.canManage(channel) && ['users', 'Пригласить', () => VG.extras.invite(channel)],
       channel.kind !== 'dm' && store.canManage(channel) && ['plus', 'Добавить бота', () => VG.dialogs.addBot(channel)],
       store.owns(channel) && !channel.pageOf && ['server', channel.private ? 'Сделать открытой' : 'Сделать закрытой', () => net.request('set_private', { channelId: channel.id, value: !channel.private }).catch((e) => VG.toast(e.message, 'error'))],
+      store.owns(channel) && channel.kind === 'channel' && !channel.pageOf && ['feed', channel.inFeed ? 'Убрать из ленты' : 'Показывать в ленте', () => net.request('set_feed', { channelId: channel.id, value: !channel.inFeed }).then(() => VG.toast(channel.inFeed ? 'Посты канала убраны из ленты' : 'Посты канала видны в ленте')).catch((e) => VG.toast(e.message, 'error'))],
       ...VG.dialogs.exits(channel),
     ])));
   }

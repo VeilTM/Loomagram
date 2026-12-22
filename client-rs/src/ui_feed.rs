@@ -13,7 +13,7 @@ use crate::{
 use eframe::egui::{self, pos2, vec2, Align, FontId, Layout, Rect, RichText, Sense, Stroke};
 use serde_json::{json, Value};
 
-const TABS: [(&str, &str); 3] = [("following", "Подписки"), ("popular", "Популярное"), ("videos", "Видео")];
+const TABS: [(&str, &str); 3] = [("following", "Подписки"), ("popular", "Для вас"), ("videos", "Видео")];
 const POPULAR: usize = 1;
 const VIDEOS: usize = 2;
 /// Без вкладок: поиск, один пост и уведомления открываются кнопками.
@@ -755,7 +755,7 @@ impl App {
                 }
             }
             let home = |c: &Value| c["pageOf"].as_i64() == Some(me);
-            if m["views"].is_i64() && !m["poll"].is_object() && !home(channel) && !home(&m["repost"]) && action(ui, Icon::Repost, "", false).on_hover_text("Поделиться у себя").clicked() {
+            if m["views"].is_i64() && !m["poll"].is_object() && (channel["pageOf"].is_i64() || flag(channel, "inFeed")) && !home(channel) && !home(&m["repost"]) && action(ui, Icon::Repost, "", false).on_hover_text("Поделиться у себя").clicked() {
                 out.push(Do::Repost);
             }
             if let Some(views) = m["views"].as_i64().filter(|n| *n > 0) {

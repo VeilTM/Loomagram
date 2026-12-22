@@ -472,6 +472,8 @@ CREATE TABLE sticker_subs (
   PRIMARY KEY (user_id, pack_id)
 );
 "),
+    // 23: канал попадает в ленту только с согласия создателя
+    (23, "ALTER TABLE channels ADD COLUMN in_feed INTEGER NOT NULL DEFAULT 0;"),
 ];
 
 /// Чистит имена, названия и статусы, сохранённые до появления проверки разметки.

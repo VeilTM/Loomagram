@@ -13,7 +13,7 @@ pub mod staff;
 
 pub const NAMES: &[&str] = &[
     "scheduled", "unschedule", "vote", "history", "media", "send", "forward", "edit", "delete", "react", "typing", "read", "search",
-    "create_chat", "find_chats", "join_chat", "join_invite", "chat_invite", "set_private", "set_chat_admin", "leave_chat",
+    "create_chat", "find_chats", "join_chat", "join_invite", "chat_invite", "set_private", "set_feed", "set_chat_admin", "leave_chat",
     "delete_channel", "open_dm", "clear_dm", "set_block", "pin", "set_prefs", "e2e_publish", "e2e_escrow_get", "e2e_escrow_put",
     "set_profile", "ban", "unban", "report", "support_history", "support_send", "admin_overview", "admin_report", "admin_thread",
     "admin_reply", "admin_close", "set_assistant", "set_admin", "delete_user", "create_bot", "my_bots", "bot_token", "delete_bot", "add_bot", "set_bot_info", "set_commands",

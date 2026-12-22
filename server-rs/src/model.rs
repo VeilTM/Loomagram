@@ -271,6 +271,7 @@ impl Ctx {
             "folder": prefs.as_ref().map_or("", |p| p.str("folder")),
             "mentions": self.mention_count(id, user_id, after)?,
             "private": row.flag("private"),
+            "inFeed": row.flag("in_feed"),
             "admins": admins,
             "id": id,
             "name": self.channel_name(row)?,

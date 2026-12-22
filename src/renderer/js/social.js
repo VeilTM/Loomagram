@@ -5,7 +5,7 @@
   const { $, el, icon, iconButton, avatar, reconcile, store, net } = VG;
   const HEART = '❤️';
   const MAX_FILE = 50 * 1024 * 1024;
-  const TABS = [['following', 'Подписки'], ['popular', 'Популярное'], ['videos', 'Видео']];
+  const TABS = [['following', 'Подписки'], ['popular', 'Для вас'], ['videos', 'Видео']];
 
   let view = null; // {tab, userId, postId, q, posts, next, loading, loaded, error, info, gifts}
   let panel = null; // открытое окно комментариев
@@ -192,7 +192,7 @@
     VG.sidebar.menu(anchor, [
       store.channels.has(channel.id) && ['message', 'Открыть в канале', () => VG.chat.jumpTo(channel.id, message.id)],
       message.text && ['copy', 'Копировать текст', () => VG.copy(message.text)],
-      !message.poll && !(message.repost ? message.repost.pageOf === store.me.id : channel.pageOf === store.me.id) && ['repost', 'Поделиться у себя', () => repost(message)],
+      !message.poll && (channel.pageOf || channel.inFeed) && !(message.repost ? message.repost.pageOf === store.me.id : channel.pageOf === store.me.id) && ['repost', 'Поделиться у себя', () => repost(message)],
       ['link', 'Поделиться ссылкой', () => VG.alerts.share({ messageId: message.id }, VG.plain(message.text || '').slice(0, 100))],
       (own || mineTo(channel)) && ['trash', 'Удалить пост', async () => {
         if (await VG.confirmDialog('Удалить пост?', 'Он исчезнет у всех вместе с комментариями.', 'Удалить')) net.request('delete', { messageId: message.id }).catch(fail);
@@ -220,7 +220,7 @@
   const shareButton = (message) => el('button', { type: 'button', class: 'act', title: 'Поделиться', 'aria-label': 'Поделиться', onclick: () => VG.alerts.share({ messageId: message.id }, VG.plain(message.text || '').slice(0, 100)) }, icon('link', 20));
 
   function repostButton(message, channel) {
-    if (message.poll || channel.pageOf === store.me.id || message.repost?.pageOf === store.me.id) return null;
+    if (message.poll || !(channel.pageOf || channel.inFeed) || channel.pageOf === store.me.id || message.repost?.pageOf === store.me.id) return null;
     return el('button', { type: 'button', class: 'act', title: 'Поделиться у себя', 'aria-label': 'Поделиться у себя', onclick: () => repost(message) }, icon('repost', 20));
   }
 

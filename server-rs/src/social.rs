@@ -16,40 +16,82 @@ const POPULAR_MS: i64 = 30 * DAY_MS;
 
 const MEMBER: &str = "EXISTS (SELECT 1 FROM channel_members cm WHERE cm.channel_id = c.id AND cm.user_id = ?1)";
 
-/// Страница ленты и курсор следующей. У популярного курсор — сколько уже показано, у остальных — номер последнего поста.
+/// В ленту идут личные страницы и каналы, создатель которых это разрешил.
+const IN_FEED: &str = "(c.page_of IS NOT NULL OR c.in_feed = 1)";
+/// Сколько свежих постов ранжируется во вкладке «Для вас».
+const CANDIDATES: i64 = 500;
+
+fn tags(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '#')).filter(|w| w.len() > 1 && w.starts_with('#'))
+}
+
+/// «Для вас»: обсуждаемое и свежее выше, а каналы и хештеги, которые человек лайкал, комментировал и репостил, — ещё выше.
+fn rank(db: &Db, uid: i64, rows: Vec<Row>, now: i64) -> R<Vec<Row>> {
+    let mine = db.all(
+        "SELECT * FROM (SELECT m.channel_id, m.text_lower, 1 AS w FROM messages m
+             WHERE m.id IN (SELECT message_id FROM reactions WHERE user_id = ?1) ORDER BY m.id DESC LIMIT 200)
+         UNION ALL SELECT * FROM (SELECT m.channel_id, m.text_lower, 2 FROM messages m
+             WHERE m.id IN (SELECT message_id FROM comments WHERE user_id = ?1) ORDER BY m.id DESC LIMIT 200)
+         UNION ALL SELECT * FROM (SELECT o.channel_id, o.text_lower, 3 FROM messages p JOIN messages o ON o.id = p.repost_of
+             WHERE p.user_id = ?1 ORDER BY p.id DESC LIMIT 200)",
+        p![uid],
+    )?;
+    let mut channels = std::collections::HashMap::new();
+    let mut liked = std::collections::HashMap::new();
+    for row in &mine {
+        *channels.entry(row.int("channel_id")).or_insert(0) += row.int("w");
+        for tag in tags(row.str("text_lower")) {
+            *liked.entry(tag.to_string()).or_insert(0) += row.int("w");
+        }
+    }
+    let mut scored: Vec<(f64, Row)> = rows
+        .into_iter()
+        .map(|m| {
+            let channel = channels.get(&m.int("channel_id")).copied().unwrap_or(0).min(10) as f64;
+            let same: i64 = tags(m.str("text_lower")).filter_map(|t| liked.get(t)).sum();
+            let base = 1 + 2 * m.int("likes") + 3 * m.int("talk");
+            let age = (now - m.int("created_at")).max(0) as f64 / DAY_MS as f64;
+            (base as f64 * (1.0 + 0.5 * channel + 0.3 * same.min(10) as f64) / (1.0 + age), m)
+        })
+        .collect();
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0).then(b.1.int("id").cmp(&a.1.int("id"))));
+    Ok(scored.into_iter().map(|(_, m)| m).collect())
+}
+
+/// Страница ленты и курсор следующей. У «Для вас» курсор — сколько уже показано, у остальных — номер последнего поста.
 fn feed_rows(db: &Db, uid: i64, tab: &str, author: Option<i64>, query: &str, cursor: Option<i64>, now: i64) -> R<(Vec<Row>, Option<i64>)> {
-    let (filter, order) = match tab {
-        "following" => (MEMBER.to_string(), "m.id DESC"),
-        "videos" => (
-            format!(
+    let filter = match tab {
+        "following" => MEMBER.to_string(),
+        "videos" => format!(
                 "(c.private = 0 OR {MEMBER}) AND EXISTS (SELECT 1 FROM files f WHERE f.id = m.file_id AND f.mime LIKE 'video/%')
                  AND json_extract(IFNULL(m.extra, '{{}}'), '$.media') IS NULL AND m.repost_of IS NULL"
             ),
-            "m.id DESC",
-        ),
-        "search" => (format!("(c.private = 0 OR {MEMBER}) AND m.repost_of IS NULL AND instr(m.text_lower, ?6) > 0"), "m.id DESC"),
-        "page" => (format!("c.page_of = ?2 AND (c.private = 0 OR {MEMBER})"), "m.id DESC"),
-        "popular" => (
-            "c.private = 0 AND m.created_at > ?4 AND m.repost_of IS NULL".to_string(),
-            "((SELECT COUNT(DISTINCT user_id) FROM reactions WHERE message_id = m.id) * 2.0
-              + (SELECT COUNT(DISTINCT user_id) FROM comments WHERE message_id = m.id) * 3.0) / (1 + (?5 - m.created_at) / 86400000) DESC, m.id DESC",
-        ),
+        "search" => format!("(c.private = 0 OR {MEMBER}) AND m.repost_of IS NULL AND instr(m.text_lower, ?6) > 0"),
+        "page" => format!("c.page_of = ?2 AND (c.private = 0 OR {MEMBER})"),
+        "popular" => "c.private = 0 AND m.created_at > ?4 AND m.repost_of IS NULL".to_string(),
         _ => return Err(ApiError::new(400, "Неизвестная вкладка ленты")),
     };
     let popular = tab == "popular";
     let (before, offset) = if popular { (i64::MAX, cursor.unwrap_or(0)) } else { (cursor.unwrap_or(i64::MAX), 0) };
+    let shown = if tab == "page" { "1" } else { IN_FEED };
+    let (limit, skip) = if popular { (CANDIDATES, 0) } else { (FEED_PAGE + 1, 0) };
     // «?2 IS ?2 AND ?4 < ?5 AND ?6 IS ?6» всегда верно: так у всех вкладок одинаковое число параметров
     let mut rows = db.all(
         &format!(
-            "SELECT m.* FROM messages m JOIN channels c ON c.id = m.channel_id JOIN users a ON a.id = m.user_id
-             WHERE c.type = 'channel' AND a.banned = 0 AND m.expires_at IS NULL AND m.id < ?3 AND ?2 IS ?2 AND ?4 < ?5 AND ?6 IS ?6 AND {filter}
+            "SELECT m.*,
+               (SELECT COUNT(DISTINCT user_id) FROM reactions WHERE message_id = m.id) AS likes,
+               (SELECT COUNT(DISTINCT user_id) FROM comments WHERE message_id = m.id) AS talk
+             FROM messages m JOIN channels c ON c.id = m.channel_id JOIN users a ON a.id = m.user_id
+             WHERE c.type = 'channel' AND a.banned = 0 AND m.expires_at IS NULL AND m.id < ?3 AND ?2 IS ?2 AND ?4 < ?5 AND ?6 IS ?6 AND {shown} AND {filter}
                AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.user_id = ?1 AND b.blocked_id IN (m.user_id, c.created_by))
                                                         OR (b.blocked_id = ?1 AND b.user_id IN (m.user_id, c.created_by)))
-             ORDER BY {order} LIMIT {} OFFSET {offset}",
-            FEED_PAGE + 1
+             ORDER BY m.id DESC LIMIT {limit} OFFSET {skip}"
         ),
         p![uid, author, before, now - POPULAR_MS, now, query],
     )?;
+    if popular {
+        rows = rank(db, uid, rows, now)?.into_iter().skip(offset.max(0) as usize).collect();
+    }
     let more = rows.len() as i64 > FEED_PAGE;
     rows.truncate(FEED_PAGE as usize);
     let next = match rows.last() {
@@ -202,6 +244,7 @@ impl Ctx {
         }
         let root = post.int("id");
         check_s(!channel.flag("private"), "Канал закрытый: его постами делиться нельзя", 403)?;
+        check_s(!channel.is_null("page_of") || channel.flag("in_feed"), "Этот канал не показывается в ленте: его постами делиться нельзя", 403)?;
         check(post.is_null("expires_at"), "Исчезающим постом поделиться нельзя")?;
         let extra: Value = post.opt_str("extra").and_then(|s| serde_json::from_str(s).ok()).unwrap_or(Value::Null);
         check(extra["poll"].is_null(), "Опросом поделиться нельзя: голоса остались бы у автора")?;
@@ -239,7 +282,7 @@ impl Ctx {
                 "SELECT c.*, a.status AS about, (SELECT COUNT(*) FROM channel_members x WHERE x.channel_id = c.id) AS readers,
                     (SELECT MAX(id) FROM messages m WHERE m.channel_id = c.id) AS latest
                  FROM channels c JOIN users a ON a.id = c.created_by
-                 WHERE c.type = 'channel' AND c.private = 0 AND a.banned = 0 AND latest IS NOT NULL AND c.created_by != ?1 AND NOT {MEMBER}
+                 WHERE c.type = 'channel' AND c.private = 0 AND a.banned = 0 AND latest IS NOT NULL AND {IN_FEED} AND c.created_by != ?1 AND NOT {MEMBER}
                    AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.user_id = ?1 AND b.blocked_id = c.created_by) OR (b.blocked_id = ?1 AND b.user_id = c.created_by))
                  ORDER BY readers DESC, latest DESC LIMIT 8"
             ),
@@ -275,7 +318,7 @@ impl Ctx {
     fn brief(&self, channel: &Row, uid: i64) -> R<Value> {
         let id = channel.int("id");
         Ok(json!({
-            "id": id, "name": self.channel_name(channel)?, "kind": "channel", "pageOf": channel.val("page_of"), "ownerId": channel.val("created_by"),
+            "id": id, "name": self.channel_name(channel)?, "kind": "channel", "pageOf": channel.val("page_of"), "ownerId": channel.val("created_by"), "inFeed": channel.flag("in_feed"),
             "count": self.member_ids(id)?.len(), "joined": self.is_member(id, uid)?,
         }))
     }
@@ -390,6 +433,7 @@ mod tests {
                 .1;
             db.run("INSERT INTO messages (channel_id, user_id, text, text_lower, created_at) VALUES (?, ?, 'x', 'x', ?)", p![id, owner, now - 1]).unwrap();
         }
+        db.run("UPDATE channels SET in_feed = 1 WHERE id IN (1, 2, 3, 4, 6)", p![]).unwrap();
         let ids = |uid: i64, tab: &str, author: Option<i64>| -> Vec<i64> {
             feed_rows(&db, uid, tab, author, "x", None, now).unwrap().0.iter().map(|r| r.int("id")).collect()
         };
@@ -405,6 +449,19 @@ mod tests {
         assert_eq!(ids(2, "videos", None), vec![1]);
         db.run("INSERT INTO comments (message_id, user_id, text, created_at) VALUES (1, 2, 'да', 0)", p![]).unwrap();
         assert_eq!(ids(2, "popular", None), vec![1, 5], "обсуждаемое выше свежего");
+        db.run("UPDATE channels SET in_feed = 0 WHERE id = 1", p![]).unwrap();
+        assert_eq!(ids(2, "popular", None), vec![5], "канал без разрешения в ленту не попадает");
+        db.run("UPDATE channels SET in_feed = 1 WHERE id = 1", p![]).unwrap();
+        db.run("DELETE FROM reactions", p![]).unwrap();
+        db.run("DELETE FROM comments", p![]).unwrap();
+        // лайк поднимает весь канал: у постов 100 и 101 иначе всё поровну
+        db.run("INSERT INTO messages (id, channel_id, user_id, text, text_lower, created_at) VALUES (100, 5, 1, 'x', 'x', ?), (101, 1, 1, 'x', 'x', ?)", p![now - 1, now - 1]).unwrap();
+        let above = || { let list = ids(2, "popular", None); list.iter().position(|&i| i == 100) < list.iter().position(|&i| i == 101) };
+        assert!(!above(), "без лайков свежий выше");
+        db.run("INSERT INTO reactions (message_id, user_id, emoji, created_at) VALUES (5, 2, 'x', 0)", p![]).unwrap();
+        assert!(above(), "понравившийся канал выше");
+        db.run("DELETE FROM messages WHERE id IN (100, 101)", p![]).unwrap();
+        db.run("DELETE FROM reactions WHERE message_id = 5", p![]).unwrap();
         assert!(feed_rows(&db, 2, "нет такой", None, "", None, now).is_err());
 
         for _ in 0..FEED_PAGE + 5 {
