@@ -135,6 +135,7 @@ impl Ctx {
         }
         if purge {
             self.remove_messages(user.int("id"))?;
+            self.drop_stories_of(user.int("id"))?;
         }
         self.announce_user(user.int("id"))?;
         // вместе с хозяином выключаются его боты

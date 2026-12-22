@@ -83,6 +83,12 @@ pub enum Pend {
     /// Ответ с ключом бота (юзернейм).
     BotKey(String),
     Scheduled,
+    Stories,
+    StorySeen,
+    StoryViews,
+    /// Файл истории загружен / история опубликована (номер черновика).
+    StoryFile(u64),
+    StoryPosted(u64),
 }
 
 pub enum Img {
@@ -169,6 +175,7 @@ pub struct App {
     pub update: Option<crate::update::Info>,
     pub updating: bool,
     pub staff: crate::ui_staff::Staff,
+    pub stories: crate::ui_stories::Stories,
     pub tray: Option<crate::desktop::Tray>,
     pub start_hidden: bool,
     /// Окно узкое, как на телефоне.
@@ -203,7 +210,7 @@ impl App {
             data: Data::default(), conn: Conn::Connecting, ready: false, selected: None, folder: Folder::All, filter: String::new(), lookup: Default::default(),
             drafts: HashMap::new(), reply_to: None, editing: None, tag: 0, pend: HashMap::new(), images: HashMap::new(),
             image_tags: HashMap::new(), saves: HashMap::new(), plays: HashMap::new(), outside: Default::default(), pasted: None, #[cfg(windows)] videos: HashMap::new(), #[cfg(windows)] theater: None, toasts: vec![], dialogs: Dialogs::default(),
-            last_typing: Instant::now().checked_sub(Duration::from_secs(10)).unwrap_or_else(Instant::now), stick: true, focused: true, ctx, build, call: None, callui: Default::default(), update: None, updating: false, staff: Default::default(), tray: crate::desktop::tray(cc), start_hidden: std::env::args().any(|a| a == "--hidden"), narrow: false, picking: None, drawer: false, ttl: HashMap::new(), send_at: None, voices: Default::default(), settings: crate::settings::load(),
+            last_typing: Instant::now().checked_sub(Duration::from_secs(10)).unwrap_or_else(Instant::now), stick: true, focused: true, ctx, build, call: None, callui: Default::default(), update: None, updating: false, staff: Default::default(), stories: Default::default(), tray: crate::desktop::tray(cc), start_hidden: std::env::args().any(|a| a == "--hidden"), narrow: false, picking: None, drawer: false, ttl: HashMap::new(), send_at: None, voices: Default::default(), settings: crate::settings::load(),
         };
         app.watch_updates();
         app.ctx.set_zoom_factor(app.settings.scale);
@@ -263,7 +270,7 @@ impl App {
         } else if open {
             self.dialogs = Dialogs::default();
         }
-        open || other || self.staff.close()
+        open || other || self.staff.close() || self.stories.close()
     }
 
     pub fn toast(&mut self, text: impl Into<String>) {
@@ -299,6 +306,7 @@ impl App {
         }
         self.end_call();
         self.staff = Default::default();
+        self.stories = Default::default();
         if let Some(cmd) = self.cmd.take() {
             let _ = cmd.send(Cmd::Stop);
         }
@@ -445,6 +453,7 @@ impl App {
                     self.data.ready(&msg);
                     self.ready = true;
                     self.call_reconnected();
+                    self.request("stories", json!({}), Pend::Stories);
                     let keep = self.selected.filter(|id| self.data.channel(*id).is_some());
                     self.selected = None;
                     if let Some(id) = keep {
@@ -489,6 +498,7 @@ impl App {
                         }
                     }
                     self.staff_push(&msg);
+                    self.story_push(&msg);
                     if kind == "voice_state" {
                         self.voice_changed(int(&msg, "channelId"));
                     }
@@ -602,6 +612,11 @@ impl App {
                         self.forms.error = error;
                     }
                     Pend::EnterCode => self.dialogs.enter_error = error,
+                    Pend::Stories | Pend::StorySeen => {} // сервер без историй или история уже исчезла
+                    Pend::StoryFile(id) | Pend::StoryPosted(id) => {
+                        self.story_failed(id);
+                        self.toast(error);
+                    }
                     Pend::VoiceJoin(_) => {
                         self.callui.joined = false;
                         self.call = None; // сервер не пустил: освобождаем микрофон
@@ -731,6 +746,15 @@ impl App {
                     *items = ok["items"].as_array().cloned().unwrap_or_default();
                 }
             }
+            Pend::Stories => {
+                self.stories.load(ok["stories"].as_array().cloned().unwrap_or_default());
+                #[cfg(debug_assertions)]
+                self.debug_story();
+            }
+            Pend::StorySeen => {}
+            Pend::StoryViews => self.story_viewers(ok["views"].as_array().cloned().unwrap_or_default()),
+            Pend::StoryFile(id) => self.story_uploaded(id, &ok),
+            Pend::StoryPosted(id) => self.story_posted(id, ok["story"].clone()),
             Pend::Report => self.toast("Жалоба отправлена"),
             Pend::Find => self.dialogs.find = Some(ok["chats"].as_array().cloned().unwrap_or_default()),
             Pend::Users | Pend::Quiet | Pend::Fingerprint | Pend::EnterCode => {

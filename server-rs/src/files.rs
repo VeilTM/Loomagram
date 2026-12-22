@@ -224,6 +224,14 @@ impl Ctx {
         check(RASTER.is_match(self.require_own(user_id, file_id)?.str("mime")), "Аватар должен быть картинкой")
     }
 
+    /// Для истории годится то, что браузер покажет сам: фото или видео.
+    pub fn require_story_media(&self, user_id: i64, file_id: &Value) -> R<Row> {
+        let file = self.require_own(user_id, file_id)?;
+        let mime = file.str("mime");
+        check(RASTER.is_match(mime) || (mime.starts_with("video/") && INLINE.is_match(mime)), "В историю можно добавить только фото или видео")?;
+        Ok(file)
+    }
+
     /// Освобождает файлы, на которые больше не ссылаются ни сообщения, ни аватары.
     pub fn remove_unused(&self, file_ids: &[Option<String>]) -> R<()> {
         let mut seen = std::collections::HashSet::new();
@@ -234,6 +242,7 @@ impl Ctx {
             let used = self.db.get(
                 "SELECT 1 AS x FROM messages WHERE file_id = ?1
                  UNION ALL SELECT 1 FROM users WHERE avatar_file_id = ?1
+                 UNION ALL SELECT 1 FROM stories WHERE file_id = ?1
                  UNION ALL SELECT 1 FROM scheduled WHERE json_extract(data, '$.fileId') = ?1 LIMIT 1",
                 p![id],
             )?;

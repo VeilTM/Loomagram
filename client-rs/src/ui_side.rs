@@ -129,6 +129,7 @@ impl App {
             return;
         }
         self.lookup = Default::default();
+        self.stories_bar(ui);
         self.folder_tabs(ui);
         let rows: Vec<Value> = self
             .data

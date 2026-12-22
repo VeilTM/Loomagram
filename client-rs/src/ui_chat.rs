@@ -719,7 +719,7 @@ impl App {
 
     /// Забирает свежий кадр в текстуру и отмечает, что ролик на экране. Возвращает размер кадра.
     #[cfg(windows)]
-    fn video_frame(&mut self, ctx: &egui::Context, id: &str) -> Option<egui::Vec2> {
+    pub fn video_frame(&mut self, ctx: &egui::Context, id: &str) -> Option<egui::Vec2> {
         let Some(crate::app::Video::Ready { player, texture, seen }) = self.videos.get_mut(id) else { return None };
         *seen = ctx.cumulative_pass_nr();
         if let Some(frame) = player.take_frame() {
@@ -779,6 +779,22 @@ impl App {
         }
     }
 
+    /// Скачивает ролик и открывает его: на Windows в своём проигрывателе, на Linux в системном.
+    pub fn play_file(&mut self, file: Value) {
+        #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+        if let Some(ext) = crate::video::kind(text(&file, "name"), text(&file, "mime")) {
+            let tag = self.next_tag();
+            self.plays.insert(tag, (text(&file, "id").to_string(), ext));
+            #[cfg(not(windows))]
+            self.toast("Загружаем видео…");
+            if let Some(cmd) = &self.cmd {
+                let _ = cmd.send(Cmd::Download { tag, file });
+            }
+        }
+        #[cfg(any(target_os = "android", target_arch = "wasm32"))]
+        let _ = file;
+    }
+
     fn apply(&mut self, act: Act, channel: i64) {
         match act {
             Act::Reply(m) => self.reply_to = Some(m),
@@ -798,20 +814,7 @@ impl App {
             Act::Copy(body) => {
                 crate::platform::copy(&body);
             }
-            Act::Play(file) => {
-                #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
-                if let Some(ext) = crate::video::kind(text(&file, "name"), text(&file, "mime")) {
-                    let tag = self.next_tag();
-                    self.plays.insert(tag, (text(&file, "id").to_string(), ext));
-                    #[cfg(not(windows))]
-                    self.toast("Загружаем видео…");
-                    if let Some(cmd) = &self.cmd {
-                        let _ = cmd.send(Cmd::Download { tag, file });
-                    }
-                }
-                #[cfg(any(target_os = "android", target_arch = "wasm32"))]
-                let _ = file;
-            }
+            Act::Play(file) => self.play_file(file),
             Act::Save(file) => {
                 let tag = self.next_tag();
                 self.saves.insert(tag, text(&file, "name").to_string());

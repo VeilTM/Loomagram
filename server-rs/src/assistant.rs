@@ -469,7 +469,7 @@ impl Assistant {
         // жалобу на зашифрованное нейронка не разбирает: цитату жалобщик мог придумать
         for r in ctx
             .db
-            .all("SELECT * FROM reports WHERE status = 'open' AND category IS NULL AND unverified = 0 ORDER BY id LIMIT 20", p![])
+            .all("SELECT * FROM reports WHERE status = 'open' AND category IS NULL AND unverified = 0 AND story_id IS NULL ORDER BY id LIMIT 20", p![])
             .unwrap_or_default()
         {
             if !team(r.int("target_id")) {

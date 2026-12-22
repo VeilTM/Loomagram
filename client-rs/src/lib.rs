@@ -27,6 +27,7 @@ mod ui_extra;
 mod ui_login;
 mod ui_side;
 mod ui_staff;
+mod ui_stories;
 mod ui_voice;
 mod update;
 mod vault;
@@ -110,12 +111,19 @@ impl App {
         if let Some(path) = platform::take_picked() {
             if let Some(id) = self.picking.take() {
                 self.send_file(id, path);
+            } else if self.stories.draft.is_some() {
+                match std::fs::read(&path) {
+                    Ok(bytes) => self.story_media(path.file_name().map_or("file".into(), |n| n.to_string_lossy().to_string()), bytes, Some(&path)),
+                    Err(_) => self.toast("Не удалось прочитать файл"),
+                }
             }
         }
         #[cfg(target_arch = "wasm32")]
         if let Some((name, bytes)) = platform::take_picked() {
             if let Some(id) = self.picking.take() {
                 self.send_bytes(id, name, bytes);
+            } else {
+                self.story_media(name, bytes, None);
             }
         }
     }
@@ -170,6 +178,11 @@ impl App {
         self.call_tick(ctx);
         if self.show_call_screen(ctx) {
             self.show_extra(ctx);
+            return;
+        }
+        if self.show_story(ctx) {
+            self.story_dialogs(ctx);
+            self.show_staff(ctx);
             return;
         }
         if self.call.is_some() {
@@ -249,6 +262,7 @@ impl App {
         self.shortcuts(ctx);
         self.show_extra(ctx);
         self.show_dialogs(ctx);
+        self.story_dialogs(ctx);
         self.show_staff(ctx);
     }
 

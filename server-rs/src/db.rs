@@ -398,6 +398,18 @@ CREATE TABLE IF NOT EXISTS raffle_entries (
   PRIMARY KEY (round_id, user_id)
 );
 "),
+    (19, "
+CREATE TABLE stories (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  file_id TEXT, text TEXT NOT NULL, bg INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL
+);
+CREATE INDEX stories_expires ON stories (expires_at);
+CREATE TABLE story_views (
+  story_id INTEGER NOT NULL REFERENCES stories(id) ON DELETE CASCADE, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  emoji TEXT, created_at INTEGER NOT NULL, PRIMARY KEY (story_id, user_id)
+);
+ALTER TABLE reports ADD COLUMN story_id INTEGER;
+"),
 ];
 
 /// Чистит имена, названия и статусы, сохранённые до появления проверки разметки.

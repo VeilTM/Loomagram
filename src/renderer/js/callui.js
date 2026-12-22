@@ -232,24 +232,14 @@
       make: () => el('div', { class: 'incoming-card' },
         avatar(peer, { size: 48 }),
         el('div', { class: 'incoming-text' }, el('strong', { text: peer.displayName }), el('span', { text: 'Входящий звонок' })),
-        el('button', {
-          type: 'button',
-          class: 'btn btn-accept',
-          text: 'Принять',
-          onclick: () => {
-            VG.chat.open(channel.id);
-            voice.join(channel.id);
-          },
-        }),
-        el('button', {
-          type: 'button',
-          class: 'btn btn-danger',
-          text: 'Отклонить',
-          onclick: () => {
-            dismissed.add(channel.id);
-            VG.render('incoming');
-          },
-        })),
+        iconButton('hangup', 'Отклонить', () => {
+          dismissed.add(channel.id);
+          VG.render('incoming');
+        }, 'ctl hang'),
+        iconButton('phone', 'Принять', () => {
+          VG.chat.open(channel.id);
+          voice.join(channel.id);
+        }, 'ctl take')),
     }]);
   }
 

@@ -22,6 +22,7 @@ pub enum Tab {
 pub struct Report {
     user: i64,
     message: Option<i64>,
+    story: Option<i64>,
     quote: String,
     reason: usize,
     comment: String,
@@ -81,6 +82,11 @@ impl App {
         self.staff.report = Some(Report { user: int(message, "userId"), message: Some(int(message, "id")), quote, ..Report::default() });
     }
 
+    pub fn open_story_report(&mut self, story: &Value) {
+        let quote = if text(story, "text").is_empty() { "История" } else { text(story, "text") };
+        self.staff.report = Some(Report { user: int(story, "userId"), story: Some(int(story, "id")), quote: quote.to_string(), ..Report::default() });
+    }
+
     fn open_ticket(&mut self, user: i64) {
         self.staff.ticket = Some(Thread { user, ..Thread::default() });
         self.request("admin_thread", json!({ "userId": user }), Pend::Ticket(user));
@@ -120,7 +126,7 @@ impl App {
         let name = self.data.user_name(report.user);
         crate::ui_dialogs::modal(ctx, "Жалоба", &mut open, |ui| {
             ui.label(RichText::new(format!("На кого: {name}")).family(theme::bold()));
-            if report.message.is_some() {
+            if report.message.is_some() || report.story.is_some() {
                 ui.label(RichText::new(report.quote.chars().take(200).collect::<String>()).color(theme::MUTED));
             }
             ui.add_space(6.0);
@@ -136,6 +142,9 @@ impl App {
             if let Some(id) = report.message {
                 data["messageId"] = json!(id);
                 data["quote"] = json!(report.quote);
+            }
+            if let Some(id) = report.story {
+                data["storyId"] = json!(id);
             }
             self.request("report", data, Pend::Report);
         } else if open {
@@ -227,6 +236,11 @@ impl App {
                 if !body.is_empty() {
                     ui.label(RichText::new(body).color(theme::SOFT));
                 }
+                let story = int(r, "storyId") > 0;
+                if story {
+                    ui.label(RichText::new("На историю").size(12.0).color(theme::MUTED));
+                    self.reported_story(ui, &r["storyFile"]);
+                }
                 if !text(r, "comment").is_empty() {
                     ui.label(text(r, "comment"));
                 }
@@ -234,7 +248,7 @@ impl App {
                 if text(r, "status") != "open" {
                     let action = match text(r, "action") {
                         "ban" => "пользователь заблокирован",
-                        "delete_message" => "сообщение удалено",
+                        "delete_message" => "удалено",
                         _ => "отклонена",
                     };
                     ui.label(RichText::new(format!("Решено: {action}")).size(12.0).color(theme::MUTED));
@@ -247,12 +261,30 @@ impl App {
                     if int(r, "messageId") > 0 && ui.button("Удалить сообщение").clicked() {
                         self.staff.confirm = Some(("Удалить сообщение? Вернуть его будет нельзя.".into(), "admin_report", json!({ "reportId": id, "action": "delete_message" })));
                     }
+                    if story && ui.button("Удалить историю").clicked() {
+                        self.staff.confirm = Some(("Удалить историю? Вернуть её будет нельзя.".into(), "admin_report", json!({ "reportId": id, "action": "delete_message" })));
+                    }
                     if ui.button(RichText::new("Заблокировать").color(theme::DANGER)).clicked() {
                         let ask = format!("Заблокировать {}?", self.data.user_name(target));
                         self.staff.confirm = Some((ask, "admin_report", json!({ "reportId": id, "action": "ban" })));
                     }
                 });
             });
+        }
+    }
+
+    fn reported_story(&mut self, ui: &mut egui::Ui, file: &Value) {
+        if text(file, "mime").starts_with("image/") {
+            match self.image(file) {
+                Some(uri) => {
+                    ui.add(egui::Image::new(uri).max_width(240.0).max_height(300.0).rounding(10.0));
+                }
+                None => {
+                    ui.spinner();
+                }
+            }
+        } else if file.is_object() && ui.button("Смотреть видео").clicked() {
+            self.browse_file(text(file, "id"));
         }
     }
 

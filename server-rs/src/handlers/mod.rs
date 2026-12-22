@@ -18,6 +18,7 @@ pub const NAMES: &[&str] = &[
     "set_profile", "ban", "unban", "report", "support_history", "support_send", "admin_overview", "admin_report", "admin_thread",
     "admin_reply", "admin_close", "set_assistant", "set_admin", "delete_user", "create_bot", "my_bots", "bot_token", "delete_bot", "add_bot", "set_bot_info", "set_commands",
     "shop", "user_gifts", "transfer_gift", "buy", "order", "grant", "revoke_badge", "redeem",
+    "stories", "story_post", "story_view", "story_views", "story_delete",
     "voice_join", "voice_leave", "voice_update", "signal", "ping",
 ];
 
@@ -38,6 +39,9 @@ pub fn dispatch(ctx: &Arc<Ctx>, conn: &Arc<Conn>, t: &str, req: &Value) -> Optio
         return Some(r);
     }
     if let Some(r) = crate::shop::handle(ctx, conn, t, req) {
+        return Some(r);
+    }
+    if let Some(r) = crate::stories::handle(ctx, conn, t, req) {
         return Some(r);
     }
     if let Some(r) = crate::promo::handle(ctx, conn, t, req) {

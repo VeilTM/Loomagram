@@ -133,11 +133,16 @@ mark { background: var(--amber); color: var(--amber-ink); border-radius: 3px; }
 .notice > .icon { color: var(--amber); }
 .notice p { color: var(--soft); font-size: 13px; }
 
-.incoming { position: fixed; z-index: 39; top: 14px; left: 50%; transform: translateX(-50%); }
-.incoming-card { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--mint); border-radius: 16px; background: var(--side); box-shadow: 0 18px 50px rgba(0, 0, 0, .5); white-space: nowrap; }
-.incoming-text { display: flex; flex-direction: column; margin-right: 12px; }
-.incoming-text strong { font: 600 16px var(--display); max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
-.incoming-text span { color: var(--muted); font-size: 12px; }
+.incoming { position: fixed; z-index: 39; top: calc(10px + env(safe-area-inset-top)); left: 10px; right: 10px; display: flex; justify-content: center; pointer-events: none; }
+.incoming-card { pointer-events: auto; display: flex; align-items: center; gap: 12px; width: 100%; max-width: 380px; padding: 12px 14px; background: var(--raised); box-shadow: 0 0 0 1px var(--hover), 0 10px 36px rgba(0, 0, 0, .45); }
+.incoming-card .avatar { flex: none; }
+.incoming-text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.incoming-text > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.incoming-text strong { font: 600 16px var(--display); }
+.incoming-text span { color: var(--muted); font-size: 13px; }
+.incoming-card .icon-btn.ctl { flex: none; width: 48px; height: 48px; color: #fff; }
+.incoming-card .icon-btn .icon { width: 25px; height: 25px; }
+.icon-btn.ctl.take, .icon-btn.ctl.take:hover:not(:disabled) { background: #3fae5a; }
 
 /* ---------- окна настроек ---------- */
 .profile-top { display: flex; align-items: center; gap: 18px; }

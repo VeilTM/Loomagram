@@ -104,6 +104,13 @@
     pump(boundChannel);
   }
 
+  // Текст в любой чат, не открывая его и не трогая черновик (ответ на историю).
+  function send(channelId, text) {
+    enqueue(channelId, {}, { text });
+    VG.render('feed');
+    pump(channelId);
+  }
+
   function enqueue(channelId, d, { text, file, extra, first = true }) {
     store.outbox.push({
       nonce: crypto.randomUUID(),
@@ -421,5 +428,5 @@
     paint();
   }
 
-  VG.composer = { push, init, save, restore, focus, reply, edit, forget, cancelContext, retry, cancel, drop, flush, reset, paint };
+  VG.composer = { push, send, init, save, restore, focus, reply, edit, forget, cancelContext, retry, cancel, drop, flush, reset, paint };
 })(window.VG);

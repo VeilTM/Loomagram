@@ -70,6 +70,12 @@ impl Player {
         s.playing = !s.playing;
     }
 
+    /// С начала, сразу играя.
+    pub fn restart(&self) {
+        let mut s = self.shared.state.lock().unwrap();
+        (s.seek, s.position, s.playing) = (Some(0.0), 0.0, true);
+    }
+
     pub fn pause(&self) {
         self.shared.state.lock().unwrap().playing = false;
     }
@@ -126,6 +132,9 @@ unsafe fn sound(path: &std::path::Path) -> Option<Vec<i16>> {
 }
 
 struct Shape {
+    /// Строк в памяти: декодер выравнивает кадр, и он бывает больше видимого.
+    lines: usize,
+    /// Видимая часть.
     width: usize,
     height: usize,
     stride: i32,
@@ -134,9 +143,9 @@ struct Shape {
 
 /// Кадр BGRX в картинку egui: переворот строк, поворот телефонных роликов и уменьшение.
 fn picture(data: &[u8], shape: &Shape) -> Option<egui::ColorImage> {
-    let Shape { width, height, stride, rotation } = *shape;
+    let Shape { lines, width, height, stride, rotation } = *shape;
     let pitch = stride.unsigned_abs() as usize;
-    if width == 0 || height == 0 || pitch < width * 4 || data.len() < pitch * height {
+    if width == 0 || height == 0 || height > lines || pitch < width * 4 || data.len() < pitch * lines {
         return None;
     }
     let step = width.max(height).div_ceil(MAX_WIDTH).max(1);
@@ -152,7 +161,7 @@ fn picture(data: &[u8], shape: &Shape) -> Option<egui::ColorImage> {
                 180 => (w - 1 - x, h - 1 - y),
                 _ => (x, y),
             };
-            let row = if stride < 0 { height - 1 - sy * step } else { sy * step };
+            let row = if stride < 0 { lines - 1 - sy * step } else { sy * step };
             let at = row * pitch + sx * step * 4;
             pixels.push(egui::Color32::from_rgb(data[at + 2], data[at + 1], data[at]));
         }
@@ -160,16 +169,43 @@ fn picture(data: &[u8], shape: &Shape) -> Option<egui::ColorImage> {
     Some(egui::ColorImage { size, pixels })
 }
 
+/// Размеры кадра, которые декодер выдаёт сейчас.
+unsafe fn shape(source: &IMFSourceReader) -> windows::core::Result<Shape> {
+    let current = source.GetCurrentMediaType(VIDEO)?;
+    let size = current.GetUINT64(&MF_MT_FRAME_SIZE)?;
+    let (full, lines) = ((size >> 32) as usize, (size & 0xffff_ffff) as usize);
+    // видимая область: MFVideoArea, где два последних числа — ширина и высота
+    let mut area = [0u8; 16];
+    let (mut width, mut height) = (full, lines);
+    if current.GetBlob(&MF_MT_MINIMUM_DISPLAY_APERTURE, &mut area, None).is_ok() {
+        let side = |at: usize| i32::from_le_bytes([area[at], area[at + 1], area[at + 2], area[at + 3]]).max(0) as usize;
+        if (1..=full).contains(&side(8)) && (1..=lines).contains(&side(12)) {
+            (width, height) = (side(8), side(12));
+        }
+    }
+    Ok(Shape {
+        lines,
+        width,
+        height,
+        stride: current.GetUINT32(&MF_MT_DEFAULT_STRIDE).map(|v| v as i32).unwrap_or(full as i32 * 4),
+        rotation: current.GetUINT32(&MF_MT_VIDEO_ROTATION).unwrap_or(0),
+    })
+}
+
 /// Следующий кадр: (картинка, время в секундах). `None` — ролик кончился.
-unsafe fn next(source: &IMFSourceReader, shape: &Shape) -> windows::core::Result<Option<(egui::ColorImage, f32)>> {
+unsafe fn next(source: &IMFSourceReader, now: &mut Shape) -> windows::core::Result<Option<(egui::ColorImage, f32)>> {
     loop {
         let (mut flags, mut time, mut sample) = (0u32, 0i64, None);
         source.ReadSample(VIDEO, 0, None, Some(&mut flags), Some(&mut time), Some(&mut sample))?;
+        // настоящий размер декодер узнаёт только на первом кадре
+        if flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0 as u32 != 0 {
+            *now = shape(source)?;
+        }
         if let Some(sample) = sample {
             let buffer = sample.ConvertToContiguousBuffer()?;
             let (mut data, mut length) = (std::ptr::null_mut(), 0u32);
             buffer.Lock(&mut data, None, Some(&mut length))?;
-            let image = picture(std::slice::from_raw_parts(data, length as usize), shape);
+            let image = picture(std::slice::from_raw_parts(data, length as usize), now);
             buffer.Unlock()?;
             if let Some(image) = image {
                 return Ok(Some((image, time as f32 / 10_000_000.0)));
@@ -189,15 +225,7 @@ unsafe fn run(path: &std::path::Path, shared: &Shared, ctx: &egui::Context) -> w
     kind.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
     kind.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32)?;
     source.SetCurrentMediaType(VIDEO, None, &kind)?;
-    let current = source.GetCurrentMediaType(VIDEO)?;
-    let size = current.GetUINT64(&MF_MT_FRAME_SIZE)?;
-    let width = (size >> 32) as usize;
-    let shape = Shape {
-        width,
-        height: (size & 0xffff_ffff) as usize,
-        stride: current.GetUINT32(&MF_MT_DEFAULT_STRIDE).map(|v| v as i32).unwrap_or(width as i32 * 4),
-        rotation: current.GetUINT32(&MF_MT_VIDEO_ROTATION).unwrap_or(0),
-    };
+    let mut shape = shape(&source)?;
     if let Ok(value) = source.GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE.0 as u32, &MF_PD_DURATION) {
         shared.state.lock().unwrap().duration = u64::try_from(&value).unwrap_or(0) as f32 / 10_000_000.0;
     }
@@ -207,7 +235,7 @@ unsafe fn run(path: &std::path::Path, shared: &Shared, ctx: &egui::Context) -> w
     };
     // первый кадр — превью
     let mut pending = None;
-    if let Some((image, _)) = next(&source, &shape)? {
+    if let Some((image, _)) = next(&source, &mut shape)? {
         show(image);
     }
     let mut audio: Option<voice_note::Player> = None;
@@ -221,7 +249,7 @@ unsafe fn run(path: &std::path::Path, shared: &Shared, ctx: &egui::Context) -> w
                 a.seek(to);
             }
             clock = None;
-            pending = next(&source, &shape)?;
+            pending = next(&source, &mut shape)?;
             let mut s = shared.state.lock().unwrap();
             s.seek = None;
             s.position = to;
@@ -260,7 +288,7 @@ unsafe fn run(path: &std::path::Path, shared: &Shared, ctx: &egui::Context) -> w
             _ => from + since.elapsed().as_secs_f32(),
         };
         if pending.is_none() {
-            pending = next(&source, &shape)?;
+            pending = next(&source, &mut shape)?;
         }
         match &pending {
             None => {
@@ -314,5 +342,30 @@ mod tests {
         let target = player.state().duration * 0.75;
         assert!(wait(|| (player.state().position > target - 0.2).then_some(())).is_some(), "перемотка: {}", player.state().position);
         assert!(!player.state().error);
+    }
+
+    /// Ширина не кратна 16: декодер отдаёт кадр шире, и без учёта этого картинка шла полосами.
+    #[test]
+    fn odd_sizes_are_not_skewed() {
+        for (w, h) in [(540, 960), (640, 360), (406, 720), (854, 480)] {
+            let path = std::env::temp_dir().join(format!("lg-odd-{w}-{}.mp4", std::process::id()));
+            let graph = format!("color=red:s={}x{h}:d=1:r=10[a];color=blue:s={}x{h}:d=1:r=10[b];[a][b]hstack", w / 2, w / 2);
+            let made = std::process::Command::new("ffmpeg").args(["-loglevel", "error", "-y", "-f", "lavfi", "-i", &graph, "-pix_fmt", "yuv420p", "-c:v", "libx264"]).arg(&path).status();
+            if !made.map_or(false, |s| s.success()) {
+                return; // без ffmpeg проверять не на чем
+            }
+            let player = Player::open(path.clone(), egui::Context::default());
+            let frame = wait(|| player.take_frame()).expect("кадр");
+            drop(player);
+            thread::sleep(Duration::from_millis(80));
+            let _ = std::fs::remove_file(path);
+            let [fw, fh] = frame.size;
+            println!("{w}x{h} -> {fw}x{fh}");
+            assert!((fw as f32 / fh as f32 - w as f32 / h as f32).abs() < 0.01, "{w}x{h}: пропорции {fw}x{fh}");
+            for y in [2, fh / 2, fh - 3] {
+                let (l, r) = (frame.pixels[y * fw + fw / 4], frame.pixels[y * fw + fw - 2]);
+                assert!(l.r() > 150 && l.b() < 90 && r.b() > 150 && r.r() < 90, "{w}x{h}, строка {y}: {l:?} {r:?}");
+            }
+        }
     }
 }

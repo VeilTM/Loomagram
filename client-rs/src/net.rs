@@ -12,6 +12,8 @@ use crate::{rt, socket::{self, Incoming as Frame}};
 pub enum Cmd {
     Request { tag: u64, t: String, data: Value },
     Upload { tag: u64, channel_id: i64, name: String, mime: String, bytes: Vec<u8>, text: String, extra: Value },
+    /// Файл без сообщения и без шифрования: для истории. В ответе — сам файл.
+    UploadPlain { tag: u64, name: String, mime: String, bytes: Vec<u8> },
     Download { tag: u64, file: Value },
     EnterCode { tag: u64, code: String },
     StartOver { tag: u64 },
@@ -118,7 +120,7 @@ async fn run(link: Link, mut cmds: UnboundedReceiver<Cmd>, sink: Sink, again: We
                         _ = &mut wait => break,
                         cmd = cmds.recv() => match cmd {
                             None | Some(Cmd::Stop) => return,
-                            Some(Cmd::Request { tag, .. }) | Some(Cmd::Upload { tag, .. }) | Some(Cmd::Download { tag, .. })
+                            Some(Cmd::Request { tag, .. }) | Some(Cmd::Upload { tag, .. }) | Some(Cmd::UploadPlain { tag, .. }) | Some(Cmd::Download { tag, .. })
                             | Some(Cmd::EnterCode { tag, .. }) | Some(Cmd::StartOver { tag }) | Some(Cmd::Fingerprint { tag, .. }) | Some(Cmd::ShowCode { tag }) =>
                                 emit(Event::Reply { tag, result: Err("Нет связи с сервером. Подключаемся заново…".into()) }),
                             Some(Cmd::Trust { .. }) | Some(Cmd::Voice { .. }) | Some(Cmd::Media { .. }) => {}
@@ -319,6 +321,13 @@ async fn connect(link: &Link, session: &mut e2e::Session, cmds: &mut UnboundedRe
                         rt::detach(async move {
                             let result = api::upload(&url, &token, &name, &mime, bytes).await;
                             let _ = tx.send(Done::Upload { tag, channel_id, text, extra, meta, result });
+                        });
+                    }
+                    Cmd::UploadPlain { tag, name, mime, bytes } => {
+                        let (url, token, sink) = (link.url.clone(), link.token.clone(), sink.clone());
+                        rt::detach(async move {
+                            let result = api::upload(&url, &token, &name, &mime, bytes).await;
+                            sink.emit(Event::Reply { tag, result });
                         });
                     }
                     Cmd::Download { tag, file } => {

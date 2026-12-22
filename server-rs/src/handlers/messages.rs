@@ -181,7 +181,7 @@ impl Ctx {
                 self.erase(&channel, &message)?;
             }
         }
-        Ok(())
+        self.expire_stories()
     }
 }
 

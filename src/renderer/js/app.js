@@ -270,6 +270,7 @@
     store.reset();
     VG.calls.reset();
     VG.search.reset();
+    VG.stories.reset();
     VG.admin.reset();
     VG.sidebar.closeDrawer();
     for (const id of ['rail-list', 'side-list', 'feed-inner', 'rightbar', 'stage', 'callbar', 'incoming']) VG.clear($(id));
@@ -291,6 +292,7 @@
     VG.composer.init();
     VG.extras.init();
     VG.sidebar.init();
+    VG.stories.init();
     VG.onRender('right', renderRight);
 
     // Как в Telegram, правая панель открывается по щелчку на шапке, а не сама.
@@ -301,7 +303,7 @@
       VG.screens.onStatus();
       if (store.me) VG.render('status', 'feed');
     });
-    net.on('ready', (m) => { onReady(m); VG.admin.onReady(); });
+    net.on('ready', (m) => { onReady(m); VG.admin.onReady(); VG.stories.load(); });
     net.on('admin_changed', () => VG.admin.refresh());
     net.on('support', (m) => VG.admin.onSupport(m));
     net.on('lost', () => VG.voice.lost());
